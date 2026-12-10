@@ -1,0 +1,145 @@
+# MCP 服务设计
+
+## 1. 为什么用 MCP，以及 MCP 管不到什么
+
+MCP 适合做 AI 的主要入口。支持本地 stdio MCP 的 agent 和 IDE 插件都能接入同一个服务进程，不用为每个 agent 单独写集成。各客户端的支持情况在 `docs/clients/` 中逐个核实后记录，不支持 MCP 的 agent 改用同名命令行工具。
+
+MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提交。所以强制检查放在与 agent 无关的两个位置：
+
+| 层 | 作用 | 是否依赖 agent |
+|---|---|---|
+| 指引文件（`AGENTS.md` 等） | 告诉 AI 规则和工具 | 否，纯文本 |
+| MCP 服务 | AI 查询结构、预检依赖、检查改动 | 否，标准协议 |
+| git pre-commit hook | 唯一的强制点，人和任何 AI 提交时都检查 | 否 |
+| CI | 完整检查和指标，最终兜底 | 否 |
+
+三个入口（CLI、MCP、git hook）调用同一个核心库，检查结果完全一致。
+
+```text
+            ┌──────────── core（规则、指标、基线）────────────┐
+            │                                                 │
+   CLI  ────┤                                                 ├──── 语言插件
+   MCP  ────┤             plugin_host（插件协议）             │    plugins/languages/*
+ git hook ──┘                                                 │
+            └─────────────────────────────────────────────────┘
+```
+
+## 2. 设计原则
+
+1. **工具少而粗**：只提供 6 个工具。工具描述会占用 AI 的上下文，工具越多，AI 越容易选错。
+2. **只读为主**：除提交例外申请外，全部工具标注 `readOnlyHint: true`，客户端可以不弹审批。没有任何工具修改源码或 `arch.yml`。
+3. **无状态**：每次调用显式传入 `project_root`，服务不保存会话。新版 MCP 规范已去掉协议层会话，并把 roots 标为弃用，所以不依赖它们获取项目目录。
+4. **结构化输出**：每个工具声明 `outputSchema`，同时返回结构化结果和一段简短文字摘要，兼容只读文字的客户端。
+5. **资源都有工具入口**：规则文本也通过 resources 提供，但部分客户端不支持 resources 和 prompts，所以同样的内容都能用工具取到。
+6. **本地、离线**：默认 stdio 传输，不联网，不收集使用数据。所有路径限制在 `project_root` 内，越界直接报错。
+7. **可预测**：相同输入得到相同输出，违规按文件和行号排序。错误以 `isError` 结果返回，附带下一步该做什么。
+8. **快**：默认只分析改动文件。依赖环和指标这类全量计算只在明确请求时执行，并设超时。
+
+## 3. 工具
+
+| 工具 | 只读 | 用途 |
+|---|---|---|
+| `arch_context` | 是 | 查询路径的层和组件归属，以及适用规则 |
+| `arch_can_depend` | 是 | 写依赖前批量预检 |
+| `arch_check` | 是 | 检查改动或全量，只报告新增问题 |
+| `arch_metrics` | 是 | 组件 I、A、D 和区域判断 |
+| `arch_rule` | 是 | 按编号查规则全文和修复建议 |
+| `arch_request_exception` | 否（只写申请文件） | 提交例外申请，等人确认 |
+
+### 3.1 `arch_context`
+
+输入：
+
+```json
+{ "project_root": "/abs/repo", "paths": ["src/order/usecases/place_order.ts"] }
+```
+
+输出每个路径的组件、层、可依赖的层和组件、组件公开入口、禁止库清单，以及一段不超过 10 行的规则提示。路径未登记时返回 `unregistered: true`，并提示先在 `arch.yml` 登记（STR-04）。`paths` 为空时返回整个项目的分层概览，用于会话开始。
+
+### 3.2 `arch_can_depend`
+
+输入：
+
+```json
+{
+  "project_root": "/abs/repo",
+  "from": "src/order/usecases/place_order.ts",
+  "targets": ["src/order/web/dto.ts", "sqlite3", "src/order/entities/order.ts"]
+}
+```
+
+输出每个目标的 `allowed`、`rule`（拒绝时）和 `fix`（一句修复建议）。一次可查多个目标，减少调用次数。
+
+### 3.3 `arch_check`
+
+输入：
+
+```json
+{
+  "project_root": "/abs/repo",
+  "scope": "changed",
+  "base": "HEAD",
+  "files": [],
+  "include": ["deps"]
+}
+```
+
+- `scope`：`changed`（工作区相对 `base` 的改动，默认）、`staged`、`files`、`full`。
+- `include`：`deps`（默认，分层与边界规则）、`cycles`、`metrics`。后两项需要整个依赖图，较慢。
+- 输出 `blocking`、`warnings`、`baseline_hits`（已在基线中、本次不报的数量）、`self_review`（与本次改动相关的自查条目编号）和 `report_id`。
+- `blocking` 为空才算通过。工具本身只报告结果，是否允许提交由 git hook 决定。
+
+### 3.4 `arch_metrics`
+
+输入 `project_root`、可选的 `components` 和 `compare_to`（已保存的版本号）。保存指标历史只能用 CLI 的 `archcheck metrics --save <版本>`，MCP 工具保持只读。输出每个组件的 Fan-in、Fan-out、I、Nc、Na、A、D、是否落在痛苦区或无用区，以及与上一版的 D 差值（MET 系列规则）。
+
+### 3.5 `arch_rule`
+
+输入规则编号，如 `DEP-07`，或分组前缀，如 `DEP`。返回规则说明、检查方式、常见违规示例和修复方式。内容来自本项目的规则文档。
+
+### 3.6 `arch_request_exception`
+
+输入规则编号、路径、原因和建议的到期日期。服务把申请写入 `.archcheck/requests/<编号>.yml`，不修改 `arch.yml`。人用 `archcheck exception list` 查看，用 `archcheck exception approve <编号> --owner <姓名>` 或 `reject` 处理。批准时先校验加入例外后的 `arch.yml`，校验不通过则不做任何修改（规则文档第 13 节）。审批命令只在 CLI 中提供，不通过 MCP 暴露。这个工具标注 `readOnlyHint: false`、`destructiveHint: false`，客户端可按自身策略要求审批。
+
+## 4. 资源与提示
+
+| URI | 内容 |
+|---|---|
+| `archcheck://rules` | 规则文档全文 |
+| `archcheck://rules/{id}` | 单条规则，内容同 `arch_rule` |
+
+提示 `arch_self_review`：给出交付前自查的五个问题，并附上 `arch_check` 返回的相关规则。不支持 prompts 的客户端从 `arch_check` 的 `self_review` 字段拿到同样内容。
+
+## 5. 服务说明（instructions）
+
+服务在握手结果中附一段不超过 5 句的说明，内容是：
+
+1. 新建文件或进入陌生目录前调用 `arch_context`。
+2. 新增 import / include 前调用 `arch_can_depend`。
+3. 结束任务前调用 `arch_check`，修复全部 `blocking` 项。
+4. 告警和自查结论写进交付说明。
+5. 不要修改 `arch.yml`，需要例外时调用 `arch_request_exception`。
+
+## 6. 接入方式
+
+所有支持本地 stdio MCP 的客户端使用同一组参数，只是配置文件格式不同：
+
+```text
+command: archcheck
+args:    ["mcp"]
+```
+
+`archcheck setup` 只做与 agent 无关的事：生成 `arch.yml` 草稿、写入指引文件片段、安装 git pre-commit hook。各客户端的 MCP 配置写法放在 `docs/clients/` 下，每个客户端一页，社区维护，核心不依赖其中任何一个。
+
+## 7. 实现选择
+
+- 核心和插件宿主用 Python 3.10+ 标准库实现，不引入第三方依赖，便于在各平台安装。
+- MCP 服务是一个薄适配层（`archcheck/adapters/mcp_server.py`），使用 MCP 官方 Python SDK，固定为 `mcp==2.3.0`（MIT 许可）。SDK 是可选依赖，用 `pip install 'clear-archcheck[mcp]'` 安装，只在运行 `archcheck mcp` 时需要。新旧两代协议的兼容由 SDK 处理，尚未用真实客户端逐个验证。
+- 语言插件通过子进程和 JSON 协议调用，可以用任何语言编写（见 [plugins.md](plugins.md)）。
+- 发布方式（计划）：以 `clear-archcheck` 为名发布到 PyPI，命令名仍为 `archcheck`。发布后可用 `uvx --from 'clear-archcheck[mcp]' archcheck mcp` 直接启动。目前尚未发布，需从源码安装。
+
+## 8. 测试
+
+- 每个工具有协议级测试：用 SDK 的客户端连接服务，校验 `outputSchema`、只读标注和错误格式。
+- 用样例工程做端到端测试，覆盖每条阻断规则至少一个违规样例和一个通过样例。
+- 同一样例工程分别跑 CLI、MCP 和 git hook，三者结果必须一致。

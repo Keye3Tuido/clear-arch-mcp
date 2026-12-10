@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "clear-archcheck"
+version = "0.1.0.dev0"
+description = "Language-neutral architecture rule checker for AI-assisted coding"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Keye3Tuido" }]
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+mcp = ["mcp==2.3.0"]
+
+[project.scripts]
+archcheck = "archcheck.adapters.cli:main"
+
+[tool.setuptools.package-data]
+archcheck = ["templates/*.md", "data/*.md", "plugins/languages/*/*"]
+
+[tool.setuptools.packages.find]
+include = ["archcheck*"]

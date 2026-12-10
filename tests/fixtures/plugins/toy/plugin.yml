@@ -1,0 +1,8 @@
+# Test-only plugin for a toy language, used to exercise the core without real parsers.
+name: toy
+version: 0.0.1
+api: 1
+files: ["*.toy"]
+detect: ["**/*.toy"]
+extract: ./extract.py
+checks: ./checks.py

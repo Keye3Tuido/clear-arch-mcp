@@ -1,0 +1,104 @@
+"""Install the git pre-commit hook and the AGENTS.md section. Agent-neutral.
+
+Never overwrites a hook it did not write, and leaves repositories that use a hook manager
+(``core.hooksPath``) alone: it prints the command to add to that manager instead.
+"""
+from __future__ import annotations
+
+import os
+import shlex
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+from archcheck.core import config
+
+MARKER = "# archcheck-managed-hook"
+BEGIN, END = "<!-- archcheck:begin -->", "<!-- archcheck:end -->"
+TEMPLATE = Path(__file__).resolve().parent.parent / "templates" / "agents-md.md"
+
+
+class SetupError(RuntimeError):
+    pass
+
+
+def _git(root: Path, *args: str) -> str:
+    try:
+        proc = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
+                              timeout=30, check=False)
+    except FileNotFoundError as e:
+        raise SetupError("git is not installed") from e
+    if proc.returncode != 0:
+        raise SetupError(proc.stderr.strip() or f"git {' '.join(args)} failed")
+    return proc.stdout.strip()
+
+
+def _repo_top(root: Path) -> Path:
+    return Path(_git(root, "rev-parse", "--show-toplevel")).resolve()
+
+
+def hook_command(root: Path) -> str:
+    """The check command, run from the repository top (where git runs hooks)."""
+    rel = os.path.relpath(root.resolve(), _repo_top(root))
+    return " ".join([shlex.quote(sys.executable), "-m", "archcheck", "check", "--root", shlex.quote(rel),
+                     "--scope", "staged", "--format", "agent"])
+
+
+def install_hook(root: Path) -> str:
+    try:
+        hooks_path = _git(root, "config", "--get", "core.hooksPath")
+    except SetupError:
+        hooks_path = ""
+    if hooks_path:
+        return (f"core.hooksPath is set ({hooks_path}); a hook manager owns the hooks. "
+                f"Add this command to its pre-commit step instead:\n  {hook_command(root)}")
+    hook = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-path", "hooks")) / "pre-commit"
+    if hook.exists() and MARKER not in hook.read_text(encoding="utf-8", errors="replace"):
+        raise SetupError(f"{hook} already exists and was not written by archcheck. Add this line to it:\n"
+                         f"  {hook_command(root)}")
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.write_text(f"#!/bin/sh\n{MARKER}\nexec {hook_command(root)}\n", encoding="utf-8")
+    hook.chmod(hook.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return f"Installed pre-commit hook at {hook}"
+
+
+def agents_section(root: Path) -> str:
+    cfg = config.load(root)
+    return TEMPLATE.read_text(encoding="utf-8").replace("{layers}", " -> ".join(f"`{l}`" for l in cfg.layers))
+
+
+def write_agents_md(root: Path) -> str:
+    path = root / "AGENTS.md"
+    section = agents_section(root).strip() + "\n"
+    if not path.exists():
+        path.write_text(section, encoding="utf-8")
+        return f"Created {path}"
+    text = path.read_text(encoding="utf-8")
+    start, end = text.find(BEGIN), text.find(END)
+    if start >= 0 and end > start:
+        new = text[:start] + section.rstrip("\n") + text[end + len(END):]
+        verb = "Updated"
+    elif start >= 0 or end >= 0:
+        raise SetupError(f"{path} has only one archcheck marker; fix or remove it and run setup again")
+    else:
+        new = text.rstrip("\n") + "\n\n" + section
+        verb = "Appended section to"
+    if new == text:
+        return f"{path} is up to date"
+    path.write_text(new, encoding="utf-8")
+    return f"{verb} {path}"
+
+
+def run(root: Path, hook: bool = True, agents_md: bool = True) -> list[str]:
+    try:
+        config.load(root)
+    except config.ConfigError as e:
+        raise SetupError(str(e)) from e
+    out = []
+    if agents_md:
+        out.append(write_agents_md(root))
+    if hook:
+        out.append(install_hook(root))
+    out.append("Other agents that read a different file (for example CLAUDE.md) can reference AGENTS.md.")
+    return out

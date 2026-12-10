@@ -25,7 +25,8 @@ try:
 except ImportError:
     HAVE_MCP = False
 
-TOOLS = {"arch_context", "arch_can_depend", "arch_check", "arch_metrics", "arch_rule", "arch_request_exception"}
+TOOLS = {"arch_context", "arch_can_depend", "arch_check", "arch_metrics", "arch_rule", "arch_request_exception",
+         "arch_layout"}
 
 
 class PackagedRulesTest(unittest.TestCase):
@@ -111,7 +112,7 @@ class McpProtocolTest(ProjectCase):
         for t in tools:
             with self.subTest(tool=t.name):
                 self.assertTrue(t.output_schema, "every tool declares an output schema")
-                self.assertEqual(t.annotations.read_only_hint, t.name != "arch_request_exception")
+                self.assertEqual(t.annotations.read_only_hint, t.name == "arch_rule")
                 self.assertFalse(t.annotations.destructive_hint)
                 self.assertTrue(t.description)
 

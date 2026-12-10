@@ -28,6 +28,11 @@ DEFAULT_SEVERITY = {
     "DEP-10": "blocking",   # inner layer inherits from or is annotated with a forbidden framework type
 }
 
+UNCLASSIFIED = "unclassified"  # layer of components whose layer is unknown; no layer rule applies
+# Rules whose result depends on which layer a component is in. While an auto-generated
+# layout is unconfirmed they are reported as warnings.
+LAYER_RULES = {"DEP-01", "DEP-04", "DEP-05", "DEP-08", "DEP-10", "EMB-03"}
+
 DEFAULT_TESTS = ["tests/**", "test/**", "src/test/**", "**/__tests__/**", "**/test_*.py", "**/*_test.*",
                  "**/*.test.*", "**/*.spec.*", "**/*Test.java", "**/*Tests.java"]
 
@@ -72,6 +77,11 @@ class Config:
     severity: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_SEVERITY))
     exceptions: list[Exception_] = field(default_factory=list)
     tests: list[str] = field(default_factory=lambda: list(DEFAULT_TESTS))
+    auto: bool = False        # maintained by cleararch (components follow the source tree)
+    confirmed: bool = True    # false: layers are inferred, layer rules are warnings
+
+    def ranked(self, layer: str) -> bool:
+        return layer != UNCLASSIFIED
 
     def is_test(self, file: str) -> bool:
         return any(fnmatch.fnmatchcase(file, p) or (p.startswith("**/") and fnmatch.fnmatchcase(file, p[3:]))
@@ -142,7 +152,7 @@ def find_root(start: Path) -> Path | None:
     return None
 
 
-def load(root: Path) -> Config:
+def load_data(root: Path) -> dict:
     path = root / CONFIG_NAME
     if not path.is_file():
         raise ConfigError(f"{CONFIG_NAME} not found in {root}")
@@ -150,14 +160,20 @@ def load(root: Path) -> Config:
         data = loads(path.read_text(encoding="utf-8"))
     except YamlError as e:
         raise ConfigError(f"{CONFIG_NAME}: {e}") from e
-    return parse(data, root)
+    if not isinstance(data, dict):
+        raise ConfigError("top level must be a mapping")
+    return data
+
+
+def load(root: Path) -> Config:
+    return parse(load_data(root), root)
 
 
 def parse(data: Any, root: Path) -> Config:
     if not isinstance(data, dict):
         raise ConfigError("top level must be a mapping")
     known = {"version", "languages", "layers", "components", "forbidden", "ignore",
-             "metrics", "rules", "exceptions", "tests"}
+             "metrics", "rules", "exceptions", "tests", "auto", "confirmed"}
     unknown = set(data) - known
     if unknown:
         raise ConfigError(f"unknown top-level keys: {', '.join(sorted(unknown))}")
@@ -219,6 +235,11 @@ def parse(data: Any, root: Path) -> Config:
     cfg.stable_exempt = _str_list(m.get("stable_exempt"), "metrics.stable_exempt")
     if tests is not None:
         cfg.tests = _str_list(tests, "tests")
+    for key in ("auto", "confirmed"):
+        if key in data:
+            if not isinstance(data[key], bool):
+                raise ConfigError(f"{key} must be true or false")
+            setattr(cfg, key, data[key])
 
     rules = data.get("rules") or {}
     if not isinstance(rules, dict):

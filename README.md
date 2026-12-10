@@ -8,7 +8,7 @@
 - **语言插件化**：核心不认识任何语言，各语言通过子进程和 JSON 协议提供依赖图。
 - **核心零依赖**：只用 Python 3.10+ 标准库。MCP 服务是可选功能。
 
-> 当前状态：0.2.1 预览版，通过 GitHub Releases 发布，尚未发布到 PyPI。核心、CLI、pre-commit hook、MCP 服务以及 C、C++、Python、Java、JavaScript、TypeScript 六个内置语言插件已实现并有测试。其他语言可按[插件协议](docs/plugins.md)自行编写。`cleararch init` 尚未实现，需要手写 `arch.yml`。
+> 当前状态：0.3.0 预览版，通过 GitHub Releases 发布，尚未发布到 PyPI。核心、CLI、pre-commit hook、MCP 服务以及 C、C++、Python、Java、JavaScript、TypeScript 六个内置语言插件已实现并有测试。其他语言可按[插件协议](docs/plugins.md)自行编写。项目里没有 `arch.yml` 时，cleararch 在第一次被调用时自动扫描并生成，之后随源码目录自动维护，不需要手动执行任何命令。
 
 ## 安装
 
@@ -30,43 +30,14 @@ pip install -e '.[mcp]'      # 不需要 MCP 服务时去掉 [mcp]
 
 ## 快速开始
 
-1. 在项目根目录写 `arch.yml`，从内到外列出各层，并把每个源码目录登记为组件：
+安装一次后，所有项目自动生效，不需要在项目里运行任何命令：
 
-   ```yaml
-   version: 1
-   languages: [python]          # 内置：c、cpp、python、java、javascript、typescript；省略时按文件类型自动识别
-   layers: [entities, usecases, adapters, frameworks, main]
-   components:
-     - { name: order-entities, layer: entities, path: src/order/entities }
-     - { name: order-usecases, layer: usecases, path: src/order/usecases, public: src/order/usecases/api }
-     - { name: order-web,      layer: adapters, path: src/order/web }
-     - { name: app-main,       layer: main,     path: src/main }
-   forbidden:
-     entities: ["sqlite3*", "requests"]
-     usecases: ["sqlite3*", "requests"]
-   ```
+1. agent 第一次在某个项目里调用 cleararch 工具时，cleararch 扫描源码，按目录名推断分层，生成 `arch.yml`，并把已有问题记入基线 `.cleararch/baseline.json`。
+2. 之后每次调用都会核对源码目录：新目录自动登记为组件，没有源码的目录自动移除。
+3. 推断出的分层在确认前只告警、不阻断。agent 用 `arch_context` 查看分层，用 `arch_layout` 修正某个组件的层或确认整个分层；确认后越层依赖开始阻断。
+4. 安装器把使用说明写进各 agent 的全局指引文件（如 `~/.claude/CLAUDE.md`、`~/.codex/AGENTS.md`），agent 在任何项目里都会按说明调用 cleararch。
 
-   完整字段见 [docs/workflow.md](docs/workflow.md#2-架构配置示例)。
-
-2. 记录现有违规作为基线（由人运行，并提交生成的 `.cleararch/baseline.json`）：
-
-   ```bash
-   cleararch baseline
-   ```
-
-3. 安装 pre-commit hook，并在 `AGENTS.md` 中写入给 agent 的规则摘要：
-
-   ```bash
-   cleararch setup
-   ```
-
-   已有自己的 pre-commit hook，或使用 husky、lefthook 等 hook 管理工具时，`setup` 不会覆盖它们，而是打印要加入的命令。
-
-4. 用 `install.py` 安装时 MCP 服务已自动登记。其他客户端可用 `cleararch install --config <文件>`，或手动登记：
-
-   ```json
-   { "command": "cleararch", "args": ["mcp"] }
-   ```
+手写的 `arch.yml`（没有 `auto: true`）不会被自动修改。完整字段见 [docs/workflow.md](docs/workflow.md#2-架构配置示例)。可选：在项目里运行 `cleararch setup` 安装 pre-commit hook，提交时强制检查。
 
 ## 命令
 
@@ -94,6 +65,7 @@ pip install -e '.[mcp]'      # 不需要 MCP 服务时去掉 [mcp]
 | `arch_check` | 是 | 同 `cleararch check`，`blocking` 为空才算通过 |
 | `arch_metrics` | 是 | 同 `cleararch metrics`，不保存历史 |
 | `arch_rule` | 是 | 按编号或分组查规则 |
+| `arch_layout` | 否 | 修正推断出的组件分层或公开入口，确认分层 |
 | `arch_request_exception` | 否 | 只写例外申请文件，人批准后才生效 |
 
 另有资源 `cleararch://rules`、`cleararch://rules/{编号}` 和提示 `arch_self_review`。每个工具都要求传入绝对路径 `project_root`，服务不保存状态、不收集使用数据。唯一的联网行为是启动时查询 GitHub Releases 的新版本，可用 `CLEARARCH_NO_UPDATE=1` 关闭。设计说明见 [docs/mcp.md](docs/mcp.md)。

@@ -158,6 +158,8 @@ def install(home: Path | None = None, *, client_keys: list[str] | None = None, c
         for c in targets:
             try:
                 out.append(f"{c.title}: {clients.register(c, py, args)} ({c.config()})")
+                if c.guidance:
+                    out.append(f"{c.title} guidance: {clients.write_guidance(c.guidance())} ({c.guidance()})")
             except clients.ClientError as e:
                 out.append(f"{c.title}: skipped, {e}")
         for f in config_files:
@@ -183,6 +185,13 @@ def uninstall(home: Path | None = None, *, purge: bool = False) -> list[str]:
             r = f"skipped, {e}"
         if r != "absent":
             out.append(f"{c.title}: {r}")
+        if c.guidance:
+            try:
+                g = clients.remove_guidance(c.guidance())
+            except (clients.ClientError, OSError) as e:
+                g = f"skipped, {e}"
+            if g != "absent":
+                out.append(f"{c.title} guidance: {g}")
     if purge and home.exists():
         shutil.rmtree(home)
         out.append(f"Removed {home}")

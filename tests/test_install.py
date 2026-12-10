@@ -183,6 +183,19 @@ class InstallTest(HomeCase):
                            capture_output=True, text=True, env=env)
         self.assertTrue(json.loads(r.stdout)["running_from_install"], r.stdout + r.stderr)
 
+    def test_guidance_written_once_and_removed(self):
+        (self.user / ".codex").mkdir()
+        (self.user / ".codex" / "AGENTS.md").write_text("# Mine\n\nKeep.\n")
+        with mock.patch.object(install, "prepare_python", return_value=sys.executable):
+            install.install(self.home)
+            install.install(self.home)
+        text = (self.user / ".codex" / "AGENTS.md").read_text()
+        self.assertEqual(text.count(clients.BEGIN), 1)
+        self.assertIn("Keep.", text)
+        self.assertIn("arch_context", text)
+        install.uninstall(self.home)
+        self.assertEqual((self.user / ".codex" / "AGENTS.md").read_text(), "# Mine\n\nKeep.\n")
+
     def test_launcher_uses_updated_version(self):
         with mock.patch.object(install, "prepare_python", return_value=sys.executable):
             install.install(self.home, register_clients=False)

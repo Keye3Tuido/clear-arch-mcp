@@ -15,9 +15,10 @@ from typing import Iterable, Literal
 
 from . import baseline as _baseline
 from . import config as _config
-from . import gitchanges, metrics as _metrics, plugin_host, projectfiles, rules
+from . import autoconfig, gitchanges, metrics as _metrics, plugin_host, projectfiles, rules
 from . import waivers as _waivers
 from .model import Graph, Violation
+from .yamlsubset import loads as loads_yaml
 
 Scope = Literal["changed", "staged", "files", "full"]
 SELF_REVIEW = ["CMP-01", "CLS-01", "CMP-06", "DEP-07", "TST-02"]
@@ -50,6 +51,111 @@ def _rel(root: Path, path: str) -> str:
     return str(pp)
 
 
+def _source_files(root: Path) -> list[str]:
+    try:
+        plugins = list(plugin_host.discover().values())
+    except plugin_host.PluginError as e:
+        raise ServiceError(str(e)) from e
+    return [f for f in projectfiles.list_files(root) if any(p.handles(f) for p in plugins)]
+
+
+def _write_config(root: Path, data: dict) -> None:
+    text = autoconfig.dump(data)
+    try:
+        _config.parse(loads_yaml(text), root)
+    except (_config.ConfigError, ValueError) as e:
+        raise ServiceError(f"generated arch.yml would be invalid, nothing written: {e}") from e
+    _waivers._atomic_write(root / _config.CONFIG_NAME, text)
+
+
+def prepare(project_root: str | Path) -> tuple[Path, list[str]]:
+    """Make the project ready without any human step: find its arch.yml, generate one
+    (plus a baseline of existing problems) when the project has none, and keep an
+    auto-maintained one in step with the source tree. Returns (root, notes)."""
+    given = _root(project_root)
+    root = _config.find_root(given)
+    if root is None:
+        try:
+            root = gitchanges.repo_top(given)  # a directory inside a work tree: use its top
+        except gitchanges.GitError:
+            root = given
+    notes: list[str] = []
+    path = root / _config.CONFIG_NAME
+    if not path.is_file():
+        if not autoconfig.is_project_root(root):
+            raise ServiceError(f"{root} has no {_config.CONFIG_NAME} and is not a project root (no git "
+                               "work tree top or build file); pass the project's top directory")
+        files = _source_files(root)
+        if not files:
+            raise ServiceError(f"no source files that a cleararch language plugin understands under {root}")
+        _write_config(root, autoconfig.generate(files))
+        entries = write_baseline(root)["entries"]
+        notes.append(f"created {_config.CONFIG_NAME} with inferred layers and a baseline of {entries} existing "
+                     "problems. Layer rules are warnings until the layout is confirmed: review the components "
+                     "(arch_context) and fix or confirm them with arch_layout.")
+        return root, notes
+    try:
+        data = _config.load_data(root)
+    except _config.ConfigError as e:
+        raise ServiceError(str(e)) from e
+    if data.get("auto"):
+        new, changes = autoconfig.refresh(data, _source_files(root))
+        if changes:
+            _write_config(root, new)
+            notes += [f"arch.yml: {c}" for c in changes]
+    if data.get("confirmed") is False:
+        notes.append("layers in arch.yml are inferred and not confirmed yet; layer rules are warnings. "
+                     "Review them with arch_context and confirm or fix them with arch_layout.")
+    return root, notes
+
+
+def layout(project_root: str | Path, updates: Iterable[dict] = (), confirm: bool = False) -> dict:
+    """Change layers or public entries of components in an auto-maintained arch.yml, and
+    optionally mark the layout as confirmed (layer rules then block)."""
+    root, notes = prepare(project_root)
+    data = _config.load_data(root)
+    if not data.get("auto"):
+        raise ServiceError("arch.yml is maintained by hand (auto is not true); a person edits it")
+    comps = {c.get("name"): c for c in data.get("components") or [] if isinstance(c, dict)}
+    layers = list(data.get("layers") or [])
+    changed = []
+    for u in updates:
+        name = u.get("component")
+        if name not in comps:
+            raise ServiceError(f"unknown component {name!r}; known: {', '.join(sorted(map(str, comps)))}")
+        if u.get("layer"):
+            layer = u["layer"]
+            if layer not in autoconfig.LAYERS:
+                raise ServiceError(f"layer must be one of {', '.join(autoconfig.LAYERS)}")
+            comps[name]["layer"] = layer
+            if layer not in layers:
+                layers.append(layer)
+                layers.sort(key=autoconfig.LAYERS.index)
+            changed.append(f"{name} -> {layer}")
+        if "public" in u:
+            pub = u["public"] or []
+            comps[name]["public"] = pub if pub else None
+            if not pub:
+                comps[name].pop("public", None)
+            changed.append(f"{name} public -> {pub or 'none'}")
+    used = {c.get("layer") for c in comps.values()}
+    data["layers"] = [l for l in layers if l in used or l == autoconfig.UNCLASSIFIED]
+    data["forbidden"] = {k: v for k, v in (data.get("forbidden") or {}).items() if k in data["layers"]}
+    for inner in ("entities", "usecases"):
+        if inner in data["layers"] and inner not in data["forbidden"]:
+            data["forbidden"][inner] = list(autoconfig.DEFAULT_FORBIDDEN)
+    if not data["forbidden"]:
+        data.pop("forbidden")
+    if confirm:
+        data["confirmed"] = True
+        changed.append("layout confirmed: layer rules now block")
+    _write_config(root, data)
+    if confirm or changed:
+        write_baseline(root)  # problems that already exist under the new layout are not new
+    return {"root": str(root), "changed": changed, "confirmed": bool(data.get("confirmed")),
+            "notes": notes}
+
+
 def _load(root: Path) -> _config.Config:
     try:
         return _config.load(root)
@@ -65,11 +171,11 @@ def _violation(v: Violation) -> dict:
 # ---------------------------------------------------------------- arch_context
 
 def context(project_root: str | Path, paths: Iterable[str] = ()) -> dict:
-    root = _root(project_root)
+    root, notes = prepare(project_root)
     cfg = _load(root)
     paths = [_rel(root, p) for p in paths]
     if not paths:
-        return {"layers": cfg.layers,
+        return {"root": str(root), "notes": notes, "confirmed": cfg.confirmed, "layers": cfg.layers,
                 "components": [{"name": c.name, "layer": c.layer, "path": c.path,
                                 "public": list(c.public)} for c in cfg.components],
                 "hint": "Only outer layers may depend on inner ones. Layers, innermost first: "
@@ -94,7 +200,7 @@ def context(project_root: str | Path, paths: Iterable[str] = ()) -> dict:
                                                if o.name != c.name and o.layer in allowed_layers),
             "forbidden_libraries": cfg.forbidden.get(c.layer, []),
         })
-    return {"paths": out}
+    return {"root": str(root), "notes": notes, "confirmed": cfg.confirmed, "paths": out}
 
 
 # ---------------------------------------------------------------- arch_can_depend
@@ -103,7 +209,7 @@ def can_depend(project_root: str | Path, src: str, targets: Iterable[str]) -> di
     """Judge each target as it would be written in ``src``: a project path, an import or
     include specifier (resolved by the language plugin, including aliases and include
     directories), or a library name. Problems with one target never fail the whole call."""
-    root = _root(project_root)
+    root, notes = prepare(project_root)
     cfg = _load(root)
     src = _rel(root, src)
     if cfg.component_of(src) is None:
@@ -125,7 +231,7 @@ def can_depend(project_root: str | Path, src: str, targets: Iterable[str]) -> di
         except ServiceError as e:
             results.append({"target": t, "allowed": False, "rule": None, "reason": str(e),
                             "fix": "Pass a path inside the project, an import specifier or a library name."})
-    return {"from": src, "results": results}
+    return {"from": src, "results": results, "notes": notes}
 
 
 def _judge(root: Path, cfg: _config.Config, src: str, t: str, res: dict | None, today: _dt.date) -> dict:
@@ -217,7 +323,7 @@ DEFAULT_INCLUDE = ("deps", "cycles")
 def check(project_root: str | Path, scope: Scope = "changed", base: str = "HEAD",
           files: Iterable[str] = (), include: Iterable[str] = DEFAULT_INCLUDE,
           use_baseline: bool = True, today: _dt.date | None = None) -> dict:
-    root = _root(project_root)
+    root, prep_notes = prepare(project_root)
     include = set(include) or set(DEFAULT_INCLUDE)
     unknown = include - {"deps", "cycles", "metrics"}
     if unknown:
@@ -226,9 +332,9 @@ def check(project_root: str | Path, scope: Scope = "changed", base: str = "HEAD"
     selected = _scope_files(root, scope, base, files)
     if selected is not None and not selected:
         return {"scope": scope, "files_checked": 0, "blocking": [], "warnings": [],
-                "baseline_hits": 0, "self_review": [], "metrics": None, "notes": []}
+                "baseline_hits": 0, "self_review": [], "metrics": None, "notes": prep_notes}
     if scope != "staged":
-        return _check_tree(root, root, scope, selected, include, use_baseline, today, [])
+        return _check_tree(root, root, scope, selected, include, use_baseline, today, prep_notes)
     # Check exactly what would be committed: the index, not the work tree.
     tmp = Path(tempfile.mkdtemp(prefix="cleararch-index-"))
     try:
@@ -241,7 +347,7 @@ def check(project_root: str | Path, scope: Scope = "changed", base: str = "HEAD"
                 (snap / keep).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(root / keep, snap / keep)
         return _check_tree(root, snap, scope, selected, include, use_baseline, today,
-                           ["checked the staged (index) version of each file"])
+                           [*prep_notes, "checked the staged (index) version of each file"])
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -289,7 +395,10 @@ def _check_tree(root: Path, tree: Path, scope: str, selected: list[str] | None, 
 
 
 def write_baseline(project_root: str | Path) -> dict:
-    """Record every current violation (full check, cycles included) as accepted. Human-run only."""
+    """Record every current violation (full check, cycles included) as accepted.
+
+    Run automatically when cleararch creates arch.yml or the layout changes, so only
+    problems introduced afterwards are reported as new."""
     root = _root(project_root)
     cfg = _load(root)
     graph, extra = build_graph(root, cfg, None)
@@ -303,7 +412,7 @@ def write_baseline(project_root: str | Path) -> dict:
 
 def metrics(project_root: str | Path, components: Iterable[str] = (), compare_to: str | None = None,
             save_as: str | None = None) -> dict:
-    root = _root(project_root)
+    root, notes = prepare(project_root)
     cfg = _load(root)
     graph, _ = build_graph(root, cfg, None)
     m = _metrics.compute(cfg, graph)
@@ -313,7 +422,7 @@ def metrics(project_root: str | Path, components: Iterable[str] = (), compare_to
         raise ServiceError(f"unknown components: {', '.join(sorted(unknown))}")
     out: dict = {"components": {n: asdict(v) for n, v in m.items() if not wanted or n in wanted},
                  "summary": _metrics.summary(m),
-                 "warnings": [_violation(v) for v in _metrics.violations(cfg, graph, m)]}
+                 "warnings": [_violation(v) for v in _metrics.violations(cfg, graph, m)], "notes": notes}
     try:
         if compare_to:
             saved = sorted(p.stem for p in (root / _metrics.HISTORY_DIR).glob("*.json"))

@@ -13,7 +13,9 @@ python3 install.py          # 在源码目录或解压后的发布包中运行
 3. 写入固定的启动器 `cleararch-launcher.py` 和命令 `bin/cleararch`。
 4. 检测本机已安装的客户端，把 MCP 服务登记到它们的用户级配置中。修改前备份为 `<文件>.cleararch-backup-<时间>`，只替换 cleararch 自己写的条目，遇到别人写的同名条目或无法解析的文件时跳过并提示。
 
-登记完成后重启 agent，cleararch 的工具就会出现。
+5. 把使用说明写进 Claude Code、Codex、Gemini CLI、Kiro 的用户级指引文件，用 `<!-- cleararch:begin -->` 标记包住，修改前备份，卸载时移除。
+
+登记完成后重启 agent，cleararch 的工具就会出现，agent 在任何项目里都会按指引调用它。
 
 | 客户端 | 配置文件 | 格式 |
 |---|---|---|

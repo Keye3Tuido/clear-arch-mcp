@@ -11,7 +11,7 @@ import datetime as _dt
 import fnmatch
 from collections.abc import Iterable
 
-from .config import Component, Config
+from .config import LAYER_RULES, Component, Config
 from .model import Graph, Use, Violation
 
 
@@ -90,6 +90,8 @@ def finalize(cfg: Config, violations: Iterable[Violation], today: _dt.date) -> l
                 continue
             seen_lines.add((v.file, v.line))
         sev = cfg.severity.get(v.rule, v.severity)
+        if not cfg.confirmed and sev == "blocking" and v.rule in LAYER_RULES:
+            sev = "warning"  # inferred layers: report, do not block
         if sev == "off" or (v.rule != "EXC-01" and cfg.exception_for(v.rule, v.file, today)):
             continue
         v = dataclasses.replace(v, severity=sev)
@@ -106,7 +108,7 @@ def dependency_violation(cfg: Config, src: str, dst: str) -> tuple[str, str, str
     a, b = cfg.component_of(src), cfg.component_of(dst)
     if a is None or b is None or a.name == b.name:
         return None  # unregistered files are reported once by STR-04
-    if cfg.layer_rank(a.layer) < cfg.layer_rank(b.layer):
+    if cfg.ranked(a.layer) and cfg.ranked(b.layer) and cfg.layer_rank(a.layer) < cfg.layer_rank(b.layer):
         return ("DEP-01",
                 f"{src} depends on {dst} ({a.layer} -> {b.layer}); inner layers must not depend on outer ones",
                 f"Define an interface or data structure in {a.layer} and let {b.name} implement or convert it.")
@@ -123,7 +125,8 @@ def use_violation(cfg: Config, u: Use) -> tuple[str, str, str] | None:
         return None
     if u.kind == "new" and u.dst:
         b = cfg.component_of(u.dst)
-        if b and b.name != a.name and cfg.layer_rank(a.layer) < cfg.layer_rank(b.layer):
+        if (b and b.name != a.name and cfg.ranked(a.layer) and cfg.ranked(b.layer)
+                and cfg.layer_rank(a.layer) < cfg.layer_rank(b.layer)):
             return ("DEP-04", f"{u.src} creates {u.name} from {b.name} ({a.layer} -> {b.layer})",
                     f"Take an interface owned by {a.layer} as a parameter; create {u.name} in the main component.")
     if u.kind in ("extends", "annotation"):
@@ -266,7 +269,8 @@ def cycle_violations(cfg: Config, graph: Graph, touched: set[str] | None = None)
     for scc in strongly_connected(list(comp), adj):
         members = set(scc)
         listed = sorted(e for (a, b), es in pair_edges.items() if a in members and b in members
-                        and cfg.layer_rank(comp[a].layer) == cfg.layer_rank(comp[b].layer) for e in es)
+                        and (not cfg.ranked(comp[a].layer) or not cfg.ranked(comp[b].layer)
+                             or cfg.layer_rank(comp[a].layer) == cfg.layer_rank(comp[b].layer)) for e in es)
         report(scc, listed, "components",
                "Break the cycle: invert one listed dependency with an interface, "
                "or move the shared part into a component both can depend on.")

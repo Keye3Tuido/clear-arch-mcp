@@ -40,17 +40,22 @@ def _update_note() -> list[str]:
     return [line] if line else []
 
 INSTRUCTIONS = (
+    "Use cleararch in every project you change; no setup is needed, it creates and maintains arch.yml itself. "
     "Call arch_context before creating a file or entering an unfamiliar directory. "
     "Call arch_can_depend before adding an import or include. "
     "Call arch_check before finishing a task and fix every blocking item. "
     "Report warnings and self-review answers in your summary. "
-    "Never edit arch.yml or the baseline; use arch_request_exception to ask a person for a waiver."
+    "If arch_context says the layout is not confirmed, check the inferred layers and fix or confirm them "
+    "with arch_layout. Do not edit arch.yml or the baseline by hand; ask for waivers with arch_request_exception."
 )
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
+# Tools that may create or refresh arch.yml and the baseline (never source files).
+MAINTAIN = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 REQUEST = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 
-ProjectRoot = Annotated[str, Field(description="Absolute path of the project directory that holds arch.yml.")]
+ProjectRoot = Annotated[str, Field(description="Absolute path of the project (or any directory inside it). "
+                                     "If the project has no arch.yml, cleararch creates one automatically.")]
 
 
 # ---------------------------------------------------------------- output schemas
@@ -86,6 +91,9 @@ class ComponentInfo(BaseModel):
 
 
 class ContextResult(BaseModel):
+    root: str | None = None
+    notes: list[str] = []
+    confirmed: bool | None = None
     layers: list[str] | None = None
     components: list[ComponentInfo] | None = None
     paths: list[PathContext] | None = None
@@ -95,6 +103,8 @@ class ContextResult(BaseModel):
 class DependResult(BaseModel):
     target: str
     allowed: bool
+    resolved: str | None = None
+    exists: bool | None = None
     rule: str | None = None
     reason: str | None = None
     fix: str | None = None
@@ -103,6 +113,7 @@ class DependResult(BaseModel):
 class CanDependResult(BaseModel):
     source: str = Field(alias="from")
     results: list[DependResult]
+    notes: list[str] = []
     model_config = {"populate_by_name": True}
 
 
@@ -123,6 +134,7 @@ class MetricsResult(BaseModel):
     summary: dict[str, Any]
     warnings: list[Violation]
     changes: list[dict[str, Any]] = []
+    notes: list[str] = []
 
 
 class RuleEntry(BaseModel):
@@ -137,6 +149,19 @@ class RuleEntry(BaseModel):
 class RuleResult(BaseModel):
     query: str
     rules: list[RuleEntry]
+
+
+class LayoutUpdate(BaseModel):
+    component: str
+    layer: str | None = None
+    public: list[str] | None = None
+
+
+class LayoutResult(BaseModel):
+    root: str
+    changed: list[str]
+    confirmed: bool
+    notes: list[str] = []
 
 
 class ExceptionRequestResult(BaseModel):
@@ -162,14 +187,14 @@ def _call(fn, *args, **kwargs):
 def build() -> MCPServer:
     srv = MCPServer("cleararch", instructions=INSTRUCTIONS, version=__version__)
 
-    @srv.tool(annotations=READ_ONLY, description=(
+    @srv.tool(annotations=MAINTAIN, description=(
         "Show the layer, component, allowed dependencies, public entry and forbidden libraries for "
         "project paths. With no paths, return the layer order and all components."))
     def arch_context(project_root: ProjectRoot,
                      paths: Annotated[list[str], Field(description="Files or directories, relative to project_root.")] = []
                      ) -> Annotated[CallToolResult, ContextResult]:
         data = _call(service.context, project_root, paths)
-        notes = _update_note()
+        notes = [*data.get("notes", []), *_update_note()]
         if "paths" in data:
             text = "\n".join(
                 f"{p['path']}: not registered. {p['hint']}" if p["unregistered"] else
@@ -181,7 +206,7 @@ def build() -> MCPServer:
             text += "\n" + "\n".join(notes)
         return _result(data, text)
 
-    @srv.tool(annotations=READ_ONLY, description=(
+    @srv.tool(annotations=MAINTAIN, description=(
         "Before adding imports or includes, check whether `source` may depend on each target. "
         "A target containing '/' is a project path; anything else is an external library name."))
     def arch_can_depend(project_root: ProjectRoot,
@@ -193,7 +218,7 @@ def build() -> MCPServer:
                          f"{r['target']}: denied by {r['rule']}. {r['fix']}" for r in data["results"])
         return _result(data, text)
 
-    @srv.tool(annotations=READ_ONLY, description=(
+    @srv.tool(annotations=MAINTAIN, description=(
         "Check architecture rules and report only problems that are not in the baseline. The task "
         "is done only when `blocking` is empty. Dependency rules and cycles are checked by default; "
         "`metrics` analyses the whole project and is slower."))
@@ -210,7 +235,7 @@ def build() -> MCPServer:
             f"passed: {data['files_checked']} files checked, no new problems")
         return _result(data, text)
 
-    @srv.tool(annotations=READ_ONLY, description=(
+    @srv.tool(annotations=MAINTAIN, description=(
         "Compute Fan-in, Fan-out, instability I, abstractness A and distance D for components, flag "
         "the zones of pain and uselessness, and optionally compare D with a saved version."))
     def arch_metrics(project_root: ProjectRoot,
@@ -229,6 +254,16 @@ def build() -> MCPServer:
                          + (f"\n  example: {r['example']}\n  fix: {r['how_to_fix']}" if r.get("example") else "")
                          for r in data["rules"])
         return _result(data, text)
+
+    @srv.tool(annotations=REQUEST, description=(
+        "Maintain the inferred layer layout of a project: set a component's layer (entities, usecases, "
+        "adapters, frameworks, main or unclassified) or public entry, and set confirm=true once the layers "
+        "match the real design. Until confirmed, layer rules only warn. Existing problems are re-baselined."))
+    def arch_layout(project_root: ProjectRoot,
+                    updates: Annotated[list[LayoutUpdate], Field(description="Changes per component.")] = [],
+                    confirm: bool = False) -> Annotated[CallToolResult, LayoutResult]:
+        data = _call(service.layout, project_root, [u.model_dump(exclude_unset=True) for u in updates], confirm)
+        return _result(data, "\n".join(data["changed"] + data["notes"]) or "no change")
 
     @srv.tool(annotations=REQUEST, description=(
         "Ask a person to waive one rule for one path until a date. Writes a request file only; "

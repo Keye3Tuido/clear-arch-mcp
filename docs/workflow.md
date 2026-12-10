@@ -149,10 +149,8 @@ exec <安装时的 Python> -m cleararch check --root <项目相对仓库根的�
 
 ## 7. 接入已有项目
 
-以下第 1 步的 `init` 尚未实现，目前需要手写 `arch.yml`。
-
-1. `cleararch init`：根据目录和插件识别结果生成 `arch.yml` 草稿，人工确认每个组件的层归属。
-2. `cleararch baseline`：记录现有违规。基线只能减少，新增条目需要人确认。
+1. 不需要手动生成：agent 第一次调用 cleararch 工具时自动生成 `arch.yml`（`auto: true`、`confirmed: false`）并写入基线；agent 用 `arch_layout` 修正和确认分层。
+2. 基线随 `arch.yml` 自动生成；分层改动或确认后自动重建，只把之后新增的问题报告出来。
 3. `cleararch setup`：写入 `AGENTS.md` 片段，安装 pre-commit hook。
 4. 运行 `python3 install.py`（或 `cleararch install`）登记 MCP 服务，见 [clients.md](clients.md)。
 5. 先只开启 DEP-01、DEP-02、DEP-05 三条阻断规则，其余规则以告警运行两到四周，再逐步改为阻断。调整记入 `docs/adr/`。

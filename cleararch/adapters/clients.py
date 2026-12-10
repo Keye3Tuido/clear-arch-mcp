@@ -33,6 +33,7 @@ class Client:
     detect: Callable[[], Path]   # exists when the client is installed for this user
     fmt: str                     # "json" (mcpServers) or "toml" (mcp_servers tables)
     extra: tuple[tuple[str, str], ...] = ()
+    guidance: Callable[[], Path] | None = None  # user-level instructions file the agent always reads
 
 
 def _home() -> Path:
@@ -49,11 +50,14 @@ def _appdata() -> Path:
 
 CLIENTS = [
     Client("claude-code", "Claude Code", lambda: _home() / ".claude.json", lambda: _home() / ".claude", "json",
-           (("type", "stdio"),)),
-    Client("codex", "Codex", lambda: _home() / ".codex" / "config.toml", lambda: _home() / ".codex", "toml"),
-    Client("gemini", "Gemini CLI", lambda: _home() / ".gemini" / "settings.json", lambda: _home() / ".gemini", "json"),
+           (("type", "stdio"),), lambda: _home() / ".claude" / "CLAUDE.md"),
+    Client("codex", "Codex", lambda: _home() / ".codex" / "config.toml", lambda: _home() / ".codex", "toml",
+           (), lambda: _home() / ".codex" / "AGENTS.md"),
+    Client("gemini", "Gemini CLI", lambda: _home() / ".gemini" / "settings.json", lambda: _home() / ".gemini", "json",
+           (), lambda: _home() / ".gemini" / "GEMINI.md"),
     Client("cursor", "Cursor", lambda: _home() / ".cursor" / "mcp.json", lambda: _home() / ".cursor", "json"),
-    Client("kiro", "Kiro", lambda: _home() / ".kiro" / "settings" / "mcp.json", lambda: _home() / ".kiro", "json"),
+    Client("kiro", "Kiro", lambda: _home() / ".kiro" / "settings" / "mcp.json", lambda: _home() / ".kiro", "json",
+           (), lambda: _home() / ".kiro" / "steering" / "cleararch.md"),
     Client("windsurf", "Windsurf", lambda: _home() / ".codeium" / "windsurf" / "mcp_config.json",
            lambda: _home() / ".codeium" / "windsurf", "json"),
     Client("claude-desktop", "Claude Desktop", lambda: _appdata() / "Claude" / "claude_desktop_config.json",
@@ -213,3 +217,39 @@ def unregister(client: Client) -> str:
 def register_file(path: Path, command: str, args: list[str]) -> str:
     return register_toml(path, command, args) if path.suffix == ".toml" else register_json(path, command, args)
 
+
+
+# ---------------------------------------------------------------- user-level guidance
+
+BEGIN, END = "<!-- cleararch:begin -->", "<!-- cleararch:end -->"
+GUIDANCE = Path(__file__).resolve().parent.parent / "templates" / "global-guidance.md"
+
+
+def write_guidance(path: Path) -> str:
+    """Add or replace the marked cleararch section; the rest of the file is kept."""
+    section = GUIDANCE.read_text(encoding="utf-8").strip()
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    if text.count(BEGIN) != text.count(END) or text.count(BEGIN) > 1:
+        raise ClientError(f"{path} has broken cleararch markers; not changed")
+    if BEGIN in text:
+        a, b = text.index(BEGIN), text.index(END) + len(END)
+        new = text[:a] + section + text[b:]
+    else:
+        new = (text.rstrip("\n") + "\n\n" if text.strip() else "") + section + "\n"
+    if new == text:
+        return "unchanged"
+    _backup(path)
+    _write(path, new)
+    return "updated" if BEGIN in text else "added"
+
+
+def remove_guidance(path: Path) -> str:
+    if not path.exists():
+        return "absent"
+    text = path.read_text(encoding="utf-8")
+    if BEGIN not in text or END not in text:
+        return "absent"
+    a, b = text.index(BEGIN), text.index(END) + len(END)
+    _backup(path)
+    _write(path, (text[:a].rstrip("\n") + "\n" + text[b:].lstrip("\n")).strip("\n") + "\n")
+    return "removed"

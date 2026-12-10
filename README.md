@@ -8,7 +8,7 @@
 - **语言插件化**：核心不认识任何语言，各语言通过子进程和 JSON 协议提供依赖图。
 - **核心零依赖**：只用 Python 3.10+ 标准库。MCP 服务是可选功能。
 
-> 当前状态：0.3.0 预览版，通过 GitHub Releases 发布，尚未发布到 PyPI。核心、CLI、pre-commit hook、MCP 服务以及 C、C++、Python、Java、JavaScript、TypeScript 六个内置语言插件已实现并有测试。其他语言可按[插件协议](docs/plugins.md)自行编写。项目里没有 `arch.yml` 时，cleararch 在第一次被调用时自动扫描并生成，之后随源码目录自动维护，不需要手动执行任何命令。
+> 当前状态：0.3.1 预览版，通过 GitHub Releases 发布，尚未发布到 PyPI。核心、CLI、pre-commit hook、MCP 服务以及 C、C++、Python、Java、JavaScript、TypeScript 六个内置语言插件已实现并有测试。其他语言可按[插件协议](docs/plugins.md)自行编写。项目里没有 `arch.yml` 时，cleararch 在第一次被调用时自动扫描并生成，之后随源码目录自动维护，不需要手动执行任何命令。
 
 ## 安装
 
@@ -36,6 +36,19 @@ pip install -e '.[mcp]'      # 不需要 MCP 服务时去掉 [mcp]
 2. 之后每次调用都会核对源码目录：新目录自动登记为组件，没有源码的目录自动移除。
 3. 推断出的分层在确认前只告警、不阻断。agent 用 `arch_context` 查看分层，用 `arch_layout` 修正某个组件的层或确认整个分层；确认后越层依赖开始阻断。
 4. 安装器把使用说明写进各 agent 的全局指引文件（如 `~/.claude/CLAUDE.md`、`~/.codex/AGENTS.md`），agent 在任何项目里都会按说明调用 cleararch。
+
+`arch.yml` 和 `.cleararch/` 目录（基线 `baseline.json`、创建时的提交 `state.json`、分层修改记录 `layout-log.jsonl`）需要随代码提交。为防止 agent 掩盖自己引入的问题，自动重建基线时只接受已提交且未改动的文件中的问题；确认分层时，只接受 `arch.yml` 创建前就存在的问题；会让未提交文件中的问题消失的分层或公开入口修改会被拒绝。
+
+**是否达标不依赖动态维护的状态。** 每次 `arch_check` 的结果里都有一个 `standard` 字段：它对整个项目做全量检查，不使用基线，把未确认的分层也按已确认处理，回答"项目现在是否满足全部规则"。即使有人绕过 MCP 和 pre-commit 直接提交，它也能发现：
+
+- 基线里的问题算作未偿还的债务，不算达标；
+- 根据 git 历史（添加 `arch.yml` 的提交和当时提交的基线）找出事后才加进基线、且对应代码也是事后改的条目；
+- `arch.yml` 或基线在 cleararch 之外被修改；
+- `arch.yml` 中削弱规则的修改：调整层顺序、删掉禁止库、删掉仍有源码的组件、放宽公开入口、关闭自动维护、降低规则级别、新增忽略规则，以及会掩盖现有问题的改层。比对对象是 git 中每个已提交版本和工作区版本，不信任仓库里的任何记录文件；
+- 判断时不使用 `arch.yml` 里的例外、降级规则和自定义忽略规则；被例外覆盖的问题单独列出，不算达标；
+- 还没有分层的组件（`unclassified`）不算达标，因为层规则检查不到它们。
+
+CI 中可用 `cleararch check --require-standard`，不达标即失败。
 
 手写的 `arch.yml`（没有 `auto: true`）不会被自动修改。完整字段见 [docs/workflow.md](docs/workflow.md#2-架构配置示例)。可选：在项目里运行 `cleararch setup` 安装 pre-commit hook，提交时强制检查。
 

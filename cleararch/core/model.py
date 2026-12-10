@@ -82,9 +82,14 @@ class Violation:
     fix: str = ""
     severity: Severity = "blocking"
     component: str = ""  # set for component-level findings (metrics)
+    files: tuple[str, ...] = ()  # every file involved (cycles), for baseline decisions
 
     @property
     def key(self) -> str:
+        # A cycle is identified by its members; the file it is reported at can move when an
+        # unrelated edge changes, and that must not turn an old cycle into a new one.
+        if self.rule == "DEP-02":
+            return f"{self.rule}||{self.subject}"
         return f"{self.rule}|{self.file}|{self.subject}"
 
 

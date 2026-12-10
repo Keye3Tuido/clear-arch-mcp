@@ -20,12 +20,20 @@ def _git(root: Path, *args: str) -> str:
     except FileNotFoundError as e:
         raise GitError("git is not installed") from e
     if proc.returncode != 0:
-        raise GitError(proc.stderr.strip() or f"git {' '.join(args)} failed")
+        msg = (proc.stderr.strip().splitlines() or [f"git {' '.join(args)} failed"])[0]
+        raise GitError(msg[:300])
     return proc.stdout
 
 
 def _paths(out: str) -> list[str]:
     return sorted({p for p in out.split("\0") if p})
+
+
+def in_work_tree(root: Path) -> bool:
+    try:
+        return _git(root, "rev-parse", "--is-inside-work-tree").strip() == "true"
+    except GitError:
+        return False
 
 
 def has_commits(root: Path) -> bool:
@@ -79,3 +87,12 @@ def snapshot_index(root: Path, dest: Path) -> Path:
     if proc.returncode != 0:
         raise GitError(proc.stderr.strip() or "git checkout-index failed")
     return dest.resolve() / root.resolve().relative_to(top)
+
+
+def submodules(root: Path) -> list[str]:
+    """Paths (relative to ``root``) of git submodules checked out below ``root``."""
+    try:
+        out = _git(root, "ls-files", "-s", "-z")
+    except GitError:
+        return []
+    return sorted(e.split("\t", 1)[1] for e in out.split("\0") if e.startswith("160000 ") and "\t" in e)

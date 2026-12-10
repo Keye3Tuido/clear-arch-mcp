@@ -36,6 +36,8 @@ def check(result: dict, fmt: str) -> str:
     m = result.get("metrics")
     if m:
         lines.append(metrics_table(m["components"]))
+    if result.get("standard"):
+        lines.append(result["standard"]["summary"])
     status = "FAILED" if result["blocking"] else "passed"
     lines.append(f"cleararch {status}: {result['files_checked']} files checked, "
                  f"{len(result['blocking'])} blocking, {len(result['warnings'])} warnings, "

@@ -193,8 +193,13 @@ class InstallTest(HomeCase):
         self.assertEqual(text.count(clients.BEGIN), 1)
         self.assertIn("Keep.", text)
         self.assertIn("arch_context", text)
+        (self.user / ".kiro").mkdir()
+        with mock.patch.object(install, "prepare_python", return_value=sys.executable):
+            install.install(self.home)
+        self.assertTrue((self.user / ".kiro/steering/cleararch.md").is_file())
         install.uninstall(self.home)
         self.assertEqual((self.user / ".codex" / "AGENTS.md").read_text(), "# Mine\n\nKeep.\n")
+        self.assertFalse((self.user / ".kiro/steering/cleararch.md").exists())
 
     def test_launcher_uses_updated_version(self):
         with mock.patch.object(install, "prepare_python", return_value=sys.executable):

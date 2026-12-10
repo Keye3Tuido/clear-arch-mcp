@@ -88,6 +88,7 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 - `include`：默认 `["deps", "cycles"]`，可加 `metrics`。`changed`、`staged` 范围下只报告从改动文件出发的环边。
 - 输出 `blocking`、`warnings`、`baseline_hits`（已在基线中、本次不报的数量）、`self_review`（与本次改动相关的自查条目编号）和 `report_id`。
 - `blocking` 为空才算通过。工具本身只报告结果，是否允许提交由 git hook 决定。
+- `standard`：与增量检查无关的全量判断，不使用基线，未确认的分层按已确认处理。字段包括 `meets_standard`、`blocking_total`、`debt`（基线中的问题数）、`suspicious_debt`（创建后才加入基线、且对应文件也在创建后改过的条目）、`edited_outside_cleararch`、`unlogged_layer_changes` 和 `problems`。判断依据来自 git 历史，而不是只依赖 cleararch 自己写的状态文件，所以绕过 cleararch 的提交也能被识别。判断时不使用例外、降级规则和自定义忽略规则（见 `waived`、`weakened_settings`），`unclassified_components` 和 `unlogged_config_changes` 非空时也不算达标。
 
 ### 3.4 `arch_metrics`
 

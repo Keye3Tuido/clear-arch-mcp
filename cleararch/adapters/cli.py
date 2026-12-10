@@ -19,11 +19,9 @@ EXIT_OK, EXIT_BLOCKING, EXIT_ERROR = 0, 1, 2
 def _root(arg: str | None) -> Path:
     if arg:
         return Path(arg).expanduser().resolve()
-    found = config.find_root(Path.cwd())
-    if found is None:
-        raise service.ServiceError(f"no {config.CONFIG_NAME} found in {Path.cwd()} or its parents; "
-                                   "pass --root or create one")
-    return found
+    # No arch.yml yet: use the current directory; the service finds the git top and
+    # creates an auto-maintained arch.yml, exactly as the MCP tools do.
+    return config.find_root(Path.cwd()) or Path.cwd().resolve()
 
 
 def _abs(path: str) -> str:
@@ -65,6 +63,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--include", type=_csv, default=list(service.DEFAULT_INCLUDE),
                     help="comma list of deps, cycles, metrics (default: deps,cycles)")
     sp.add_argument("--no-baseline", action="store_true", help="report every violation")
+    sp.add_argument("--require-standard", action="store_true",
+                    help="exit 1 unless the whole project meets the standard (for CI)")
     sp.add_argument("files", nargs="*", help="files for --scope files")
 
     sp = cmd("metrics", "Compute component metrics (I, A, D) and compare with saved versions.")
@@ -134,6 +134,8 @@ def run(args: argparse.Namespace) -> int:
         text = output.check(result, fmt)
         if text:
             print(text)
+        if args.require_standard and not (result.get("standard") or {}).get("meets_standard"):
+            return EXIT_BLOCKING
         return EXIT_BLOCKING if result["blocking"] else EXIT_OK
     if args.command == "metrics":
         result = service.metrics(root, args.components, args.compare_to, args.save)

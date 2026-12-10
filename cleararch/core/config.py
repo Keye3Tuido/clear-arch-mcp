@@ -94,22 +94,34 @@ class Config:
         """Longest matching component path wins, so nested components are allowed."""
         best = None
         for c in self.components:
+            if c.path == ".":
+                continue
             if _under(file, c.path) and (best is None or len(c.path) > len(best.path)):
                 best = c
+        if best is None and "/" not in file:  # "." owns only files directly in the root
+            best = next((c for c in self.components if c.path == "."), None)
         return best
 
     def by_name(self, name: str) -> Component | None:
         return next((c for c in self.components if c.name == name), None)
 
     def is_ignored(self, file: str) -> bool:
-        return any(fnmatch.fnmatchcase(file, pat) or _under(file, pat.rstrip("/*"))
-                   for pat in self.ignore)
+        return matches_ignore(file, self.ignore)
 
     def exception_for(self, rule: str, file: str, today: _dt.date) -> Exception_ | None:
         for e in self.exceptions:
             if e.matches(rule, file) and (e.expires is None or e.expires >= today):
                 return e
         return None
+
+
+def matches_ignore(file: str, patterns) -> bool:
+    """Ignore-pattern matching shared by checks and arch.yml maintenance."""
+    for pat in patterns:
+        for p in (pat, pat[3:]) if pat.startswith("**/") else (pat,):
+            if fnmatch.fnmatchcase(file, p) or _under(file, p.rstrip("/*")):
+                return True
+    return False
 
 
 def _under(file: str, directory: str) -> bool:
@@ -144,11 +156,15 @@ def _date(value: Any, what: str) -> _dt.date | None:
 
 
 def find_root(start: Path) -> Path | None:
-    """Walk up from ``start`` to the nearest directory holding ``arch.yml``."""
+    """Walk up from ``start`` to the nearest directory holding ``arch.yml``, but never past
+    the top of the git work tree (a directory containing ``.git``), so a stray arch.yml in
+    a parent folder cannot capture an unrelated repository."""
     start = start.resolve()
     for d in [start, *start.parents]:
         if (d / CONFIG_NAME).is_file():
             return d
+        if (d / ".git").exists():
+            return None
     return None
 
 
@@ -173,7 +189,7 @@ def parse(data: Any, root: Path) -> Config:
     if not isinstance(data, dict):
         raise ConfigError("top level must be a mapping")
     known = {"version", "languages", "layers", "components", "forbidden", "ignore",
-             "metrics", "rules", "exceptions", "tests", "auto", "confirmed"}
+             "metrics", "rules", "exceptions", "tests", "auto", "confirmed", "retired"}
     unknown = set(data) - known
     if unknown:
         raise ConfigError(f"unknown top-level keys: {', '.join(sorted(unknown))}")

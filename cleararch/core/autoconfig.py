@@ -52,7 +52,18 @@ DEFAULT_FORBIDDEN = ["windows.h", "sqlite3*", "cocos2d*", "qt*", "sdl*", "gl/*",
                      "java.sql.*", "javax.*", "jakarta.*", "org.springframework*", "android.*"]
 HEADER = ("# Generated and maintained by cleararch (auto: true). Components follow the source tree;\n"
           "# fix a layer by editing it, and set confirmed: true once the layers are right.\n"
-          "# Set auto: false to stop automatic updates. Comments are not preserved.\n")
+          "# Set auto: false to stop automatic updates. Comments at the top or above a component are kept.\n")
+
+
+def unique_name(base: str, path: str, taken: set) -> str:
+    """Suffix derived from the path, so a name does not depend on discovery order."""
+    import hashlib
+    h = hashlib.sha1(path.encode("utf-8")).hexdigest()
+    for n in range(6, len(h) + 1):
+        name = f"{base}-{h[:n]}"
+        if name not in taken:
+            return name
+    return f"{base}-{h}"
 
 
 def tokens(name: str) -> list[str]:
@@ -86,9 +97,16 @@ def source_dirs(files: Iterable[str]) -> set[str]:
 
 def infer(files: list[str]) -> tuple[list[dict], list[str]]:
     """(components, ignore patterns) for the given source files."""
-    dirs = source_dirs(files)
-    ignore = sorted({f"{f.split('/')[0]}/**" for f in files if "/" in f and _skip(f.split("/")[0])})
-    keep = [f for f in files if "/" not in f or not _skip(f.split("/")[0])]
+    ignore_set, keep = set(), []
+    for f in files:
+        parts = f.split("/")[:-1]
+        hit = next((i for i, p in enumerate(parts) if _skip(p)), None)
+        if hit is None:
+            keep.append(f)
+        else:  # tests/, src/tests/, include/third_party/ ... at any depth
+            ignore_set.add("/".join(parts[:hit + 1]) + "/**")
+    ignore = sorted(p for p in ignore_set if not any(p != q and p.startswith(q[:-2] + "/") for q in ignore_set))
+    dirs = source_dirs(keep)
     comps: list[dict] = []
 
     def has_sources(d: str) -> bool:
@@ -105,7 +123,7 @@ def infer(files: list[str]) -> tuple[list[dict], list[str]]:
         return sorted(out)
 
     def add(path: str, layer: str | None) -> None:
-        comps.append({"name": re.sub(r"[^A-Za-z0-9]+", "-", path).strip("-").lower() or "root",
+        comps.append({"name": re.sub(r"[\W_]+", "-", path).strip("-").lower() or "root",
                       "layer": layer or UNCLASSIFIED, "path": path or "."})
 
     roots = sorted({f.split("/")[0] for f in keep if "/" in f})
@@ -119,8 +137,8 @@ def infer(files: list[str]) -> tuple[list[dict], list[str]]:
         while d not in dirs and len(children(d)) == 1:
             d = children(d)[0]
         kids = [k for k in children(d) if has_sources(k) and not _skip(k.rsplit("/", 1)[-1])]
-        if d in dirs or not kids:
-            add(d, None)  # loose files here, or nothing to split
+        if d in dirs or not kids:  # loose files here, or nothing to split
+            add(d, layer_of(d.rsplit("/", 1)[-1]) if d != root else None)
         for k in kids:
             sub = [g for g in children(k) if has_sources(g) and layer_of(g.rsplit("/", 1)[-1])]
             if len(sub) >= 2 and not layer_of(k.rsplit("/", 1)[-1]):
@@ -132,11 +150,38 @@ def infer(files: list[str]) -> tuple[list[dict], list[str]]:
                 add(k, layer_of(k.rsplit("/", 1)[-1]))
     seen, unique = set(), []
     for c in comps:
-        while c["name"] in seen:
-            c["name"] += "-x"
+        if c["name"] in seen:
+            c["name"] = unique_name(c["name"], c["path"], seen)
         seen.add(c["name"])
         unique.append(c)
     return unique, ignore
+
+
+def insert_layer(layers: list[str], new: str) -> list[str]:
+    """Insert ``new`` at its inner-to-outer position; layers unknown to LAYERS keep their place."""
+    if new in layers:
+        return layers
+    out = list(layers)
+    if new == UNCLASSIFIED:
+        return out + [new]
+    rank = LAYERS.index(new) if new in LAYERS else len(LAYERS)
+    for i, l in enumerate(out):
+        if l == UNCLASSIFIED or (l in LAYERS and LAYERS.index(l) > rank):
+            out.insert(i, new)
+            return out
+    return out + [new]
+
+
+def add_forbidden(data: dict) -> None:
+    forb = dict(data.get("forbidden") or {})
+    for inner in ("entities", "usecases"):
+        if inner in (data.get("layers") or []) and inner not in forb:
+            forb[inner] = list(DEFAULT_FORBIDDEN)
+    forb = {k: v for k, v in forb.items() if k in (data.get("layers") or [])}
+    if forb:
+        data["forbidden"] = forb
+    else:
+        data.pop("forbidden", None)
 
 
 def generate(files: list[str]) -> dict:
@@ -155,6 +200,11 @@ def refresh(data: dict, files: list[str]) -> tuple[dict, list[str]]:
     """Add components for new source directories and drop empty ones. Returns (data, changes)."""
     if not data.get("auto"):
         return data, []
+    from .config import matches_ignore
+    user_ignore = list(data.get("ignore") or [])
+    files = [f for f in files if not matches_ignore(f, user_ignore)]
+    inferred, ignore = infer(files)
+    files = [f for f in files if not matches_ignore(f, ignore)]
     dirs = source_dirs(files)
     current = [c for c in data.get("components") or [] if isinstance(c, dict)]
     changes = []
@@ -162,37 +212,51 @@ def refresh(data: dict, files: list[str]) -> tuple[dict, list[str]]:
     def live(path: str) -> bool:
         return path == "." and "" in dirs or any(x == path or x.startswith(path + "/") for x in dirs)
 
+    retired = {str(r.get("path")): r for r in data.get("retired") or [] if isinstance(r, dict)}
     kept = []
     for c in current:
         if live(str(c.get("path", ""))):
             kept.append(c)
-        else:
-            changes.append(f"removed component {c.get('name')} ({c.get('path')}): no source files left")
+        else:  # remembered, so its reviewed layer comes back if the files do
+            retired[str(c.get("path"))] = c
+            changes.append(f"retired component {c.get('name')} ({c.get('path')}): no source files left; "
+                           "its layer is restored if files return")
     paths = [str(c.get("path")) for c in kept]
 
     def covered(path: str) -> bool:
-        return any(p == "." or path == p or path.startswith(p + "/") for p in paths)
+        # "." owns only files directly in the project root, never subdirectories.
+        return any(p != "." and (path == p or path.startswith(p + "/")) for p in paths)
 
-    inferred, ignore = infer(files)
     names = {c.get("name") for c in kept}
     layers = list(data.get("layers") or [])
     for c in inferred:
         if c["path"] == "." or covered(c["path"]):
             continue
-        while c["name"] in names:
-            c["name"] += "-x"
+        old = retired.pop(c["path"], None)
+        how = ""
+        if old:
+            c = dict(old)
+            how = " (restored)"
+        elif data.get("confirmed"):
+            c["layer"] = UNCLASSIFIED  # never block on a guessed layer once the layout is reviewed
+            how = " (layout is confirmed: set its layer with arch_layout)"
+        if c["name"] in names:
+            c["name"] = unique_name(c["name"], c["path"], names)
         names.add(c["name"])
         kept.append(c)
         paths.append(c["path"])
-        if c["layer"] not in layers:
-            layers.insert(len(layers) - (1 if UNCLASSIFIED in layers else 0), c["layer"]) \
-                if c["layer"] != UNCLASSIFIED else layers.append(UNCLASSIFIED)
-        changes.append(f"added component {c['name']} ({c['path']}) as {c['layer']}")
+        layers = insert_layer(layers, c["layer"])
+        changes.append(f"added component {c['name']} ({c['path']}) as {c['layer']}{how}")
     if not changes and set(ignore) <= set(data.get("ignore") or []):
         return data, []
     out = dict(data)
     out["components"] = kept
     out["layers"] = layers
+    if retired:
+        out["retired"] = list(retired.values())[-50:]  # keep the most recent ones only
+    else:
+        out.pop("retired", None)
+    add_forbidden(out)
     if ignore:
         out["ignore"] = sorted(set(data.get("ignore") or []) | set(ignore))
     return out, changes
@@ -236,13 +300,37 @@ def _flow(v) -> str:
     return _scalar(v)
 
 
-def dump(data: dict) -> str:
-    """YAML in the subset ``yamlsubset`` reads: block keys, one flow item per list entry."""
+def user_comments(text: str) -> dict:
+    """People's comments in an existing file: {"top": [lines], "<component path>": [lines]}.
+    A comment directly above a component entry stays attached to that component."""
+    header = set(HEADER.splitlines())
+    out: dict = {"top": []}
+    pending: list[str] = []
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("#"):
+            if line not in header:
+                (pending if line.startswith(" ") else out["top"]).append(s)
+            continue
+        m = re.search(r"path:\s*\"?([^,}\"]+)", line) if s.startswith("- ") else None
+        if m and pending:
+            out.setdefault(m.group(1).strip(), []).extend(pending)
+        pending = []
+    return out
+
+
+def dump(data: dict, keep_comments: dict | None = None) -> str:
+    """YAML in the subset ``yamlsubset`` reads: block keys, one flow item per list entry.
+    ``keep_comments`` (from ``user_comments``) are written back, so people's notes survive."""
+    notes = keep_comments or {}
     lines = [HEADER.rstrip("\n")] if data.get("auto") else []
+    lines += list(notes.get("top", []))
     for key, value in data.items():
         if isinstance(value, list) and value and all(isinstance(x, dict) for x in value):
             lines.append(f"{key}:")
-            lines += [f"  - {_flow(x)}" for x in value]
+            for x in value:
+                lines += [f"  {c}" for c in notes.get(str(x.get("path")), [])]
+                lines.append(f"  - {_flow(x)}")
         elif isinstance(value, dict):
             lines.append(f"{key}:")
             for k, x in value.items():

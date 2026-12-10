@@ -127,6 +127,7 @@ class CheckResult(BaseModel):
     self_review: list[str]
     notes: list[str]
     metrics: dict[str, Any] | None = None
+    standard: dict[str, Any] | None = None
 
 
 class MetricsResult(BaseModel):
@@ -220,7 +221,8 @@ def build() -> MCPServer:
 
     @srv.tool(annotations=MAINTAIN, description=(
         "Check architecture rules and report only problems that are not in the baseline. The task "
-        "is done only when `blocking` is empty. Dependency rules and cycles are checked by default; "
+        "is done only when `blocking` is empty. `standard` independently checks the whole project, ignoring "
+        "the baseline, and says whether it meets every rule now (also after commits that skipped cleararch). Dependency rules and cycles are checked by default; "
         "`metrics` analyses the whole project and is slower."))
     def arch_check(project_root: ProjectRoot,
                    scope: Literal["changed", "staged", "files", "full"] = "changed",
@@ -233,6 +235,8 @@ def build() -> MCPServer:
         data["notes"] = [*data.get("notes", []), *_update_note()]
         text = output.check(data, "agent") or (
             f"passed: {data['files_checked']} files checked, no new problems")
+        if data.get("standard"):
+            text += "\n" + data["standard"]["summary"]
         return _result(data, text)
 
     @srv.tool(annotations=MAINTAIN, description=(

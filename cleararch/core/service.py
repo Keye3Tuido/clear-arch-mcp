@@ -15,7 +15,7 @@ from typing import Iterable, Literal
 
 from . import baseline as _baseline
 from . import config as _config
-from . import autoconfig, gitchanges, metrics as _metrics, plugin_host, projectfiles, rules
+from . import autoconfig, compliance as _compliance, gitchanges, metrics as _metrics, plugin_host, projectfiles, rules
 from . import waivers as _waivers
 from .model import Graph, Violation
 from .yamlsubset import loads as loads_yaml
@@ -33,6 +33,8 @@ def _root(project_root: str | Path) -> Path:
     if not root.is_absolute():
         raise ServiceError(f"project_root must be an absolute path: {project_root}")
     root = root.resolve()
+    if root.is_file():
+        root = root.parent  # a file was passed: use its directory
     if not root.is_dir():
         raise ServiceError(f"project_root is not a directory: {root}")
     return root
@@ -51,6 +53,21 @@ def _rel(root: Path, path: str) -> str:
     return str(pp)
 
 
+def _inputs(project_root: str | Path, root: Path, paths: Iterable[str]) -> list[str]:
+    """Absolute forms of paths given relative to the directory the caller passed, which may
+    be below the project top. Falls back to the project top when only that exists."""
+    given = _root(project_root)
+    out = []
+    for p in paths:
+        if Path(p).is_absolute():
+            out.append(p)
+        elif (given / p).exists() or not (root / p).exists():
+            out.append(str(given / p))
+        else:
+            out.append(str(root / p))
+    return out
+
+
 def _source_files(root: Path) -> list[str]:
     try:
         plugins = list(plugin_host.discover().values())
@@ -59,13 +76,122 @@ def _source_files(root: Path) -> list[str]:
     return [f for f in projectfiles.list_files(root) if any(p.handles(f) for p in plugins)]
 
 
+class _ConfigLock:
+    """Serialises read-modify-write of arch.yml and the baseline across processes.
+
+    The lock file holds the owner's pid and a random token. It is broken only when that
+    pid no longer runs, and released only by the owner whose token is still in it, so a
+    slow holder can never lose the lock to a waiter or delete someone else's lock.
+    """
+
+    def __init__(self, root: Path, wait: float = 60.0):
+        self.path = root / ".cleararch" / "arch.lock"
+        self.wait = wait
+
+    @staticmethod
+    def _alive(pid: int) -> bool:
+        import os
+        if os.name == "nt":  # os.kill would terminate the process on Windows
+            import ctypes
+            k32 = ctypes.windll.kernel32
+            handle = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if not handle:
+                return k32.GetLastError() == 5  # access denied: it exists
+            code = ctypes.c_ulong()
+            ok = k32.GetExitCodeProcess(handle, ctypes.byref(code))
+            k32.CloseHandle(handle)
+            return bool(ok) and code.value == 259  # STILL_ACTIVE
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except OSError:
+            return True
+        return True
+
+    def __enter__(self):
+        import os
+        import time
+        import uuid
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        gi = self.path.parent / ".gitignore"
+        lines = gi.read_text(encoding="utf-8").splitlines() if gi.exists() else []
+        if "arch.lock" not in lines:  # a lock left by a crash must never be committed
+            gi.write_text("\n".join([*lines, "arch.lock"]) + "\n", encoding="utf-8")
+        import socket
+        self.token = f"{os.getpid()} {socket.gethostname()} {uuid.uuid4().hex}"
+        deadline = time.time() + self.wait
+        while True:
+            try:
+                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                with os.fdopen(fd, "w") as f:
+                    f.write(self.token)
+                return self
+            except FileExistsError:
+                try:
+                    owner = self.path.read_text().split()
+                    same_host = len(owner) >= 2 and owner[1] == socket.gethostname()
+                    gone = (same_host and owner[0].isdigit() and not self._alive(int(owner[0]))) or \
+                        (not same_host and time.time() - self.path.stat().st_mtime > 3600)
+                    if gone:  # owner process ended, or a lock from another host is an hour old
+                        self.path.unlink()
+                        continue
+                except (OSError, ValueError):
+                    pass
+                if time.time() > deadline:
+                    raise ServiceError("another cleararch call is updating arch.yml; try again") from None
+                time.sleep(0.05)
+
+    def __exit__(self, *exc):
+        try:
+            if self.path.read_text() == self.token:
+                self.path.unlink()
+        except OSError:
+            pass
+
+
+def _state(root: Path) -> dict:
+    import json
+    try:
+        return json.loads((root / ".cleararch" / "state.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_state(root: Path, state: dict) -> None:
+    import json
+    _waivers._atomic_write(root / ".cleararch" / "state.json", json.dumps(state, indent=2) + "\n")
+
+
+def _head(root: Path) -> str | None:
+    try:
+        return gitchanges._git(root, "rev-parse", "HEAD").strip() if gitchanges.has_commits(root) else None
+    except gitchanges.GitError:
+        return None
+
+
+def _record_hashes(root: Path) -> None:
+    """Remember what cleararch itself last wrote, so later edits by others are visible."""
+    st = _state(root)
+    st["hashes"] = {"arch.yml": _compliance.digest(root / _config.CONFIG_NAME),
+                    "baseline": _compliance.digest(root / _baseline.BASELINE_PATH)}
+    _save_state(root, st)
+
+
+def _creation(root: Path) -> str:
+    return _compliance.creation_commit(root, _state(root)) or ""
+
+
 def _write_config(root: Path, data: dict) -> None:
-    text = autoconfig.dump(data)
+    path = root / _config.CONFIG_NAME
+    old = path.read_text(encoding="utf-8") if path.is_file() else ""
+    text = autoconfig.dump(data, autoconfig.user_comments(old))
     try:
         _config.parse(loads_yaml(text), root)
     except (_config.ConfigError, ValueError) as e:
         raise ServiceError(f"generated arch.yml would be invalid, nothing written: {e}") from e
     _waivers._atomic_write(root / _config.CONFIG_NAME, text)
+    _record_hashes(root)
 
 
 def prepare(project_root: str | Path) -> tuple[Path, list[str]]:
@@ -86,12 +212,27 @@ def prepare(project_root: str | Path) -> tuple[Path, list[str]]:
             raise ServiceError(f"{root} has no {_config.CONFIG_NAME} and is not a project root (no git "
                                "work tree top or build file); pass the project's top directory")
         files = _source_files(root)
-        if not files:
-            raise ServiceError(f"no source files that a cleararch language plugin understands under {root}")
-        _write_config(root, autoconfig.generate(files))
-        entries = write_baseline(root)["entries"]
+        subs = [str(root / s) for s in gitchanges.submodules(root)]
+        data = autoconfig.generate(files) if files else None
+        if not data or not data["components"]:
+            hint = (" Its code is in git submodules, which are separate projects; pass one as project_root: "
+                    + ", ".join(subs)) if subs else ""
+            raise ServiceError(f"no source files to check under {root} (outside test, vendor, tool and docs "
+                               f"folders), so no {_config.CONFIG_NAME} was created.{hint}")
+        created_elsewhere = False
+        with _ConfigLock(root):
+            created_elsewhere = (root / _config.CONFIG_NAME).is_file()  # another call won the race
+            if not created_elsewhere:
+                _write_config(root, data)
+                _save_state(root, {**_state(root), "created_at_commit": _head(root)})
+                entries = rebaseline_safely(root, initial=True)
+        if created_elsewhere:
+            return prepare(project_root)  # lock released: use the file the other call wrote
+        if subs:
+            notes.append("git submodules are separate projects and are not checked here; pass a submodule's "
+                         "path as project_root to check it: " + ", ".join(subs))
         notes.append(f"created {_config.CONFIG_NAME} with inferred layers and a baseline of {entries} existing "
-                     "problems. Layer rules are warnings until the layout is confirmed: review the components "
+                     "problems in committed files (problems in uncommitted files stay reported). Layer rules are warnings until the layout is confirmed: review the components "
                      "(arch_context) and fix or confirm them with arch_layout.")
         return root, notes
     try:
@@ -101,7 +242,11 @@ def prepare(project_root: str | Path) -> tuple[Path, list[str]]:
     if data.get("auto"):
         new, changes = autoconfig.refresh(data, _source_files(root))
         if changes:
-            _write_config(root, new)
+            with _ConfigLock(root):
+                data = _config.load_data(root)  # re-read under the lock
+                new, changes = autoconfig.refresh(data, _source_files(root))
+                if changes:
+                    _write_config(root, new)
             notes += [f"arch.yml: {c}" for c in changes]
     if data.get("confirmed") is False:
         notes.append("layers in arch.yml are inferred and not confirmed yet; layer rules are warnings. "
@@ -113,6 +258,12 @@ def layout(project_root: str | Path, updates: Iterable[dict] = (), confirm: bool
     """Change layers or public entries of components in an auto-maintained arch.yml, and
     optionally mark the layout as confirmed (layer rules then block)."""
     root, notes = prepare(project_root)
+    updates = list(updates)
+    with _ConfigLock(root):
+        return _layout_locked(root, notes, updates, confirm)
+
+
+def _layout_locked(root: Path, notes: list[str], updates: list[dict], confirm: bool) -> dict:
     data = _config.load_data(root)
     if not data.get("auto"):
         raise ServiceError("arch.yml is maintained by hand (auto is not true); a person edits it")
@@ -125,13 +276,12 @@ def layout(project_root: str | Path, updates: Iterable[dict] = (), confirm: bool
             raise ServiceError(f"unknown component {name!r}; known: {', '.join(sorted(map(str, comps)))}")
         if u.get("layer"):
             layer = u["layer"]
-            if layer not in autoconfig.LAYERS:
-                raise ServiceError(f"layer must be one of {', '.join(autoconfig.LAYERS)}")
+            if layer not in autoconfig.LAYERS and layer not in layers:
+                raise ServiceError(f"layer must be one of {', '.join(autoconfig.LAYERS)} or an existing layer")
+            old = comps[name].get("layer")
             comps[name]["layer"] = layer
-            if layer not in layers:
-                layers.append(layer)
-                layers.sort(key=autoconfig.LAYERS.index)
-            changed.append(f"{name} -> {layer}")
+            layers = autoconfig.insert_layer(layers, layer)
+            changed.append(f"{name}: {old} -> {layer}")
         if "public" in u:
             pub = u["public"] or []
             comps[name]["public"] = pub if pub else None
@@ -140,20 +290,53 @@ def layout(project_root: str | Path, updates: Iterable[dict] = (), confirm: bool
             changed.append(f"{name} public -> {pub or 'none'}")
     used = {c.get("layer") for c in comps.values()}
     data["layers"] = [l for l in layers if l in used or l == autoconfig.UNCLASSIFIED]
-    data["forbidden"] = {k: v for k, v in (data.get("forbidden") or {}).items() if k in data["layers"]}
-    for inner in ("entities", "usecases"):
-        if inner in data["layers"] and inner not in data["forbidden"]:
-            data["forbidden"][inner] = list(autoconfig.DEFAULT_FORBIDDEN)
-    if not data["forbidden"]:
-        data.pop("forbidden")
+    autoconfig.add_forbidden(data)
+    if updates:
+        hidden = _hidden_by(root, data)
+        if hidden:
+            raise ServiceError("this layout change would hide problems in files that are not committed: "
+                               + "; ".join(hidden[:5]) + ". Fix the code, or ask a person for an exception "
+                               "with arch_request_exception.")
     if confirm:
         data["confirmed"] = True
         changed.append("layout confirmed: layer rules now block")
     _write_config(root, data)
     if confirm or changed:
-        write_baseline(root)  # problems that already exist under the new layout are not new
+        # While unconfirmed, layer rules only warned, so the commit hook let such problems in;
+        # accept only problems in files unchanged since arch.yml was created.
+        # Problems from commits after arch.yml was created are never accepted, whether they
+        # were committed as warnings before confirmation or past the hook afterwards.
+        rebaseline_safely(root, since=_creation(root))
+        _log_layout(root, changed)
+        notes.append("layout changes are logged in .cleararch/layout-log.jsonl for a person to review")
     return {"root": str(root), "changed": changed, "confirmed": bool(data.get("confirmed")),
             "notes": notes}
+
+
+def _hidden_by(root: Path, new_data: dict) -> list[str]:
+    """Layer-rule findings in untrusted files that exist now but vanish under ``new_data``.
+
+    Untrusted: uncommitted, or changed since arch.yml was created (commits can skip the hook)."""
+    dirty = _untrusted(root)
+    if not dirty:
+        return []
+    old_cfg = _load(root)
+    new_cfg = _config.parse(loads_yaml(autoconfig.dump(new_data)), root)
+
+    def keys(cfg):
+        graph, extra = build_graph(root, cfg, sorted(dirty))  # plugin checks see this layout
+        found = rules.evaluate(cfg, graph, only_files=dirty, extra=extra)
+        return {(v.rule, v.file, v.subject) for v in found if v.rule in _config.LAYER_RULES}
+    return sorted(f"{r} {f} -> {s}" for r, f, s in keys(old_cfg) - keys(new_cfg))
+
+
+def _log_layout(root: Path, changed: list[str]) -> None:
+    import json
+    path = root / ".cleararch" / "layout-log.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"at": _dt.datetime.now().isoformat(timespec="seconds"), "changes": changed},
+                           ensure_ascii=False) + "\n")
 
 
 def _load(root: Path) -> _config.Config:
@@ -173,7 +356,7 @@ def _violation(v: Violation) -> dict:
 def context(project_root: str | Path, paths: Iterable[str] = ()) -> dict:
     root, notes = prepare(project_root)
     cfg = _load(root)
-    paths = [_rel(root, p) for p in paths]
+    paths = [_rel(root, p) for p in _inputs(project_root, root, paths)]
     if not paths:
         return {"root": str(root), "notes": notes, "confirmed": cfg.confirmed, "layers": cfg.layers,
                 "components": [{"name": c.name, "layer": c.layer, "path": c.path,
@@ -211,25 +394,34 @@ def can_depend(project_root: str | Path, src: str, targets: Iterable[str]) -> di
     directories), or a library name. Problems with one target never fail the whole call."""
     root, notes = prepare(project_root)
     cfg = _load(root)
-    src = _rel(root, src)
+    src = _rel(root, _inputs(project_root, root, [src])[0])
     if cfg.component_of(src) is None:
         raise ServiceError(f"{src} is not inside any component; ask a person to register it in arch.yml (STR-04)")
-    targets = list(targets)
+    given = _root(project_root)
+    raw = list(targets)
+    targets = [str(given / t) if (not Path(t).is_absolute() and given != root and "/" in t
+                                  and (given / t).exists() and not (root / t).exists()) else t for t in raw]
     resolved: dict[str, dict] = {}
     try:
         plugins = plugin_host.select(plugin_host.discover(), root, cfg.languages, [src])
         owner = next((p for p in plugins if p.handles(src)), None)
         if owner:
-            resolved = plugin_host.resolve(owner, root, src, targets)
+            try:
+                resolved = plugin_host.resolve(owner, root, src, targets)
+            except plugin_host.PluginError as e:
+                notes = [*notes, f"plugin {owner.name} could not resolve targets ({e}); "
+                                 "they were judged as paths or library names"]
     except plugin_host.PluginError as e:
         raise ServiceError(str(e)) from e
     today = _dt.date.today()
     results = []
-    for t in targets:
+    for t, shown in zip(targets, raw):
         try:
-            results.append(_judge(root, cfg, src, t, resolved.get(t), today))
+            res = _judge(root, cfg, src, t, resolved.get(t), today)
+            res["target"] = shown
+            results.append(res)
         except ServiceError as e:
-            results.append({"target": t, "allowed": False, "rule": None, "reason": str(e),
+            results.append({"target": shown, "allowed": False, "rule": None, "reason": str(e),
                             "fix": "Pass a path inside the project, an import specifier or a library name."})
     return {"from": src, "results": results, "notes": notes}
 
@@ -311,7 +503,15 @@ def _scope_files(root: Path, scope: Scope, base: str, files: Iterable[str]) -> l
         if scope == "changed":
             return gitchanges.changed(root, base)
         if scope == "files":
-            return sorted({_rel(root, f) for f in files})
+            out = set()
+            for f in files:
+                rel = _rel(root, f)
+                if (root / rel).is_dir():  # a directory: every source file under it
+                    prefix = "" if rel in (".", "") else rel.rstrip("/") + "/"
+                    out |= {x for x in _source_files(root) if x.startswith(prefix)}
+                else:
+                    out.add(rel)
+            return sorted(out)
     except gitchanges.GitError as e:
         raise ServiceError(f"git: {e}") from e
     raise ServiceError(f"unknown scope: {scope}")
@@ -329,10 +529,16 @@ def check(project_root: str | Path, scope: Scope = "changed", base: str = "HEAD"
     if unknown:
         raise ServiceError(f"unknown include values: {', '.join(sorted(unknown))}")
     _load(root)
+    files = _inputs(project_root, root, files)
+    if scope in ("changed", "staged") and not gitchanges.in_work_tree(root):
+        prep_notes = [*prep_notes, f"{root} is not a git work tree, so the whole project was checked"]
+        scope = "full"
     selected = _scope_files(root, scope, base, files)
     if selected is not None and not selected:
+        cfg0 = _load(root)
         return {"scope": scope, "files_checked": 0, "blocking": [], "warnings": [],
-                "baseline_hits": 0, "self_review": [], "metrics": None, "notes": prep_notes}
+                "baseline_hits": 0, "self_review": [], "metrics": None, "notes": prep_notes,
+                "standard": _standard(root, cfg0, None, None, today)}
     if scope != "staged":
         return _check_tree(root, root, scope, selected, include, use_baseline, today, prep_notes)
     # Check exactly what would be committed: the index, not the work tree.
@@ -346,6 +552,16 @@ def check(project_root: str | Path, scope: Scope = "changed", base: str = "HEAD"
             if (root / keep).is_file() and not (snap / keep).is_file():
                 (snap / keep).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(root / keep, snap / keep)
+        # An auto-maintained arch.yml was refreshed in the work tree by prepare(); check the
+        # staged files against that refreshed layout, and remind the user to stage it.
+        try:
+            auto = _config.load_data(root).get("auto")
+        except _config.ConfigError:
+            auto = False
+        if auto and (root / _config.CONFIG_NAME).read_bytes() != (snap / _config.CONFIG_NAME).read_bytes():
+            shutil.copy2(root / _config.CONFIG_NAME, snap / _config.CONFIG_NAME)
+            prep_notes = [*prep_notes, "arch.yml was updated for new source directories; stage it "
+                                       "(git add arch.yml) so the commit includes the new layout"]
         return _check_tree(root, snap, scope, selected, include, use_baseline, today,
                            [*prep_notes, "checked the staged (index) version of each file"])
     finally:
@@ -356,7 +572,9 @@ def _check_tree(root: Path, tree: Path, scope: str, selected: list[str] | None, 
                 use_baseline: bool, today: _dt.date | None, notes: list[str]) -> dict:
     """Run the check on ``tree`` (the project, or a snapshot of its index)."""
     cfg = _load(tree)
-    config_changed = selected is not None and _config.CONFIG_NAME in selected
+    # Hand edits to arch.yml can change any result, so they need a full check. Edits that
+    # cleararch made itself (auto: true) were applied by prepare() and do not.
+    config_changed = selected is not None and _config.CONFIG_NAME in selected and not cfg.auto
 
     needs_full = config_changed or bool(include & {"cycles", "metrics"})
     graph, extra = build_graph(tree, cfg, None if needs_full else selected)
@@ -376,6 +594,8 @@ def _check_tree(root: Path, tree: Path, scope: str, selected: list[str] | None, 
                                today or _dt.date.today())
         metrics_out = {"components": {n: asdict(v) for n, v in m.items()}, "summary": _metrics.summary(m)}
 
+    standard = _standard(tree, cfg, graph if needs_full or only is None else None,
+                         extra if only is None else None, today, history=root)
     try:
         known_keys = _baseline.load(tree) if use_baseline else set()
     except ValueError as e:
@@ -384,27 +604,205 @@ def _check_tree(root: Path, tree: Path, scope: str, selected: list[str] | None, 
     touched_source = only is None or any(not f.endswith(".yml") for f in (only or []))
     return {
         "scope": scope,
-        "files_checked": len(graph.files) if only is None else len(only),
+        "files_checked": len(graph.files) if only is None else len(set(only) & graph.files),
         "blocking": [_violation(v) for v in new if v.severity == "blocking"],
         "warnings": [_violation(v) for v in new if v.severity == "warning"],
         "baseline_hits": len(known),
         "self_review": SELF_REVIEW if touched_source else [],
         "metrics": metrics_out,
         "notes": notes,
+        "standard": standard,
     }
 
 
+def _untrusted(root: Path) -> set[str] | None:
+    dirty = _uncommitted(root)
+    if dirty is None:
+        return None
+    since = _creation(root)
+    if since:
+        try:
+            dirty |= set(gitchanges.changed(root, since))
+        except gitchanges.GitError:
+            dirty |= set(projectfiles.list_files(root))
+    return dirty
+
+
+def _uncommitted(root: Path) -> set[str] | None:
+    """Files that differ from HEAD (or are untracked); None outside git."""
+    try:
+        return set(gitchanges.changed(root, "HEAD"))
+    except gitchanges.GitError:
+        return None
+
+
+def rebaseline_safely(root: Path, initial: bool = False, since: str | None = None) -> int:
+    """Baseline used by automatic steps (first setup, arch_layout).
+
+    Accepts current problems only in files that are committed unchanged, plus problems
+    the previous baseline already accepted. A problem in a file the agent is still
+    editing is never accepted, so an agent cannot silence what it just introduced.
+    Outside git there is no way to tell new from old: the first baseline (``initial``)
+    accepts everything; later ones keep only previously accepted problems that still occur.
+    A cycle counts as uncommitted when any file on it is.
+    """
+    cfg = _load(root)
+    graph, extra = build_graph(root, cfg, None)
+    found = rules.evaluate(cfg, graph, cycles=True, extra=extra)
+    try:
+        before = _baseline.load(root)
+    except ValueError:
+        before = set()
+    dirty = _uncommitted(root)
+    if since is not None and dirty is not None:
+        if since:
+            try:
+                dirty |= set(gitchanges.changed(root, since))
+            except gitchanges.GitError:
+                dirty |= set(projectfiles.list_files(root))
+        else:  # arch.yml was created before the first commit: every file is newer
+            dirty |= set(projectfiles.list_files(root))
+    if initial and dirty is not None and not gitchanges.has_commits(root):
+        dirty = None  # no commit yet: nothing tells old problems from new ones
+    def accept(v) -> bool:
+        if v.key in before:
+            return True
+        if dirty is None:
+            return initial
+        return not ({v.file, *v.files} & dirty)
+
+    keys = {v.key for v in found if v.rule != "EXC-01" and accept(v)}
+    _baseline.save(root, keys)
+    _record_hashes(root)
+    return len(keys)
+
+
+def _standard(root: Path, cfg: _config.Config, graph: Graph | None, extra: list | None,
+              today: _dt.date | None, history: Path | None = None) -> dict:
+    """Does the whole project meet every rule right now?
+
+    Independent of maintained state: no baseline, the layout counts as confirmed, rules
+    that are blocking by default stay blocking whatever arch.yml says, only ignore patterns
+    cleararch itself would infer (tests, vendor, build, docs...) apply, and only exceptions
+    a person approved with `cleararch exception approve` apply. Every setting in arch.yml
+    that weakens this is listed, so a hand edit cannot make the answer "met"."""
+    import dataclasses
+    files = projectfiles.list_files(root)
+    plugins = list(plugin_host.discover().values())
+    sources = [f for f in files if any(p.handles(f) for p in plugins)]
+    _, inferred_ignore = autoconfig.infer(sources)
+    allowed_ignore = set(inferred_ignore)
+    weakened = []
+    for pat in cfg.ignore:
+        if pat in allowed_ignore:
+            continue
+        hidden = [f for f in sources if _config.matches_ignore(f, [pat])
+                  and not _config.matches_ignore(f, inferred_ignore)]
+        if hidden:
+            weakened.append(f"ignore {pat!r} hides {len(hidden)} source files")
+    severity = dict(cfg.severity)
+    for rule, sev in _config.DEFAULT_SEVERITY.items():
+        if sev == "blocking" and cfg.severity.get(rule) != "blocking":
+            weakened.append(f"rule {rule} lowered to {cfg.severity.get(rule)}")
+            severity[rule] = "blocking"
+    # Layer order and inner-layer forbidden libraries come from cleararch, not from arch.yml,
+    # so a rewritten file (even with rewritten history) cannot loosen them.
+    known = [l for l in autoconfig.LAYERS if l in cfg.layers]
+    custom = [l for l in cfg.layers if l not in autoconfig.LAYERS]
+    canonical = [l for l in known if l != autoconfig.UNCLASSIFIED] + custom + \
+        ([autoconfig.UNCLASSIFIED] if autoconfig.UNCLASSIFIED in cfg.layers else [])
+    if [l for l in cfg.layers if l in known] != known:
+        weakened.append("layer order differs from cleararch's inner-to-outer order: " + " -> ".join(cfg.layers))
+    forbidden = {k: list(v) for k, v in cfg.forbidden.items()}
+    for inner in ("entities", "usecases"):
+        if inner in cfg.layers:
+            missing = [p for p in autoconfig.DEFAULT_FORBIDDEN if p not in forbidden.get(inner, [])]
+            if missing:
+                weakened.append(f"{len(missing)} default forbidden libraries missing from {inner}")
+                forbidden[inner] = [*forbidden.get(inner, []), *missing]
+    # No exceptions: whether one is legitimate cannot be proven from repository contents.
+    strict = dataclasses.replace(cfg, confirmed=True, severity=severity, ignore=sorted(allowed_ignore),
+                                 exceptions=[], layers=canonical, forbidden=forbidden)
+    if graph is None or extra is None or strict.ignore != cfg.ignore:
+        graph, extra = build_graph(root, strict, None)
+    found = rules.evaluate(strict, graph, cycles=True, today=today, extra=extra)
+    with_exc = dataclasses.replace(strict, exceptions=cfg.exceptions)
+    still = {v.key for v in rules.evaluate(with_exc, graph, cycles=True, today=today, extra=extra)}
+    waived = [v for v in found if v.severity == "blocking" and v.key not in still]
+    def hides(old: dict, new: dict) -> bool:
+        """Does going from ``old`` to ``new`` layout hide any layer-rule problem in the current code?"""
+        def keys(data: dict):
+            try:
+                c = _config.parse(data, root)
+            except _config.ConfigError:
+                return None
+            c = dataclasses.replace(c, confirmed=True, exceptions=[], ignore=sorted(allowed_ignore))
+            return {(v.rule, v.file, v.subject) for v in rules.evaluate(c, graph, extra=extra, today=today)
+                    if v.rule in _config.LAYER_RULES}  # old debt must not vanish by relabelling either
+        before, after = keys(old), keys(new)
+        return before is None or after is None or bool(before - after)
+
+    rep = _compliance.report(root, cfg, found, _state(root), sources, inferred_ignore, hides, waived,
+                             history or root)
+    # A layer that differs from what the directory name suggests is fine when git history
+    # shows the change (it was then checked by `unlogged_config_changes`). When the first
+    # committed arch.yml already has it (hand-written, or history squashed), nothing proves
+    # it; re-check under the name-suggested layer and fail if that reveals problems.
+    first = _compliance.first_config(history or root)
+    first_layers = {str(c.get("path")): c.get("layer") for c in (first or {}).get("components") or []
+                    if isinstance(c, dict)}
+    suspects = []
+    for c in cfg.components:
+        named = autoconfig.layer_of(c.path.rsplit("/", 1)[-1])
+        if named and named != c.layer and c.layer != autoconfig.UNCLASSIFIED and \
+                (first is None or first_layers.get(c.path) == c.layer):
+            suspects.append((c, named))
+    if suspects:
+        relabelled = dataclasses.replace(strict, components=[
+            dataclasses.replace(c, layer=dict((s.name, n) for s, n in suspects).get(c.name, c.layer))
+            if c.name in {s.name for s, _ in suspects} else c for c in strict.components],
+            layers=[l for l in autoconfig.LAYERS if l in set(strict.layers) | {n for _, n in suspects}] +
+                   [l for l in strict.layers if l not in autoconfig.LAYERS])
+        extra_found = {(v.rule, v.file, v.subject) for v in rules.evaluate(relabelled, graph, extra=extra, today=today)
+                       if v.rule in _config.LAYER_RULES and v.severity == "blocking"}
+        base_found = {(v.rule, v.file, v.subject) for v in found if v.rule in _config.LAYER_RULES}
+        hidden = sorted(extra_found - base_found)
+        if hidden:
+            rep["meets_standard"] = False
+            rep["problems"].append(
+                f"{len(hidden)} problems appear if " + ", ".join(f"{s.name} used the layer its name suggests "
+                                                                f"({n}, not {s.layer})" for s, n in suspects[:3])
+                + "; no git history shows this layer was reviewed: " + "; ".join(f"{r} {f}" for r, f, _ in hidden[:5]))
+    rep["layers_differ_from_names"] = [
+        {"component": c.name, "layer": c.layer, "name_suggests": autoconfig.layer_of(c.path.rsplit("/", 1)[-1])}
+        for c in cfg.components
+        if autoconfig.layer_of(c.path.rsplit("/", 1)[-1]) not in (None, c.layer) and c.layer != autoconfig.UNCLASSIFIED]
+    if weakened:
+        rep["weakened_settings"] = weakened
+        rep["problems"].append("arch.yml weakens the standard (not applied here): " + "; ".join(weakened[:5]))
+        rep["meets_standard"] = False
+    else:
+        rep["weakened_settings"] = []
+    rep["summary"] = _compliance.summary(rep)
+    return rep
+
+
 def write_baseline(project_root: str | Path) -> dict:
+    root = _root(project_root)
+    with _ConfigLock(root):
+        return _write_baseline_unlocked(root)
+
+
+def _write_baseline_unlocked(root: Path) -> dict:
     """Record every current violation (full check, cycles included) as accepted.
 
-    Run automatically when cleararch creates arch.yml or the layout changes, so only
-    problems introduced afterwards are reported as new."""
-    root = _root(project_root)
+    Human-only (`cleararch baseline`); automatic steps use rebaseline_safely instead."""
     cfg = _load(root)
     graph, extra = build_graph(root, cfg, None)
     found = rules.evaluate(cfg, graph, cycles=True, extra=extra)
     keys = {v.key for v in found if v.rule != "EXC-01"}
     path = _baseline.save(root, keys)
+    _record_hashes(root)
     return {"path": str(path), "entries": len(keys)}
 
 
@@ -440,8 +838,8 @@ def metrics(project_root: str | Path, components: Iterable[str] = (), compare_to
 # ---------------------------------------------------------------- exceptions (arch_request_exception)
 
 def request_exception(project_root: str | Path, rule: str, path: str, reason: str, expires: str) -> dict:
-    root = _root(project_root)
-    _load(root)
+    root, _ = prepare(project_root)
+    path = _inputs(project_root, root, [path])[0]
     try:
         known = {r["id"] for r in _rule_rows(rules_document())} | set(_config.DEFAULT_SEVERITY)
         return _waivers.request(root, rule, path, reason, expires, known_rules=known)
@@ -451,7 +849,7 @@ def request_exception(project_root: str | Path, rule: str, path: str, reason: st
 
 def pending_exceptions(project_root: str | Path) -> list[dict]:
     try:
-        return _waivers.pending(_root(project_root))
+        return _waivers.pending(prepare(project_root)[0])
     except _waivers.WaiverError as e:
         raise ServiceError(str(e)) from e
 
@@ -460,7 +858,10 @@ def decide_exception(project_root: str | Path, request_id: str, approve: bool, b
     """Human-only step (CLI). Never exposed over MCP."""
     root = _root(project_root)
     try:
-        return (_waivers.approve(root, request_id, by) if approve else _waivers.reject(root, request_id, by))
+        with _ConfigLock(root):
+            out = _waivers.approve(root, request_id, by) if approve else _waivers.reject(root, request_id, by)
+            _record_hashes(root)
+            return out
     except _waivers.WaiverError as e:
         raise ServiceError(str(e)) from e
 

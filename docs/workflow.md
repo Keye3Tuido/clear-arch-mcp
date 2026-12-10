@@ -144,6 +144,7 @@ exec <安装时的 Python> -m cleararch check --root <项目相对仓库根的�
 | 阶段 | 命令 | 作用 |
 |---|---|---|
 | 合并请求 | `cleararch check --scope full --base origin/main --include deps,cycles,metrics` | 阻断新增违规，告警写进评论 |
+| 合规门禁 | `cleararch check --require-standard` | 全量判断项目是否满足全部规则，不依赖基线；识别绕过 cleararch 的提交 |
 | 发布 | `cleararch metrics --save <版本>` | 保存指标历史，D 上升超过 0.1 的组件列出新增依赖（MET-07） |
 | 定时 | `cleararch churn --days 90` | 多变程度和变更耦合（CMP-02、MET-05） |
 

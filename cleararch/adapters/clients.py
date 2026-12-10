@@ -250,6 +250,10 @@ def remove_guidance(path: Path) -> str:
     if BEGIN not in text or END not in text:
         return "absent"
     a, b = text.index(BEGIN), text.index(END) + len(END)
+    rest = (text[:a].rstrip("\n") + "\n\n" + text[b:].lstrip("\n")).strip("\n")
     _backup(path)
-    _write(path, (text[:a].rstrip("\n") + "\n" + text[b:].lstrip("\n")).strip("\n") + "\n")
+    if not rest.strip():
+        path.unlink()  # the file held only our section
+        return "removed file"
+    _write(path, rest + "\n")
     return "removed"

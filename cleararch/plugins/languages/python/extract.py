@@ -87,7 +87,9 @@ def extract(root: Path, files: list[str], _req: dict) -> dict:
         out["files"].append({"path": f})
         try:
             tree = ast.parse(C.read_text(root / f), filename=f)
-        except SyntaxError:
+        except SyntaxError as e:
+            out["notes"].append({"file": f, "line": e.lineno or 0,
+                                 "message": f"could not parse this file ({e.msg}); its imports were not checked"})
             continue
         pkg = _strip_root(_package_of(f))
         refs: list[tuple[str, int]] = []

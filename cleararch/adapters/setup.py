@@ -118,11 +118,13 @@ def write_agents_md(root: Path) -> str:
 
 
 def run(root: Path, hook: bool = True, agents_md: bool = True) -> list[str]:
+    from cleararch.core import service
     try:
+        root, notes = service.prepare(root)  # creates arch.yml when the project has none
         config.load(root)
-    except config.ConfigError as e:
+    except (config.ConfigError, service.ServiceError) as e:
         raise SetupError(str(e)) from e
-    out = []
+    out = list(notes)
     if agents_md:
         out.append(write_agents_md(root))
     if hook:

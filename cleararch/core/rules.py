@@ -30,7 +30,7 @@ def evaluate(cfg: Config, graph: Graph, *, only_files: Iterable[str] | None = No
     in_scope = [f for f in files if scope is None or f in scope]
 
     for f in in_scope:
-        if cfg.component_of(f) is None:
+        if cfg.component_of(f) is None and not cfg.is_test(f):
             found.append(Violation(
                 "STR-04", f, 0, "unregistered",
                 f"{f} is not inside any component in arch.yml",
@@ -261,7 +261,8 @@ def cycle_violations(cfg: Config, graph: Graph, touched: set[str] | None = None)
             return
         s, d, l = listed[0]
         out.append(Violation("DEP-02", s, l, f"cycle:{','.join(scc)}",
-                             f"dependency cycle between {what} {', '.join(scc)}: {_edge_list(listed)}", fix))
+                             f"dependency cycle between {what} {', '.join(scc)}: {_edge_list(listed)}", fix,
+                             files=tuple(sorted({x for e in listed for x in e[:2]}))))
 
     adj: dict[str, dict] = {}
     for (a, b) in pair_edges:

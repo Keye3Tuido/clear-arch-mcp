@@ -1,4 +1,4 @@
-# clear-archcheck
+# cleararch
 
 让 AI agent 写代码、改代码时遵守项目的分层架构。它检查源码依赖是否越层、是否有循环、是否引用了内层不该用的库，计算组件的稳定性和抽象度指标，并把问题连同文件、行号和修复建议交给 AI 或人。
 
@@ -8,7 +8,7 @@
 - **语言插件化**：核心不认识任何语言，各语言通过子进程和 JSON 协议提供依赖图。
 - **核心零依赖**：只用 Python 3.10+ 标准库。MCP 服务是可选功能。
 
-> 当前状态：0.1.0 预览版，通过 GitHub Releases 发布，尚未发布到 PyPI。核心、CLI、pre-commit hook、MCP 服务以及 C、C++、Python、Java、JavaScript、TypeScript 六个内置语言插件已实现并有测试。其他语言可按[插件协议](docs/plugins.md)自行编写。`archcheck init` 尚未实现，需要手写 `arch.yml`。
+> 当前状态：0.2.0 预览版，通过 GitHub Releases 发布，尚未发布到 PyPI。核心、CLI、pre-commit hook、MCP 服务以及 C、C++、Python、Java、JavaScript、TypeScript 六个内置语言插件已实现并有测试。其他语言可按[插件协议](docs/plugins.md)自行编写。`cleararch init` 尚未实现，需要手写 `arch.yml`。
 
 ## 安装
 
@@ -26,7 +26,7 @@ cd clear-arch-mcp
 pip install -e '.[mcp]'      # 不需要 MCP 服务时去掉 [mcp]
 ```
 
-安装后提供 `archcheck` 命令，也可以用 `python -m archcheck`。
+安装后提供 `cleararch` 命令，也可以用 `python -m cleararch`。
 
 ## 快速开始
 
@@ -48,40 +48,40 @@ pip install -e '.[mcp]'      # 不需要 MCP 服务时去掉 [mcp]
 
    完整字段见 [docs/workflow.md](docs/workflow.md#2-架构配置示例)。
 
-2. 记录现有违规作为基线（由人运行，并提交生成的 `.archcheck/baseline.json`）：
+2. 记录现有违规作为基线（由人运行，并提交生成的 `.cleararch/baseline.json`）：
 
    ```bash
-   archcheck baseline
+   cleararch baseline
    ```
 
 3. 安装 pre-commit hook，并在 `AGENTS.md` 中写入给 agent 的规则摘要：
 
    ```bash
-   archcheck setup
+   cleararch setup
    ```
 
    已有自己的 pre-commit hook，或使用 husky、lefthook 等 hook 管理工具时，`setup` 不会覆盖它们，而是打印要加入的命令。
 
-4. 用 `install.py` 安装时 MCP 服务已自动登记。其他客户端可用 `archcheck install --config <文件>`，或手动登记：
+4. 用 `install.py` 安装时 MCP 服务已自动登记。其他客户端可用 `cleararch install --config <文件>`，或手动登记：
 
    ```json
-   { "command": "archcheck", "args": ["mcp"] }
+   { "command": "cleararch", "args": ["mcp"] }
    ```
 
 ## 命令
 
 | 命令 | 作用 |
 |---|---|
-| `archcheck context [路径...]` | 查询路径所属的层和组件、可依赖的范围、公开入口和禁止库 |
-| `archcheck can-depend <文件> <目标...>` | 新增依赖前预检，目标可以是项目路径或库名 |
-| `archcheck check` | 检查改动，只报告基线外的新问题。`--scope changed\|staged\|files\|full`；`--include` 默认 `deps,cycles`，可加 `metrics` |
-| `archcheck metrics` | 组件的 Fan-in、Fan-out、I、A、D 和区域判断；`--save <版本>` 保存，`--compare-to <版本>` 比较 |
-| `archcheck baseline` | 记录当前全部违规为基线 |
-| `archcheck exception list\|approve\|reject` | 由人处理 agent 提交的例外申请 |
-| `archcheck setup` | 安装 pre-commit hook，写入 `AGENTS.md` 片段 |
-| `archcheck mcp` | 启动本地 stdio MCP 服务（启动时后台检查新版） |
-| `archcheck install` / `uninstall` / `status` | 用户级安装、登记到 agent、查看状态 |
-| `archcheck update` | 立即检查并安装新版 |
+| `cleararch context [路径...]` | 查询路径所属的层和组件、可依赖的范围、公开入口和禁止库 |
+| `cleararch can-depend <文件> <目标...>` | 新增依赖前预检，目标可以是项目路径或库名 |
+| `cleararch check` | 检查改动，只报告基线外的新问题。`--scope changed\|staged\|files\|full`；`--include` 默认 `deps,cycles`，可加 `metrics` |
+| `cleararch metrics` | 组件的 Fan-in、Fan-out、I、A、D 和区域判断；`--save <版本>` 保存，`--compare-to <版本>` 比较 |
+| `cleararch baseline` | 记录当前全部违规为基线 |
+| `cleararch exception list\|approve\|reject` | 由人处理 agent 提交的例外申请 |
+| `cleararch setup` | 安装 pre-commit hook，写入 `AGENTS.md` 片段 |
+| `cleararch mcp` | 启动本地 stdio MCP 服务（启动时后台检查新版） |
+| `cleararch install` / `uninstall` / `status` | 用户级安装、登记到 agent、查看状态 |
+| `cleararch update` | 立即检查并安装新版 |
 
 输出格式用 `--format text|agent|json` 选择。退出码：0 通过，1 有阻断项，2 配置或工具错误。
 
@@ -89,14 +89,14 @@ pip install -e '.[mcp]'      # 不需要 MCP 服务时去掉 [mcp]
 
 | 工具 | 只读 | 作用 |
 |---|---|---|
-| `arch_context` | 是 | 同 `archcheck context` |
-| `arch_can_depend` | 是 | 同 `archcheck can-depend`，目标可以按源码里的写法传入（include、别名、相对路径、点分模块名） |
-| `arch_check` | 是 | 同 `archcheck check`，`blocking` 为空才算通过 |
-| `arch_metrics` | 是 | 同 `archcheck metrics`，不保存历史 |
+| `arch_context` | 是 | 同 `cleararch context` |
+| `arch_can_depend` | 是 | 同 `cleararch can-depend`，目标可以按源码里的写法传入（include、别名、相对路径、点分模块名） |
+| `arch_check` | 是 | 同 `cleararch check`，`blocking` 为空才算通过 |
+| `arch_metrics` | 是 | 同 `cleararch metrics`，不保存历史 |
 | `arch_rule` | 是 | 按编号或分组查规则 |
 | `arch_request_exception` | 否 | 只写例外申请文件，人批准后才生效 |
 
-另有资源 `archcheck://rules`、`archcheck://rules/{编号}` 和提示 `arch_self_review`。每个工具都要求传入绝对路径 `project_root`，服务不保存状态、不收集使用数据。唯一的联网行为是启动时查询 GitHub Releases 的新版本，可用 `ARCHCHECK_NO_UPDATE=1` 关闭。设计说明见 [docs/mcp.md](docs/mcp.md)。
+另有资源 `cleararch://rules`、`cleararch://rules/{编号}` 和提示 `arch_self_review`。每个工具都要求传入绝对路径 `project_root`，服务不保存状态、不收集使用数据。唯一的联网行为是启动时查询 GitHub Releases 的新版本，可用 `CLEARARCH_NO_UPDATE=1` 关闭。设计说明见 [docs/mcp.md](docs/mcp.md)。
 
 ## 规则
 
@@ -130,7 +130,7 @@ pip install -e '.[mcp]'      # 不需要 MCP 服务时去掉 [mcp]
 python -m unittest discover -s tests -t .
 ```
 
-未安装 MCP SDK 时，MCP 相关测试会被跳过。修改 `docs/architecture-rules.md` 后，需要同步复制到 `archcheck/data/`，测试会检查两者是否一致。
+未安装 MCP SDK 时，MCP 相关测试会被跳过。修改 `docs/architecture-rules.md` 后，需要同步复制到 `cleararch/data/`，测试会检查两者是否一致。
 
 ## 来源与许可
 

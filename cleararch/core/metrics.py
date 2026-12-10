@@ -16,7 +16,7 @@ from .config import Config
 from .model import ComponentMetrics, Graph, Violation
 from .rules import component_edges
 
-HISTORY_DIR = Path(".archcheck") / "metrics"
+HISTORY_DIR = Path(".cleararch") / "metrics"
 PAIN_MAX = 0.3      # zone of pain: A and I both below this
 USELESS_MIN = 0.7   # zone of uselessness: A and I both above this
 _VERSION = re.compile(r"[A-Za-z0-9._-]+$")

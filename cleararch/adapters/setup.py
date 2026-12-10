@@ -12,10 +12,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from archcheck.core import config
+from cleararch.core import config
 
-MARKER = "# archcheck-managed-hook"
-BEGIN, END = "<!-- archcheck:begin -->", "<!-- archcheck:end -->"
+MARKER = "# cleararch-managed-hook"
+BEGIN, END = "<!-- cleararch:begin -->", "<!-- cleararch:end -->"
 TEMPLATE = Path(__file__).resolve().parent.parent / "templates" / "agents-md.md"
 
 
@@ -44,29 +44,29 @@ def _check_args(root: Path) -> str:
 
 
 def hook_command(root: Path) -> str:
-    """Command for hook managers: the archcheck command, run from the repository top."""
-    return f"archcheck {_check_args(root)}"
+    """Command for hook managers: the cleararch command, run from the repository top."""
+    return f"cleararch {_check_args(root)}"
 
 
 def hook_script(root: Path) -> str:
-    """Portable hook: use ``archcheck`` from PATH, else the Python that ran setup if it can
-    still import archcheck, else fail with install instructions instead of a stack trace."""
+    """Portable hook: use ``cleararch`` from PATH, else the Python that ran setup if it can
+    still import cleararch, else fail with install instructions instead of a stack trace."""
     from . import updates
     py = shlex.quote(sys.executable)
-    shim = shlex.quote(str(updates.default_home() / "bin" / "archcheck"))
+    shim = shlex.quote(str(updates.default_home() / "bin" / "cleararch"))
     args = _check_args(root)
     return f"""#!/bin/sh
 {MARKER}
-if command -v archcheck >/dev/null 2>&1; then
-  exec archcheck {args}
+if command -v cleararch >/dev/null 2>&1; then
+  exec cleararch {args}
 fi
 if [ -x {shim} ]; then
   exec {shim} {args}
 fi
-if {py} -c "import archcheck" >/dev/null 2>&1; then
-  exec {py} -m archcheck {args}
+if {py} -c "import cleararch" >/dev/null 2>&1; then
+  exec {py} -m cleararch {args}
 fi
-echo "archcheck: not found. Install it (pip install clear-archcheck) or put it on PATH," >&2
+echo "cleararch: not found. Install it (pip install cleararch) or put it on PATH," >&2
 echo "then commit again. To skip this check once: git commit --no-verify" >&2
 exit 1
 """
@@ -82,7 +82,7 @@ def install_hook(root: Path) -> str:
                 f"Add this command to its pre-commit step instead:\n  {hook_command(root)}")
     hook = Path(_git(root, "rev-parse", "--path-format=absolute", "--git-path", "hooks")) / "pre-commit"
     if hook.exists() and MARKER not in hook.read_text(encoding="utf-8", errors="replace"):
-        raise SetupError(f"{hook} already exists and was not written by archcheck. Add this line to it:\n"
+        raise SetupError(f"{hook} already exists and was not written by cleararch. Add this line to it:\n"
                          f"  {hook_command(root)}")
     hook.parent.mkdir(parents=True, exist_ok=True)
     hook.write_text(hook_script(root), encoding="utf-8")
@@ -107,7 +107,7 @@ def write_agents_md(root: Path) -> str:
         new = text[:start] + section.rstrip("\n") + text[end + len(END):]
         verb = "Updated"
     elif start >= 0 or end >= 0:
-        raise SetupError(f"{path} has only one archcheck marker; fix or remove it and run setup again")
+        raise SetupError(f"{path} has only one cleararch marker; fix or remove it and run setup again")
     else:
         new = text.rstrip("\n") + "\n\n" + section
         verb = "Appended section to"

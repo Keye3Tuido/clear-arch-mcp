@@ -21,7 +21,7 @@ from .yamlsubset import YamlError, loads
 
 API_VERSION = 1
 DEFAULT_TIMEOUT = 60
-PLUGIN_PATH_ENV = "ARCHCHECK_PLUGIN_PATH"
+PLUGIN_PATH_ENV = "CLEARARCH_PLUGIN_PATH"
 
 
 class PluginError(RuntimeError):
@@ -90,7 +90,7 @@ def load_plugin(directory: Path) -> Plugin:
 
 
 def search_path() -> list[Path]:
-    """Plugin directories: ARCHCHECK_PLUGIN_PATH entries first, then the bundled plugins."""
+    """Plugin directories: CLEARARCH_PLUGIN_PATH entries first, then the bundled plugins."""
     paths = [Path(p) for p in os.environ.get(PLUGIN_PATH_ENV, "").split(os.pathsep) if p]
     bundled = Path(__file__).resolve().parent.parent / "plugins" / "languages"
     return [*paths, bundled]

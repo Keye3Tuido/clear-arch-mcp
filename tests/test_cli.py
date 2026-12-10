@@ -8,7 +8,7 @@ import sys
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from archcheck.adapters import cli, setup
+from cleararch.adapters import cli, setup
 from tests.test_core import ARCH_YML, ProjectCase, git, write
 
 REPO = Path(__file__).resolve().parent.parent
@@ -45,7 +45,7 @@ class CliTest(ProjectCase):
     def test_text_format_summary(self):
         code, out, _ = self.run_cli("check", "--scope", "full", "--include", "deps,cycles,metrics")
         self.assertEqual(code, 0)
-        self.assertIn("archcheck passed", out)
+        self.assertIn("cleararch passed", out)
         self.assertIn("component", out)
 
     def test_can_depend(self):
@@ -147,18 +147,18 @@ class HookTest(ProjectCase):
         self.assertNotEqual(blocked.returncode, 0)
         self.assertIn("DEP-01 src/core/entities/order.toy", blocked.stdout + blocked.stderr)
 
-    def test_hook_reports_missing_archcheck(self):
+    def test_hook_reports_missing_cleararch(self):
         self.setup_project()
         git(self.root, "add", "-A")
         env = {"PATH": "/usr/bin:/bin", "HOME": os.environ.get("HOME", "/tmp"),
                "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
                "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
         hook = (self.root / ".git" / "hooks" / "pre-commit").read_text()
-        # Point the fallback interpreter at one that cannot import archcheck.
+        # Point the fallback interpreter at one that cannot import cleararch.
         (self.root / ".git" / "hooks" / "pre-commit").write_text(hook.replace(sys.executable, "/usr/bin/false"))
         r = subprocess.run(["git", "-C", str(self.root), "commit", "-q", "-m", "x"], capture_output=True, text=True, env=env)
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("archcheck: not found", r.stderr)
+        self.assertIn("cleararch: not found", r.stderr)
 
     def test_does_not_overwrite_foreign_hook(self):
         hook = self.root / ".git" / "hooks" / "pre-commit"
@@ -190,7 +190,7 @@ class HookTest(ProjectCase):
 
 class ModuleEntryTest(ProjectCase):
     def test_python_dash_m(self):
-        proc = subprocess.run([sys.executable, "-m", "archcheck", "check", "--root", str(self.root)],
+        proc = subprocess.run([sys.executable, "-m", "cleararch", "check", "--root", str(self.root)],
                               capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(REPO)})
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("archcheck passed", proc.stdout)
+        self.assertIn("cleararch passed", proc.stdout)

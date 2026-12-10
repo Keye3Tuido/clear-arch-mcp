@@ -10,9 +10,9 @@ import textwrap
 import unittest
 from pathlib import Path
 
-from archcheck.core import baseline, config, metrics, rules, service
-from archcheck.core.model import Dep, Graph, Symbol
-from archcheck.core.yamlsubset import YamlError, loads
+from cleararch.core import baseline, config, metrics, rules, service
+from cleararch.core.model import Dep, Graph, Symbol
+from cleararch.core.yamlsubset import YamlError, loads
 
 FIXTURE_PLUGINS = Path(__file__).parent / "fixtures" / "plugins"
 
@@ -49,8 +49,8 @@ class ProjectCase(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name).resolve()
-        self._env = os.environ.get("ARCHCHECK_PLUGIN_PATH")
-        os.environ["ARCHCHECK_PLUGIN_PATH"] = str(FIXTURE_PLUGINS)
+        self._env = os.environ.get("CLEARARCH_PLUGIN_PATH")
+        os.environ["CLEARARCH_PLUGIN_PATH"] = str(FIXTURE_PLUGINS)
         write(self.root, "arch.yml", ARCH_YML)
         write(self.root, "src/core/entities/order.toy", "class Order\n")
         write(self.root, "src/core/usecases/api/port.toy", "abstract OrderRepo\nuse src/core/entities/order.toy\n")
@@ -63,9 +63,9 @@ class ProjectCase(unittest.TestCase):
 
     def tearDown(self):
         if self._env is None:
-            os.environ.pop("ARCHCHECK_PLUGIN_PATH", None)
+            os.environ.pop("CLEARARCH_PLUGIN_PATH", None)
         else:
-            os.environ["ARCHCHECK_PLUGIN_PATH"] = self._env
+            os.environ["CLEARARCH_PLUGIN_PATH"] = self._env
         self._tmp.cleanup()
 
     def rules_of(self, result, key="blocking"):

@@ -2,5 +2,5 @@
 import os
 import tempfile
 
-os.environ.setdefault("ARCHCHECK_NO_UPDATE", "1")
-os.environ.setdefault("ARCHCHECK_HOME", tempfile.mkdtemp(prefix="archcheck-test-home-"))
+os.environ.setdefault("CLEARARCH_NO_UPDATE", "1")
+os.environ.setdefault("CLEARARCH_HOME", tempfile.mkdtemp(prefix="cleararch-test-home-"))

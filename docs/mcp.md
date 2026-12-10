@@ -91,22 +91,22 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 
 ### 3.4 `arch_metrics`
 
-输入 `project_root`、可选的 `components` 和 `compare_to`（已保存的版本号）。保存指标历史只能用 CLI 的 `archcheck metrics --save <版本>`，MCP 工具保持只读。输出每个组件的 Fan-in、Fan-out、I、Nc、Na、A、D、是否落在痛苦区或无用区，以及与上一版的 D 差值（MET 系列规则）。
+输入 `project_root`、可选的 `components` 和 `compare_to`（已保存的版本号）。保存指标历史只能用 CLI 的 `cleararch metrics --save <版本>`，MCP 工具保持只读。输出每个组件的 Fan-in、Fan-out、I、Nc、Na、A、D、是否落在痛苦区或无用区，以及与上一版的 D 差值（MET 系列规则）。
 
 ### 3.5 `arch_rule`
 
-输入规则编号，如 `DEP-07`，或分组前缀，如 `DEP`。返回规则说明、检查方式，自动检查的规则还附带一个违规示例和修复方式（`example`、`how_to_fix`）。内容来自本项目的规则文档和 `archcheck/data/rule-examples.json`，均为本项目自写。
+输入规则编号，如 `DEP-07`，或分组前缀，如 `DEP`。返回规则说明、检查方式，自动检查的规则还附带一个违规示例和修复方式（`example`、`how_to_fix`）。内容来自本项目的规则文档和 `cleararch/data/rule-examples.json`，均为本项目自写。
 
 ### 3.6 `arch_request_exception`
 
-输入规则编号、路径、原因和建议的到期日期。服务把申请写入 `.archcheck/requests/<编号>.yml`，不修改 `arch.yml`。人用 `archcheck exception list` 查看，用 `archcheck exception approve <编号> --owner <姓名>` 或 `reject` 处理。批准时先校验加入例外后的 `arch.yml`，校验不通过则不做任何修改（规则文档第 13 节）。审批命令只在 CLI 中提供，不通过 MCP 暴露。这个工具标注 `readOnlyHint: false`、`destructiveHint: false`，客户端可按自身策略要求审批。
+输入规则编号、路径、原因和建议的到期日期。服务把申请写入 `.cleararch/requests/<编号>.yml`，不修改 `arch.yml`。人用 `cleararch exception list` 查看，用 `cleararch exception approve <编号> --owner <姓名>` 或 `reject` 处理。批准时先校验加入例外后的 `arch.yml`，校验不通过则不做任何修改（规则文档第 13 节）。审批命令只在 CLI 中提供，不通过 MCP 暴露。这个工具标注 `readOnlyHint: false`、`destructiveHint: false`，客户端可按自身策略要求审批。
 
 ## 4. 资源与提示
 
 | URI | 内容 |
 |---|---|
-| `archcheck://rules` | 规则文档全文 |
-| `archcheck://rules/{id}` | 单条规则，内容同 `arch_rule` |
+| `cleararch://rules` | 规则文档全文 |
+| `cleararch://rules/{id}` | 单条规则，内容同 `arch_rule` |
 
 提示 `arch_self_review`：给出交付前自查的五个问题，并附上 `arch_check` 返回的相关规则。不支持 prompts 的客户端从 `arch_check` 的 `self_review` 字段拿到同样内容。
 
@@ -125,18 +125,18 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 所有支持本地 stdio MCP 的客户端使用同一组参数，只是配置文件格式不同：
 
 ```text
-command: archcheck
+command: cleararch
 args:    ["mcp"]
 ```
 
-`archcheck setup` 只做与 agent 无关的事：生成 `arch.yml` 草稿、写入指引文件片段、安装 git pre-commit hook。`archcheck install` 把服务登记到已检测到的客户端配置中，见 [clients.md](clients.md)。核心和服务本身不依赖任何客户端。
+`cleararch setup` 只做与 agent 无关的事：生成 `arch.yml` 草稿、写入指引文件片段、安装 git pre-commit hook。`cleararch install` 把服务登记到已检测到的客户端配置中，见 [clients.md](clients.md)。核心和服务本身不依赖任何客户端。
 
 ## 7. 实现选择
 
 - 核心和插件宿主用 Python 3.10+ 标准库实现，不引入第三方依赖，便于在各平台安装。
-- MCP 服务是一个薄适配层（`archcheck/adapters/mcp_server.py`），使用 MCP 官方 Python SDK，固定为 `mcp==2.3.0`（MIT 许可）。SDK 是可选依赖，用 `pip install 'clear-archcheck[mcp]'` 安装，只在运行 `archcheck mcp` 时需要。新旧两代协议的兼容由 SDK 处理，尚未用真实客户端逐个验证。
+- MCP 服务是一个薄适配层（`cleararch/adapters/mcp_server.py`），使用 MCP 官方 Python SDK，固定为 `mcp==2.3.0`（MIT 许可）。SDK 是可选依赖，用 `pip install 'cleararch[mcp]'` 安装，只在运行 `cleararch mcp` 时需要。新旧两代协议的兼容由 SDK 处理，尚未用真实客户端逐个验证。
 - 语言插件通过子进程和 JSON 协议调用，可以用任何语言编写（见 [plugins.md](plugins.md)）。
-- 发布方式（计划）：以 `clear-archcheck` 为名发布到 PyPI，命令名仍为 `archcheck`。发布后可用 `uvx --from 'clear-archcheck[mcp]' archcheck mcp` 直接启动。目前尚未发布，需从源码安装。
+- 发布方式（计划）：以 `cleararch` 为名发布到 PyPI，命令名也是 `cleararch`。发布后可用 `uvx --from 'cleararch[mcp]' cleararch mcp` 直接启动。目前尚未发布，需从源码安装。
 
 ## 8. 测试
 

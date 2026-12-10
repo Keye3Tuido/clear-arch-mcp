@@ -2,7 +2,7 @@
 
 Requires the optional ``mcp`` extra. Every tool takes an explicit absolute
 ``project_root`` and keeps no state between calls. Only ``arch_request_exception``
-writes anything, and only a request file under ``.archcheck/requests/``.
+writes anything, and only a request file under ``.cleararch/requests/``.
 """
 from __future__ import annotations
 
@@ -15,10 +15,10 @@ try:
     from mcp.types import CallToolResult, TextContent, ToolAnnotations
     from pydantic import BaseModel, Field
 except ImportError as e:  # pragma: no cover - exercised only without the extra
-    raise SystemExit("archcheck mcp needs the MCP SDK: pip install 'clear-archcheck[mcp]'") from e
+    raise SystemExit("cleararch mcp needs the MCP SDK: pip install 'cleararch[mcp]'") from e
 
-from archcheck import __version__
-from archcheck.core import service
+from cleararch import __version__
+from cleararch.core import service
 
 from . import output, updates
 
@@ -32,7 +32,7 @@ def _check_updates_in_background() -> None:
             _UPDATE.update(updates.check())
         except Exception as e:  # never let an update problem affect the server
             _UPDATE.update({"status": "error", "error": str(e)})
-    threading.Thread(target=run, name="archcheck-update", daemon=True).start()
+    threading.Thread(target=run, name="cleararch-update", daemon=True).start()
 
 
 def _update_note() -> list[str]:
@@ -160,7 +160,7 @@ def _call(fn, *args, **kwargs):
 
 
 def build() -> MCPServer:
-    srv = MCPServer("archcheck", instructions=INSTRUCTIONS, version=__version__)
+    srv = MCPServer("cleararch", instructions=INSTRUCTIONS, version=__version__)
 
     @srv.tool(annotations=READ_ONLY, description=(
         "Show the layer, component, allowed dependencies, public entry and forbidden libraries for "
@@ -232,7 +232,7 @@ def build() -> MCPServer:
 
     @srv.tool(annotations=REQUEST, description=(
         "Ask a person to waive one rule for one path until a date. Writes a request file only; "
-        "it has no effect until a person approves it with the archcheck CLI."))
+        "it has no effect until a person approves it with the cleararch CLI."))
     def arch_request_exception(project_root: ProjectRoot,
                                rule: Annotated[str, Field(description="Rule id, for example DEP-01.")],
                                path: Annotated[str, Field(description="File or directory the waiver covers.")],
@@ -242,12 +242,12 @@ def build() -> MCPServer:
         data = _call(service.request_exception, project_root, rule, path, reason, expires)
         return _result(data, f"Request {data['id']} recorded. {data['next_step']}")
 
-    @srv.resource("archcheck://rules", mime_type="text/markdown",
+    @srv.resource("cleararch://rules", mime_type="text/markdown",
                   description="Full architecture rules document.")
     def rules_resource() -> str:
         return _call(service.rules_document)
 
-    @srv.resource("archcheck://rules/{rule_id}", mime_type="application/json",
+    @srv.resource("cleararch://rules/{rule_id}", mime_type="application/json",
                   description="One rule or rule group, same content as arch_rule.")
     def rule_resource(rule_id: str) -> str:
         return output.generic(_call(service.rule, rule_id), "json")

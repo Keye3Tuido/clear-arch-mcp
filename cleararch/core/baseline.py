@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .model import Violation
 
-BASELINE_PATH = Path(".archcheck") / "baseline.json"
+BASELINE_PATH = Path(".cleararch") / "baseline.json"
 FORMAT = 1
 
 

@@ -14,8 +14,8 @@ from pathlib import Path
 from unittest import mock
 from urllib.error import HTTPError
 
-import archcheck
-from archcheck.adapters import clients, install, updates
+import cleararch
+from cleararch.adapters import clients, install, updates
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -23,13 +23,13 @@ REPO = Path(__file__).resolve().parent.parent
 def bundle(version: str, extra: dict | None = None) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
-        z.writestr("clear-archcheck/VERSION", version + "\n")
-        for p in (REPO / "archcheck").rglob("*.py"):
+        z.writestr("cleararch/VERSION", version + "\n")
+        for p in (REPO / "cleararch").rglob("*.py"):
             if "__pycache__" not in p.parts:
                 text = p.read_text()
-                if p.name == "__init__.py" and p.parent.name == "archcheck":
-                    text = text.replace(archcheck.__version__, version)
-                z.writestr(f"clear-archcheck/{p.relative_to(REPO).as_posix()}", text)
+                if p.name == "__init__.py" and p.parent.name == "cleararch":
+                    text = text.replace(cleararch.__version__, version)
+                z.writestr(f"cleararch/{p.relative_to(REPO).as_posix()}", text)
         for name, data in (extra or {}).items():
             z.writestr(name, data)
     return buf.getvalue()
@@ -57,9 +57,9 @@ class HomeCase(unittest.TestCase):
         self.home = Path(self._tmp.name) / "home"
         self.user = Path(self._tmp.name) / "user"
         self.user.mkdir()
-        self._env = mock.patch.dict(os.environ, {"ARCHCHECK_HOME": str(self.home), "HOME": str(self.user)})
+        self._env = mock.patch.dict(os.environ, {"CLEARARCH_HOME": str(self.home), "HOME": str(self.user)})
         self._env.start()
-        os.environ.pop("ARCHCHECK_NO_UPDATE", None)
+        os.environ.pop("CLEARARCH_NO_UPDATE", None)
 
     def tearDown(self):
         self._env.stop()
@@ -75,7 +75,7 @@ class UpdateCheckTest(HomeCase):
 
     def test_no_release_and_up_to_date(self):
         self.assertEqual(updates.check(self.home, force=True, get=fake_github(None))["status"], "no_release")
-        self.assertEqual(updates.check(self.home, force=True, get=fake_github(archcheck.__version__))["status"],
+        self.assertEqual(updates.check(self.home, force=True, get=fake_github(cleararch.__version__))["status"],
                          "up_to_date")
 
     def test_source_checkout_only_reports(self):
@@ -88,21 +88,21 @@ class UpdateCheckTest(HomeCase):
         r = updates.check(self.home, force=True, apply=True, get=get)
         self.assertEqual((r["status"], r["installed"]), ("updated", "9.0.0"))
         self.assertEqual(updates.current_version(self.home), "9.0.0")
-        self.assertTrue((self.home / "versions/9.0.0/archcheck/core/service.py").is_file())
+        self.assertTrue((self.home / "versions/9.0.0/cleararch/core/service.py").is_file())
         self.assertIn("restart", updates.summary(r))
 
     def test_throttle_and_disable(self):
-        get = fake_github(archcheck.__version__)
+        get = fake_github(cleararch.__version__)
         updates.check(self.home, force=True, get=get)
         self.assertEqual(updates.check(self.home, get=get)["status"], "skipped")
-        with mock.patch.dict(os.environ, {"ARCHCHECK_NO_UPDATE": "1"}):
+        with mock.patch.dict(os.environ, {"CLEARARCH_NO_UPDATE": "1"}):
             self.assertEqual(updates.check(self.home, force=True, get=get)["status"], "disabled")
 
     def test_rejects_bad_packages(self):
         cases = {
             "digest": fake_github("v9.0.0", bundle("9.0.0"), digest="sha256:" + "0" * 64),
             "version": fake_github("v9.0.0", bundle("8.0.0")),
-            "path": fake_github("v9.0.0", bundle("9.0.0", {"clear-archcheck/../evil.py": "x"})),
+            "path": fake_github("v9.0.0", bundle("9.0.0", {"cleararch/../evil.py": "x"})),
             "top": fake_github("v9.0.0", bundle("9.0.0", {"other/x.py": "x"})),
         }
         for name, get in cases.items():
@@ -119,7 +119,7 @@ class UpdateCheckTest(HomeCase):
 
 
 class ClientConfigTest(HomeCase):
-    LAUNCHER = "/x/archcheck-launcher.py"
+    LAUNCHER = "/x/cleararch-launcher.py"
 
     def test_json_add_update_keep_others_and_backup(self):
         cfg = self.user / ".cursor" / "mcp.json"
@@ -131,14 +131,14 @@ class ClientConfigTest(HomeCase):
         data = json.loads(cfg.read_text())
         self.assertEqual(data["theme"], "dark")
         self.assertEqual(data["mcpServers"]["other"], {"command": "o"})
-        self.assertEqual(data["mcpServers"]["archcheck"]["command"], "py2")
-        self.assertTrue(list(cfg.parent.glob("mcp.json.archcheck-backup-*")))
+        self.assertEqual(data["mcpServers"]["cleararch"]["command"], "py2")
+        self.assertTrue(list(cfg.parent.glob("mcp.json.cleararch-backup-*")))
         self.assertEqual(clients.unregister_json(cfg), "removed")
-        self.assertNotIn("archcheck", json.loads(cfg.read_text())["mcpServers"])
+        self.assertNotIn("cleararch", json.loads(cfg.read_text())["mcpServers"])
 
     def test_json_foreign_entry_and_invalid_file_untouched(self):
         cfg = self.user / "a.json"
-        cfg.write_text('{"mcpServers": {"archcheck": {"command": "someone-else"}}}')
+        cfg.write_text('{"mcpServers": {"cleararch": {"command": "someone-else"}}}')
         with self.assertRaises(clients.ClientError):
             clients.register_json(cfg, "py", [self.LAUNCHER, "mcp"])
         bad = self.user / "b.json"
@@ -154,10 +154,31 @@ class ClientConfigTest(HomeCase):
         self.assertEqual(clients.register_toml(cfg, "py", [self.LAUNCHER, "mcp"]), "unchanged")
         text = cfg.read_text()
         self.assertIn('[mcp_servers.other.tools."a.b"]', text)
-        self.assertIn('[mcp_servers.archcheck]\ncommand = "py"', text)
+        self.assertIn('[mcp_servers.cleararch]\ncommand = "py"', text)
         self.assertEqual(clients.unregister_toml(cfg), "removed")
-        self.assertNotIn("archcheck", cfg.read_text())
+        self.assertNotIn("cleararch", cfg.read_text())
         self.assertIn('model = "x"', cfg.read_text())
+
+
+class LegacyTest(HomeCase):
+    def test_install_removes_old_archcheck_entries(self):
+        (self.user / ".codex").mkdir()
+        cfg = self.user / ".codex" / "config.toml"
+        cfg.write_text('[mcp_servers.archcheck]\ncommand = "py"\nargs = ["/old/archcheck-launcher.py", "mcp"]\n'
+                       '\n[mcp_servers.other]\ncommand = "o"\n')
+        with mock.patch.object(install, "prepare_python", return_value=sys.executable):
+            lines = install.install(self.home)
+        self.assertTrue(any("removed the old 'archcheck' entry" in l for l in lines), lines)
+        text = cfg.read_text()
+        self.assertNotIn("[mcp_servers.archcheck]", text)
+        self.assertIn("[mcp_servers.cleararch]", text)
+        self.assertIn("[mcp_servers.other]", text)
+
+    def test_foreign_archcheck_entry_is_kept(self):
+        cfg = self.user / "x.json"
+        cfg.write_text('{"mcpServers": {"archcheck": {"command": "archcheck", "args": ["serve"]}}}')
+        self.assertEqual(clients.unregister_json(cfg, *clients.LEGACY), "absent")
+        self.assertIn("archcheck", json.loads(cfg.read_text())["mcpServers"])
 
 
 class InstallTest(HomeCase):
@@ -169,14 +190,14 @@ class InstallTest(HomeCase):
         self.assertTrue(any(l.startswith("Codex: added") for l in lines), lines)
         self.assertTrue(any(l.startswith("Cursor: added") for l in lines), lines)
         self.assertFalse((self.user / ".claude.json").exists())  # not detected, not touched
-        self.assertEqual(updates.current_version(self.home), archcheck.__version__)
+        self.assertEqual(updates.current_version(self.home), cleararch.__version__)
         launcher = self.home / install.LAUNCHER
         self.assertIn(str(launcher), (self.user / ".codex" / "config.toml").read_text())
-        env = {**os.environ, "ARCHCHECK_NO_UPDATE": "1"}
+        env = {**os.environ, "CLEARARCH_NO_UPDATE": "1"}
         env.pop("PYTHONPATH", None)
         r = subprocess.run([sys.executable, "-I", str(launcher), "--version"], capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn(archcheck.__version__, r.stdout)
+        self.assertIn(cleararch.__version__, r.stdout)
         # The installed copy is what the launcher imports.
         r = subprocess.run([sys.executable, "-I", "-c",
                             f"import runpy,sys;sys.argv=['x','status'];runpy.run_path({str(launcher)!r},run_name='__main__')"],
@@ -187,7 +208,7 @@ class InstallTest(HomeCase):
         with mock.patch.object(install, "prepare_python", return_value=sys.executable):
             install.install(self.home, register_clients=False)
         updates.check(self.home, force=True, apply=True, get=fake_github("v9.0.0", bundle("9.0.0")))
-        env = {**os.environ, "ARCHCHECK_NO_UPDATE": "1"}
+        env = {**os.environ, "CLEARARCH_NO_UPDATE": "1"}
         env.pop("PYTHONPATH", None)
         r = subprocess.run([sys.executable, "-I", str(self.home / install.LAUNCHER), "--version"],
                            capture_output=True, text=True, env=env)
@@ -205,14 +226,18 @@ class InstallTest(HomeCase):
 class ReleaseBuildTest(unittest.TestCase):
     def test_build_release_bundle_verifies(self):
         with tempfile.TemporaryDirectory() as d:
-            out = Path(d) / "a.zip"
-            r = subprocess.run([sys.executable, str(REPO / "scripts/build_release.py"), "--out", str(out)],
+            r = subprocess.run([sys.executable, str(REPO / "scripts/build_release.py"), "--out-dir", d],
                                capture_output=True, text=True)
+            out = Path(d) / "cleararch.zip"
             self.assertEqual(r.returncode, 0, r.stderr)
             data = out.read_bytes()
-            v = updates.verify(data, archcheck.__version__, hashlib.sha256(data).hexdigest())
-            self.assertEqual(v, archcheck.__version__)
+            v = updates.verify(data, cleararch.__version__, hashlib.sha256(data).hexdigest())
+            self.assertEqual(v, cleararch.__version__)
             self.assertFalse(any(n.endswith(".pyc") for n in zipfile.ZipFile(out).namelist()))
+            legacy = zipfile.ZipFile(Path(d) / "clear-archcheck.zip").namelist()
+            for need in ("clear-archcheck/VERSION", "clear-archcheck/archcheck/adapters/cli.py",
+                         "clear-archcheck/archcheck/core/service.py", "clear-archcheck/cleararch/core/service.py"):
+                self.assertIn(need, legacy)
 
 
 if __name__ == "__main__":

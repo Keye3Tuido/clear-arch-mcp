@@ -1,7 +1,7 @@
 """Helpers shared by the bundled language plugins. Standard library only.
 
 Plugins are separate programs: they read one JSON request on stdin and print one JSON
-document on stdout (see docs/plugins.md). They never import the archcheck core; a plugin
+document on stdout (see docs/plugins.md). They never import the cleararch core; a plugin
 script adds this directory to ``sys.path`` and imports this module explicitly.
 """
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Check GitHub Releases for a newer archcheck and install it into the user-level home.
+"""Check GitHub Releases for a newer cleararch and install it into the user-level home.
 
 An installed copy lives under ``<home>/versions/<version>/`` and ``<home>/current.json``
 names the active one; the launcher reads it at every start. An update downloads the
@@ -8,7 +8,7 @@ process keeps its code; the new version takes effect the next time an agent star
 MCP server. A copy run from source is never modified: it only reports a newer release.
 
 Settings (``<home>/updates.json``): ``{"repository": "owner/name", "auto": true}``.
-``ARCHCHECK_NO_UPDATE=1`` disables network checks entirely.
+``CLEARARCH_NO_UPDATE=1`` disables network checks entirely.
 """
 from __future__ import annotations
 
@@ -31,12 +31,12 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-import archcheck
+import cleararch
 
 REPOSITORY = "Keye3Tuido/clear-arch-mcp"
-ASSET = "clear-archcheck.zip"
-TOP = "clear-archcheck"
-REQUIRED = ("VERSION", "archcheck/__init__.py", "archcheck/adapters/cli.py", "archcheck/core/service.py")
+ASSET = "cleararch.zip"
+TOP = "cleararch"
+REQUIRED = ("VERSION", "cleararch/__init__.py", "cleararch/adapters/cli.py", "cleararch/core/service.py")
 MAX_BYTES = 16 * 1024 * 1024
 MAX_ENTRIES = 2000
 THROTTLE_SECONDS = 600
@@ -53,16 +53,16 @@ class UpdateError(RuntimeError):
 # ---------------------------------------------------------------- locations
 
 def default_home() -> Path:
-    env = os.environ.get("ARCHCHECK_HOME")
+    env = os.environ.get("CLEARARCH_HOME")
     if env:
         return Path(env).expanduser()
     if os.name == "nt":
-        return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "clear-archcheck"
-    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "clear-archcheck"
+        return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "cleararch"
+    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "cleararch"
 
 
 def running_package() -> Path:
-    return Path(archcheck.__file__).resolve().parent
+    return Path(cleararch.__file__).resolve().parent
 
 
 def installed_root(home: Path) -> Path | None:
@@ -125,7 +125,7 @@ class _Redirect(HTTPRedirectHandler):
 
 
 def fetch(url: str, allowed: set, limit: int) -> bytes:
-    req = Request(url, headers={"User-Agent": f"clear-archcheck/{archcheck.__version__}",
+    req = Request(url, headers={"User-Agent": f"cleararch/{cleararch.__version__}",
                                 "Accept": "application/vnd.github+json"})
     with build_opener(_Redirect(allowed)).open(req, timeout=6) as resp:
         data = resp.read(limit + 1)
@@ -206,7 +206,7 @@ def install_bundle(home: Path, data: bytes) -> str:
     with zipfile.ZipFile(io.BytesIO(data)) as bundle:
         version = bundle.read(f"{TOP}/VERSION").decode("utf-8").strip()
         target = home / "versions" / version
-        if not (target / "archcheck" / "__init__.py").is_file():
+        if not (target / "cleararch" / "__init__.py").is_file():
             tmp = Path(tempfile.mkdtemp(dir=home / "versions" if (home / "versions").is_dir() else _mk(home / "versions"),
                                         prefix=f".{version}."))
             try:
@@ -255,7 +255,7 @@ class _Lock:
         try:
             self.fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
-            raise UpdateError("another archcheck update is in progress") from None
+            raise UpdateError("another cleararch update is in progress") from None
         return self
 
     def __exit__(self, *exc):
@@ -275,9 +275,9 @@ def check(home: Path | None = None, *, apply: bool | None = None, force: bool = 
     (installed; restart the MCP server to use it) or ``error``.
     """
     home = home or default_home()
-    running = archcheck.__version__
+    running = cleararch.__version__
     base = {"current": running}
-    if os.environ.get("ARCHCHECK_NO_UPDATE"):
+    if os.environ.get("CLEARARCH_NO_UPDATE"):
         return {**base, "status": "disabled"}
     cfg = settings(home)
     repo = cfg.get("repository")
@@ -307,7 +307,7 @@ def check(home: Path | None = None, *, apply: bool | None = None, force: bool = 
                     **({"installed": installed} if installed and installed != running else {})}
         if not apply:
             return {**base, "status": "available", "latest": tag,
-                    "how": "run: archcheck update (installed copy) or reinstall from the release"}
+                    "how": "run: cleararch update (installed copy) or reinstall from the release"}
         asset = next((a for a in release.get("assets", []) if a.get("name") == ASSET), None)
         expected = f"https://github.com/{repo}/releases/download/{quote(tag, safe='')}/{ASSET}"
         digest = (asset or {}).get("digest") or ""
@@ -335,7 +335,7 @@ def summary(result: dict) -> str | None:
     """One line for agents and people, or None when there is nothing to say."""
     s = result.get("status")
     if s == "updated":
-        return f"archcheck {result['installed']} was installed; restart the MCP server to use it."
+        return f"cleararch {result['installed']} was installed; restart the MCP server to use it."
     if s == "available":
-        return f"archcheck {result['latest']} is available (running {result['current']})."
+        return f"cleararch {result['latest']} is available (running {result['current']})."
     return None

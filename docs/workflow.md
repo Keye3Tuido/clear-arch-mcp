@@ -17,8 +17,8 @@
 | 核心 | `core/` | 规则引擎、指标、基线、输出格式 |
 | 语言插件 | `plugins/languages/<语言>/` | 源码转依赖图，本语言特有规则 |
 | 入口 | `adapters/cli`、`adapters/mcp`、`adapters/githook` | 三个入口共用核心，结果一致 |
-| 基线 | 目标项目的 `.archcheck/baseline.json` | 接入时已有的违规，只阻断新增问题 |
-| 指标历史 | 目标项目的 `.archcheck/metrics/<版本>.json` | 每次发布的 I、A、D 值 |
+| 基线 | 目标项目的 `.cleararch/baseline.json` | 接入时已有的违规，只阻断新增问题 |
+| 指标历史 | 目标项目的 `.cleararch/metrics/<版本>.json` | 每次发布的 I、A、D 值 |
 
 ## 2. 架构配置示例
 
@@ -65,23 +65,23 @@ exceptions:
 
 只有一个本地 hook。不使用任何 agent 专有的 hook（会话开始、每次编辑前后、任务结束等）：它们各家格式不同，调用频繁，而 pre-commit 已能覆盖所有 agent 和人。
 
-用户若想在某个 agent 中得到更早的反馈，可以自行把 `archcheck check --scope changed` 接到该 agent 的任务结束 hook 上。这属于可选的本地配置，本项目不提供 agent 专属的 hook。MCP 服务的登记由 `archcheck install` 完成，见 [clients.md](clients.md)。
+用户若想在某个 agent 中得到更早的反馈，可以自行把 `cleararch check --scope changed` 接到该 agent 的任务结束 hook 上。这属于可选的本地配置，本项目不提供 agent 专属的 hook。MCP 服务的登记由 `cleararch install` 完成，见 [clients.md](clients.md)。
 
 ## 4. AI 工作流程
 
 ### 4.1 读指引
 
-`archcheck setup` 在目标项目的 `AGENTS.md` 中写入一段不超过 20 行的摘要，用 `<!-- archcheck:begin -->` 和 `<!-- archcheck:end -->` 包住。重新运行时只替换这一段，文件其余内容不变。实际模板是英文的（`archcheck/templates/agents-md.md`），层名取自 `arch.yml`，内容大意如下：
+`cleararch setup` 在目标项目的 `AGENTS.md` 中写入一段不超过 20 行的摘要，用 `<!-- cleararch:begin -->` 和 `<!-- cleararch:end -->` 包住。重新运行时只替换这一段，文件其余内容不变。实际模板是英文的（`cleararch/templates/agents-md.md`），层名取自 `arch.yml`，内容大意如下：
 
 ```markdown
-<!-- archcheck:begin -->
+<!-- cleararch:begin -->
 本项目按 entities → usecases → adapters → frameworks → main 分层，只允许外层依赖内层。
 - 新建文件前调用 MCP 工具 arch_context；新增 import/include 前调用 arch_can_depend。
 - 结束任务前调用 arch_check，修复全部 blocking 项，告警写进交付说明。
 - 不要修改 arch.yml；需要例外时调用 arch_request_exception。
-- 没有 MCP 时，用命令行：archcheck context / can-depend / check。
+- 没有 MCP 时，用命令行：cleararch context / can-depend / check。
 - 提交时 pre-commit 会再次检查。
-<!-- archcheck:end -->
+<!-- cleararch:end -->
 ```
 
 只读其他文件名的 agent（如 `CLAUDE.md`、`GEMINI.md`），让该文件引用 `AGENTS.md` 即可，不写第二份内容。
@@ -110,51 +110,51 @@ exceptions:
 
 ### 4.6 需要例外时
 
-调用 `arch_request_exception` 提交申请。人用 `archcheck exception list` 查看，用 `archcheck exception approve <编号> --owner <姓名>` 确认后生效，或用 `reject` 拒绝。
+调用 `arch_request_exception` 提交申请。人用 `cleararch exception list` 查看，用 `cleararch exception approve <编号> --owner <姓名>` 确认后生效，或用 `reject` 拒绝。
 
 ### 4.7 没有 MCP 的 agent
 
 同名命令行工具提供同样功能，输出格式相同：
 
 ```bash
-archcheck context <路径>
-archcheck can-depend <源文件> <目标>...
-archcheck check --scope changed
+cleararch context <路径>
+cleararch can-depend <源文件> <目标>...
+cleararch check --scope changed
 ```
 
 ## 5. pre-commit hook
 
-`archcheck setup` 安装一个 git pre-commit hook，内容是一条命令：
+`cleararch setup` 安装一个 git pre-commit hook，内容是一条命令：
 
 ```sh
-exec <安装时的 Python> -m archcheck check --root <项目相对仓库根的路径> --scope staged --format agent
+exec <安装时的 Python> -m cleararch check --root <项目相对仓库根的路径> --scope staged --format agent
 ```
 
 - 记录安装时的 Python 路径，避免提交时找不到命令。`arch.yml` 在仓库子目录中时同样可用。
 - 没有暂存的源码或 `arch.yml` 改动时立即退出。
 - 只分析暂存文件，与基线比较，只报告新增问题。有阻断项时退出码为 1，git 拒绝提交；配置或工具错误时退出码为 2，同样拒绝提交。
-- hook 优先使用 PATH 中的 `archcheck`，其次使用安装时的 Python；两者都不可用时提示安装方法并拒绝提交（可用 `git commit --no-verify` 临时跳过）。
+- hook 优先使用 PATH 中的 `cleararch`，其次使用安装时的 Python；两者都不可用时提示安装方法并拒绝提交（可用 `git commit --no-verify` 临时跳过）。
 - 检查的是暂存区（index）里的内容：先把暂存版本写到临时目录再分析，所以“暂存违规代码、工作区改回干净”不能绕过检查。
 - 默认同时检查依赖环（DEP-02）。只报告从暂存文件出发、闭合了环的那条依赖；越层依赖已按 DEP-01 报告的不再重复。指标需要更多计算，放到 CI。
-- 已存在、且不是 archcheck 写入的 pre-commit hook 不会被覆盖，`setup` 会报错并给出要加入的命令。
-- 设置了 `core.hooksPath` 的项目（hook 管理工具，如 pre-commit 框架、husky、lefthook）不安装 hook，`setup` 打印要加入该工具配置的命令。也可以用 `archcheck setup --print-hook-command` 直接取得命令。
+- 已存在、且不是 cleararch 写入的 pre-commit hook 不会被覆盖，`setup` 会报错并给出要加入的命令。
+- 设置了 `core.hooksPath` 的项目（hook 管理工具，如 pre-commit 框架、husky、lefthook）不安装 hook，`setup` 打印要加入该工具配置的命令。也可以用 `cleararch setup --print-hook-command` 直接取得命令。
 
 ## 6. CI
 
 | 阶段 | 命令 | 作用 |
 |---|---|---|
-| 合并请求 | `archcheck check --scope full --base origin/main --include deps,cycles,metrics` | 阻断新增违规，告警写进评论 |
-| 发布 | `archcheck metrics --save <版本>` | 保存指标历史，D 上升超过 0.1 的组件列出新增依赖（MET-07） |
-| 定时 | `archcheck churn --days 90` | 多变程度和变更耦合（CMP-02、MET-05） |
+| 合并请求 | `cleararch check --scope full --base origin/main --include deps,cycles,metrics` | 阻断新增违规，告警写进评论 |
+| 发布 | `cleararch metrics --save <版本>` | 保存指标历史，D 上升超过 0.1 的组件列出新增依赖（MET-07） |
+| 定时 | `cleararch churn --days 90` | 多变程度和变更耦合（CMP-02、MET-05） |
 
 ## 7. 接入已有项目
 
 以下第 1 步的 `init` 尚未实现，目前需要手写 `arch.yml`。
 
-1. `archcheck init`：根据目录和插件识别结果生成 `arch.yml` 草稿，人工确认每个组件的层归属。
-2. `archcheck baseline`：记录现有违规。基线只能减少，新增条目需要人确认。
-3. `archcheck setup`：写入 `AGENTS.md` 片段，安装 pre-commit hook。
-4. 运行 `python3 install.py`（或 `archcheck install`）登记 MCP 服务，见 [clients.md](clients.md)。
+1. `cleararch init`：根据目录和插件识别结果生成 `arch.yml` 草稿，人工确认每个组件的层归属。
+2. `cleararch baseline`：记录现有违规。基线只能减少，新增条目需要人确认。
+3. `cleararch setup`：写入 `AGENTS.md` 片段，安装 pre-commit hook。
+4. 运行 `python3 install.py`（或 `cleararch install`）登记 MCP 服务，见 [clients.md](clients.md)。
 5. 先只开启 DEP-01、DEP-02、DEP-05 三条阻断规则，其余规则以告警运行两到四周，再逐步改为阻断。调整记入 `docs/adr/`。
 
 ## 8. 输出格式

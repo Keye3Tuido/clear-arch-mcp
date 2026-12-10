@@ -1,11 +1,11 @@
-"""User-level install: copy archcheck into its home, write a launcher, register clients.
+"""User-level install: copy cleararch into its home, write a launcher, register clients.
 
 Layout of the home (``updates.default_home()``)::
 
     current.json              {"version": "..."}: the version the launcher starts
-    versions/<version>/       one self-contained copy per version (archcheck/, VERSION)
-    archcheck-launcher.py     stable entry point that agents' MCP configs point at
-    bin/archcheck             shell shim for PATH and git hooks
+    versions/<version>/       one self-contained copy per version (cleararch/, VERSION)
+    cleararch-launcher.py     stable entry point that agents' MCP configs point at
+    bin/cleararch             shell shim for PATH and git hooks
     venv/                     Python with the MCP SDK (unless --python is given)
     python.json               {"python": "..."}: interpreter used by the shim and clients
 
@@ -25,15 +25,15 @@ import tempfile
 import venv
 from pathlib import Path
 
-import archcheck
+import cleararch
 
 from . import clients, updates
 
-LAUNCHER = "archcheck-launcher.py"
+LAUNCHER = "cleararch-launcher.py"
 MCP_REQUIREMENT = "mcp==2.3.0"
 
 LAUNCHER_SOURCE = '''#!/usr/bin/env python3
-"""archcheck launcher, written by `archcheck install`. Starts the version named in current.json."""
+"""cleararch launcher, written by `cleararch install`. Starts the version named in current.json."""
 import json
 import re
 import sys
@@ -49,7 +49,7 @@ def _key(v):
 
 
 def _ok(v):
-    return (versions / v / "archcheck" / "__init__.py").is_file()
+    return (versions / v / "cleararch" / "__init__.py").is_file()
 
 
 try:
@@ -59,10 +59,10 @@ except (OSError, ValueError, KeyError):
 if not _ok(version):  # fall back to the newest complete copy
     found = sorted((p.name for p in versions.iterdir() if _ok(p.name)), key=_key) if versions.is_dir() else []
     if not found:
-        sys.exit("archcheck: no installed version found in " + str(versions) + "; run the installer again")
+        sys.exit("cleararch: no installed version found in " + str(versions) + "; run the installer again")
     version = found[-1]
 sys.path.insert(0, str(versions / version))
-from archcheck.adapters.cli import main  # noqa: E402
+from cleararch.adapters.cli import main  # noqa: E402
 
 sys.exit(main())
 '''
@@ -78,7 +78,7 @@ def _ignore(_dir: str, names: list[str]) -> set[str]:
 
 def copy_running(home: Path) -> str:
     """Copy the running package into ``versions/<version>`` (atomic). Returns the version."""
-    version = archcheck.__version__
+    version = cleararch.__version__
     target = home / "versions" / version
     src = updates.running_package()
     if src.parent.resolve() == target.resolve():
@@ -86,7 +86,7 @@ def copy_running(home: Path) -> str:
     (home / "versions").mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(dir=home / "versions", prefix=f".{version}."))
     try:
-        shutil.copytree(src, tmp / "archcheck", ignore=_ignore)
+        shutil.copytree(src, tmp / "cleararch", ignore=_ignore)
         (tmp / "VERSION").write_text(version + "\n", encoding="utf-8")
         if target.exists():
             shutil.rmtree(target)
@@ -128,7 +128,7 @@ def write_entry_points(home: Path, python: str) -> Path:
     launcher = home / LAUNCHER
     updates.atomic_write(launcher, LAUNCHER_SOURCE)
     updates.atomic_write(home / "python.json", json.dumps({"python": python}) + "\n")
-    shim = home / "bin" / ("archcheck.cmd" if os.name == "nt" else "archcheck")
+    shim = home / "bin" / ("cleararch.cmd" if os.name == "nt" else "cleararch")
     if os.name == "nt":
         updates.atomic_write(shim, f'@"{python}" "{launcher}" %*\r\n')
     else:
@@ -145,7 +145,7 @@ def install(home: Path | None = None, *, client_keys: list[str] | None = None, c
     out = []
     version = copy_running(home)
     updates.set_current(home, version)
-    out.append(f"Installed archcheck {version} in {home}")
+    out.append(f"Installed cleararch {version} in {home}")
     py = prepare_python(home, python)
     launcher = write_entry_points(home, py)
     out.append(f"Launcher: {py} {launcher}")
@@ -157,6 +157,8 @@ def install(home: Path | None = None, *, client_keys: list[str] | None = None, c
                        f'command "{py}", args {json.dumps(args)}')
         for c in targets:
             try:
+                if clients.remove_legacy(c) == "removed":
+                    out.append(f"{c.title}: removed the old 'archcheck' entry (renamed to cleararch)")
                 out.append(f"{c.title}: {clients.register(c, py, args)} ({c.config()})")
             except clients.ClientError as e:
                 out.append(f"{c.title}: skipped, {e}")
@@ -166,10 +168,10 @@ def install(home: Path | None = None, *, client_keys: list[str] | None = None, c
                 out.append(f"{p}: {clients.register_file(p, py, args)}")
             except clients.ClientError as e:
                 out.append(f"{p}: skipped, {e}")
-        out.append("Restart the agents (or reload their MCP servers) to load archcheck.")
+        out.append("Restart the agents (or reload their MCP servers) to load cleararch.")
     bindir = home / "bin"
     if str(bindir) not in os.environ.get("PATH", "").split(os.pathsep):
-        out.append(f"Optional: add {bindir} to PATH to use the archcheck command and git hooks everywhere.")
+        out.append(f"Optional: add {bindir} to PATH to use the cleararch command and git hooks everywhere.")
     return out
 
 
@@ -198,7 +200,7 @@ def status(home: Path | None = None) -> dict:
         py = json.loads((home / "python.json").read_text(encoding="utf-8"))["python"]
     except (OSError, ValueError, KeyError):
         pass
-    return {"home": str(home), "running": archcheck.__version__, "current": updates.current_version(home),
+    return {"home": str(home), "running": cleararch.__version__, "current": updates.current_version(home),
             "running_from_install": updates.installed_root(home) is not None, "python": py,
             "clients": {c.key: _registered(c) for c in clients.detected()}}
 

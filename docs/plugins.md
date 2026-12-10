@@ -1,11 +1,11 @@
 # 语言插件设计
 
-`archcheck` 分为通用核心和语言插件两部分。核心不认识任何语言，只处理统一格式的依赖图。每种语言在 `plugins/languages/<语言>/` 下独立实现，负责把源码转成这种依赖图。
+`cleararch` 分为通用核心和语言插件两部分。核心不认识任何语言，只处理统一格式的依赖图。每种语言在 `plugins/languages/<语言>/` 下独立实现，负责把源码转成这种依赖图。
 
 ## 1. 目录结构
 
 ```text
-archcheck/
+cleararch/
 ├── core/                      # 与语言无关，只用 Python 标准库
 │   ├── model.py               # 依赖图、违规、指标等数据结构（最内层）
 │   ├── yamlsubset.py          # arch.yml / plugin.yml 用的 YAML 子集解析
@@ -67,7 +67,7 @@ requires:                       # 用户自行安装，插件只调用不打包
 
 核心用子进程调用插件，参数和输出都走标准输入输出，插件可以用任何语言编写。
 
-核心把请求写到插件的标准输入，从标准输出读一个 JSON 文档。退出码非 0、超时（默认 60 秒）或输出格式不对都按错误处理。`plugin.yml` 中以 `./` 开头的命令必须位于插件目录内，`.py` 文件用当前 Python 以隔离模式运行。插件搜索顺序：环境变量 `ARCHCHECK_PLUGIN_PATH` 中的目录，然后是内置的 `plugins/languages/`。
+核心把请求写到插件的标准输入，从标准输出读一个 JSON 文档。退出码非 0、超时（默认 60 秒）或输出格式不对都按错误处理。`plugin.yml` 中以 `./` 开头的命令必须位于插件目录内，`.py` 文件用当前 Python 以隔离模式运行。插件搜索顺序：环境变量 `CLEARARCH_PLUGIN_PATH` 中的目录，然后是内置的 `plugins/languages/`。
 
 请求：
 
@@ -151,5 +151,5 @@ extract 还可以输出两个可选字段：
 
 1. 复制一个现有插件目录作为起点，修改 `plugin.yml`。
 2. 实现 `extract`，让 `tests/` 中的样例工程输出预期的依赖图。
-3. 运行 `archcheck plugin verify <目录>`，校验输出格式和协议版本。
+3. 运行 `cleararch plugin verify <目录>`，校验输出格式和协议版本。
 4. 只有确需本语言特有规则时才实现 `checks`。

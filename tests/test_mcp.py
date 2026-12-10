@@ -12,7 +12,7 @@ import sys
 import unittest
 from pathlib import Path
 
-from archcheck.core import config, service, waivers
+from cleararch.core import config, service, waivers
 from tests.test_core import ProjectCase, write
 
 REPO = Path(__file__).resolve().parent.parent
@@ -20,7 +20,7 @@ REPO = Path(__file__).resolve().parent.parent
 try:
     from mcp import Client, StdioServerParameters
 
-    from archcheck.adapters import mcp_server
+    from cleararch.adapters import mcp_server
     HAVE_MCP = True
 except ImportError:
     HAVE_MCP = False
@@ -30,9 +30,9 @@ TOOLS = {"arch_context", "arch_can_depend", "arch_check", "arch_metrics", "arch_
 
 class PackagedRulesTest(unittest.TestCase):
     def test_packaged_copy_matches_docs(self):
-        self.assertEqual((REPO / "archcheck" / "data" / "architecture-rules.md").read_text(),
+        self.assertEqual((REPO / "cleararch" / "data" / "architecture-rules.md").read_text(),
                          (REPO / "docs" / "architecture-rules.md").read_text(),
-                         "run: cp docs/architecture-rules.md archcheck/data/")
+                         "run: cp docs/architecture-rules.md cleararch/data/")
 
     def test_rule_lookup(self):
         self.assertEqual(service.rule("dep-07")["rules"][0]["id"], "DEP-07")
@@ -97,7 +97,7 @@ class WaiverTest(ProjectCase):
         self.assertEqual(waivers.pending(self.root), [])
 
 
-@unittest.skipUnless(HAVE_MCP, "MCP SDK not installed (pip install 'clear-archcheck[mcp]')")
+@unittest.skipUnless(HAVE_MCP, "MCP SDK not installed (pip install 'cleararch[mcp]')")
 class McpProtocolTest(ProjectCase):
     def call(self, coro_fn):
         async def go():
@@ -165,8 +165,8 @@ class McpProtocolTest(ProjectCase):
 
     def test_resources_and_prompt(self):
         async def go(c):
-            return (await c.read_resource("archcheck://rules"),
-                    await c.read_resource("archcheck://rules/MET-03"),
+            return (await c.read_resource("cleararch://rules"),
+                    await c.read_resource("cleararch://rules/MET-03"),
                     await c.get_prompt("arch_self_review"))
         doc, one, prompt = self.call(go)
         self.assertIn("DEP-01", doc.contents[0].text)
@@ -174,7 +174,7 @@ class McpProtocolTest(ProjectCase):
         self.assertIn("CMP-01", prompt.messages[0].content.text)
 
     def test_stdio_subprocess(self):
-        params = StdioServerParameters(command=sys.executable, args=["-m", "archcheck", "mcp"],
+        params = StdioServerParameters(command=sys.executable, args=["-m", "cleararch", "mcp"],
                                        env={**os.environ, "PYTHONPATH": str(REPO)})
 
         async def go():
@@ -189,7 +189,7 @@ class CliExceptionTest(ProjectCase):
     def test_cli_list_and_approve(self):
         r = service.request_exception(self.root, "DEP-01", "src/main", "needed during migration", "2099-01-01")
         env = {**os.environ, "PYTHONPATH": str(REPO)}
-        run = lambda *a: subprocess.run([sys.executable, "-m", "archcheck", "exception", *a, "--root", str(self.root)],
+        run = lambda *a: subprocess.run([sys.executable, "-m", "cleararch", "exception", *a, "--root", str(self.root)],
                                         capture_output=True, text=True, env=env)
         self.assertIn(r["id"], run("list").stdout)
         self.assertEqual(run("approve", r["id"]).returncode, 2)  # --owner missing

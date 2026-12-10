@@ -7,7 +7,7 @@ import textwrap
 import unittest
 from pathlib import Path
 
-from archcheck.core import service
+from cleararch.core import service
 from tests.test_core import git
 
 ARCH = """\
@@ -26,9 +26,9 @@ class Case(unittest.TestCase):
     def make(self, langs, files, core="src/core", web="src/web", forbidden=""):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        env = os.environ.pop("ARCHCHECK_PLUGIN_PATH", None)
+        env = os.environ.pop("CLEARARCH_PLUGIN_PATH", None)
         if env is not None:
-            self.addCleanup(os.environ.__setitem__, "ARCHCHECK_PLUGIN_PATH", env)
+            self.addCleanup(os.environ.__setitem__, "CLEARARCH_PLUGIN_PATH", env)
         root = Path(self._tmp.name).resolve()
         (root / "arch.yml").write_text(ARCH.format(langs=langs, core=core, web=web, forbidden=forbidden))
         for rel, text in files.items():

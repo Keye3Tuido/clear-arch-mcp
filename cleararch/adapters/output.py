@@ -37,7 +37,7 @@ def check(result: dict, fmt: str) -> str:
     if m:
         lines.append(metrics_table(m["components"]))
     status = "FAILED" if result["blocking"] else "passed"
-    lines.append(f"archcheck {status}: {result['files_checked']} files checked, "
+    lines.append(f"cleararch {status}: {result['files_checked']} files checked, "
                  f"{len(result['blocking'])} blocking, {len(result['warnings'])} warnings, "
                  f"{result['baseline_hits']} known (baseline).")
     return "\n".join(lines)

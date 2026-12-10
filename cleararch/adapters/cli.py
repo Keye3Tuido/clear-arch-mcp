@@ -8,8 +8,8 @@ import argparse
 import sys
 from pathlib import Path
 
-from archcheck import __version__
-from archcheck.core import config, service
+from cleararch import __version__
+from cleararch.core import config, service
 
 from . import output, setup
 
@@ -41,8 +41,8 @@ def _csv(value: str) -> list[str]:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="archcheck", description="Check architecture rules for a project.")
-    p.add_argument("--version", action="version", version=f"archcheck {__version__}")
+    p = argparse.ArgumentParser(prog="cleararch", description="Check architecture rules for a project.")
+    p.add_argument("--version", action="version", version=f"cleararch {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
     def cmd(name: str, help_: str, fmt: bool = True) -> argparse.ArgumentParser:
@@ -78,7 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
                    description="Run the local stdio MCP server (needs the 'mcp' extra).")
 
     sp = sub.add_parser("install", help="Install for this user and register the MCP server in detected agents.",
-                        description="Copy archcheck to its user home, write a launcher and register the MCP "
+                        description="Copy cleararch to its user home, write a launcher and register the MCP "
                                     "server in the config of detected agent clients (backups are kept).")
     sp.add_argument("--client", action="append", dest="clients", metavar="KEY",
                     help="register only this client (repeatable); default: all detected")
@@ -87,7 +87,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--python", help="interpreter that already has the MCP SDK (default: a private venv)")
     sp.add_argument("--no-clients", action="store_true", help="install only, do not touch agent configs")
     sp.add_argument("--list-clients", action="store_true", help="list known and detected clients")
-    sp = sub.add_parser("uninstall", help="Remove archcheck from agent configs (and with --purge, its home).")
+    sp = sub.add_parser("uninstall", help="Remove cleararch from agent configs (and with --purge, its home).")
     sp.add_argument("--purge", action="store_true")
     sp = sub.add_parser("update", help="Check GitHub Releases now and install a newer version.")
     sp.add_argument("--check-only", action="store_true")
@@ -180,7 +180,7 @@ def _user_level(args: argparse.Namespace) -> int:
                                         register_clients=not args.no_clients):
                 print(line)
         except (install.InstallError, clients.ClientError, OSError) as e:
-            print(f"archcheck: error: {e}", file=sys.stderr)
+            print(f"cleararch: error: {e}", file=sys.stderr)
             return EXIT_ERROR
         return EXIT_OK
     if args.command == "uninstall":
@@ -200,5 +200,5 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return run(args)
     except (service.ServiceError, setup.SetupError) as e:
-        print(f"archcheck: error: {e}", file=sys.stderr)
+        print(f"cleararch: error: {e}", file=sys.stderr)
         return EXIT_ERROR

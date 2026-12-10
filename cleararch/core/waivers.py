@@ -1,6 +1,6 @@
 """Exception requests: agents propose, people approve.
 
-``request`` only writes ``.archcheck/requests/<id>.yml``. ``approve`` is run by a person
+``request`` only writes ``.cleararch/requests/<id>.yml``. ``approve`` is run by a person
 (CLI only): it appends the exception to ``arch.yml``, re-validates the whole file and
 rolls back on any error, then marks the request approved.
 """
@@ -16,7 +16,7 @@ from pathlib import Path, PurePosixPath
 from . import config as _config
 from .yamlsubset import YamlError, loads
 
-REQUESTS_DIR = Path(".archcheck") / "requests"
+REQUESTS_DIR = Path(".cleararch") / "requests"
 _RULE = re.compile(r"[A-Z]{3}-[0-9]{2}$")
 _ID = re.compile(r"[0-9]{8}-[A-Z]{3}-[0-9]{2}-[0-9a-f]{6}$")
 _TOP_KEY = re.compile(r"[A-Za-z_\"'][^:]*:(\s|$)")
@@ -89,7 +89,7 @@ def request(root: Path, rule: str, path: str, reason: str, expires: str,
             f"id: {_q(rid)}\n", "status: pending\n", f"rule: {_q(rule)}\n", f"path: {_q(rel)}\n",
             f"reason: {_q(reason)}\n", f"expires: {exp.isoformat()}\n", f"requested: {today.isoformat()}\n"]))
     return {"id": rid, "status": "pending", "file": str(target),
-            "next_step": f"A person must review it and run: archcheck exception approve {rid} --owner <name>"}
+            "next_step": f"A person must review it and run: cleararch exception approve {rid} --owner <name>"}
 
 
 def _read(root: Path, rid: str) -> tuple[Path, dict]:

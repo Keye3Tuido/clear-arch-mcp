@@ -12,7 +12,7 @@ import textwrap
 import unittest
 from pathlib import Path
 
-from archcheck.core import service
+from cleararch.core import service
 from tests.test_core import git
 
 LAYOUT = """\
@@ -45,7 +45,7 @@ class PluginCase(unittest.TestCase):
             self.skipTest("base class")
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name).resolve()
-        self._env = os.environ.pop("ARCHCHECK_PLUGIN_PATH", None)  # use bundled plugins only
+        self._env = os.environ.pop("CLEARARCH_PLUGIN_PATH", None)  # use bundled plugins only
         (self.root / "arch.yml").write_text(LAYOUT.format(langs=self.langs, core=self.core, web=self.web,
                                                           forbidden=self.forbidden, ignore=self.ignore))
         for rel, text in self.files.items():
@@ -56,7 +56,7 @@ class PluginCase(unittest.TestCase):
 
     def tearDown(self):
         if self._env is not None:
-            os.environ["ARCHCHECK_PLUGIN_PATH"] = self._env
+            os.environ["CLEARARCH_PLUGIN_PATH"] = self._env
         self._tmp.cleanup()
 
     def test_full_check(self):
@@ -262,12 +262,12 @@ class MixedLanguagesTest(unittest.TestCase):
             (root / "src/core/a.h").write_text('#include "../web/b.h"\n')
             (root / "src/core/main.c").write_text('#include "a.h"\n')
             (root / "src/web/b.h").write_text("struct B { int x; };\n")
-            env = os.environ.pop("ARCHCHECK_PLUGIN_PATH", None)
+            env = os.environ.pop("CLEARARCH_PLUGIN_PATH", None)
             try:
                 result = service.check(root, scope="full")
             finally:
                 if env is not None:
-                    os.environ["ARCHCHECK_PLUGIN_PATH"] = env
+                    os.environ["CLEARARCH_PLUGIN_PATH"] = env
             self.assertEqual([(v["rule"], v["file"]) for v in result["blocking"]], [("DEP-01", "src/core/a.h")])
 
 

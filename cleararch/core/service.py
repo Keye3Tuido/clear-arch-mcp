@@ -230,7 +230,7 @@ def check(project_root: str | Path, scope: Scope = "changed", base: str = "HEAD"
     if scope != "staged":
         return _check_tree(root, root, scope, selected, include, use_baseline, today, [])
     # Check exactly what would be committed: the index, not the work tree.
-    tmp = Path(tempfile.mkdtemp(prefix="archcheck-index-"))
+    tmp = Path(tempfile.mkdtemp(prefix="cleararch-index-"))
     try:
         try:
             snap = gitchanges.snapshot_index(root, tmp)
@@ -319,7 +319,7 @@ def metrics(project_root: str | Path, components: Iterable[str] = (), compare_to
             saved = sorted(p.stem for p in (root / _metrics.HISTORY_DIR).glob("*.json"))
             if compare_to not in saved:
                 raise ServiceError(f"no saved metrics for version {compare_to!r}; saved versions: "
-                                   f"{', '.join(saved) or 'none'}. A person saves one with: archcheck metrics --save <version>")
+                                   f"{', '.join(saved) or 'none'}. A person saves one with: cleararch metrics --save <version>")
             out["changes"] = _metrics.compare(cfg, m, _metrics.load(root, compare_to), compare_to)
         if save_as:
             out["saved"] = str(_metrics.save(root, save_as, m))
@@ -362,7 +362,7 @@ def rules_document() -> str:
     for p in _RULES_DOC_CANDIDATES:
         if p.is_file():
             return p.read_text(encoding="utf-8")
-    raise ServiceError("rules document not found; reinstall archcheck")
+    raise ServiceError("rules document not found; reinstall cleararch")
 
 
 def rule(rule_id: str) -> dict:

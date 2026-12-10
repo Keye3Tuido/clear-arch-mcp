@@ -137,16 +137,15 @@ def register_json(path: Path, command: str, args: list[str], extra: dict | None 
     return "updated" if old is not None else "added"
 
 
-def unregister_json(path: Path, name: str = NAME, marker: str = "cleararch-launcher.py") -> str:
+def unregister_json(path: Path) -> str:
     if not path.exists():
         return "absent"
     data = _load_json(path)
     servers = data.get("mcpServers")
-    entry = servers.get(name) if isinstance(servers, dict) else None
-    if not (isinstance(entry, dict) and any(isinstance(a, str) and a.endswith(marker) for a in entry.get("args") or [])):
+    if not isinstance(servers, dict) or not _ours(servers.get(NAME), ""):
         return "absent"
     _backup(path)
-    del servers[name]
+    del servers[NAME]
     _write(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
     return "removed"
 
@@ -156,14 +155,14 @@ def unregister_json(path: Path, name: str = NAME, marker: str = "cleararch-launc
 _HEADER = re.compile(r"^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$")
 
 
-def _split_toml(text: str, name: str = NAME) -> tuple[list[str], list[str]]:
+def _split_toml(text: str) -> tuple[list[str], list[str]]:
     """(lines outside our tables, lines of our [mcp_servers.cleararch*] tables)."""
     keep, ours, inside = [], [], False
     for line in text.splitlines(keepends=True):
         m = _HEADER.match(line)
         if m:
             table = m.group(1).replace('"', "")
-            inside = table == f"mcp_servers.{name}" or table.startswith(f"mcp_servers.{name}.")
+            inside = table == f"mcp_servers.{NAME}" or table.startswith(f"mcp_servers.{NAME}.")
         (ours if inside else keep).append(line)
     return keep, ours
 
@@ -188,11 +187,11 @@ def register_toml(path: Path, command: str, args: list[str]) -> str:
     return "updated" if ours else "added"
 
 
-def unregister_toml(path: Path, name: str = NAME, marker: str = "cleararch-launcher.py") -> str:
+def unregister_toml(path: Path) -> str:
     if not path.exists():
         return "absent"
-    keep, ours = _split_toml(path.read_text(encoding="utf-8"), name)
-    if not ours or marker not in "".join(ours):
+    keep, ours = _split_toml(path.read_text(encoding="utf-8"))
+    if not ours or "cleararch-launcher.py" not in "".join(ours):
         return "absent"
     _backup(path)
     _write(path, "".join(keep).rstrip("\n") + "\n")
@@ -214,14 +213,3 @@ def unregister(client: Client) -> str:
 def register_file(path: Path, command: str, args: list[str]) -> str:
     return register_toml(path, command, args) if path.suffix == ".toml" else register_json(path, command, args)
 
-
-# 0.1.0 registered the server as "archcheck" with archcheck-launcher.py; that name clashes
-# with an unrelated PyPI project, so installs now remove those entries.
-LEGACY = ("archcheck", "archcheck-launcher.py")
-
-
-def remove_legacy(client: Client) -> str:
-    name, marker = LEGACY
-    if client.fmt == "toml":
-        return unregister_toml(client.config(), name, marker)
-    return unregister_json(client.config(), name, marker)

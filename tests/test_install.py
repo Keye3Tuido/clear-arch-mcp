@@ -160,27 +160,6 @@ class ClientConfigTest(HomeCase):
         self.assertIn('model = "x"', cfg.read_text())
 
 
-class LegacyTest(HomeCase):
-    def test_install_removes_old_archcheck_entries(self):
-        (self.user / ".codex").mkdir()
-        cfg = self.user / ".codex" / "config.toml"
-        cfg.write_text('[mcp_servers.archcheck]\ncommand = "py"\nargs = ["/old/archcheck-launcher.py", "mcp"]\n'
-                       '\n[mcp_servers.other]\ncommand = "o"\n')
-        with mock.patch.object(install, "prepare_python", return_value=sys.executable):
-            lines = install.install(self.home)
-        self.assertTrue(any("removed the old 'archcheck' entry" in l for l in lines), lines)
-        text = cfg.read_text()
-        self.assertNotIn("[mcp_servers.archcheck]", text)
-        self.assertIn("[mcp_servers.cleararch]", text)
-        self.assertIn("[mcp_servers.other]", text)
-
-    def test_foreign_archcheck_entry_is_kept(self):
-        cfg = self.user / "x.json"
-        cfg.write_text('{"mcpServers": {"archcheck": {"command": "archcheck", "args": ["serve"]}}}')
-        self.assertEqual(clients.unregister_json(cfg, *clients.LEGACY), "absent")
-        self.assertIn("archcheck", json.loads(cfg.read_text())["mcpServers"])
-
-
 class InstallTest(HomeCase):
     def test_install_registers_detected_clients_and_launcher_runs(self):
         (self.user / ".codex").mkdir()
@@ -234,10 +213,6 @@ class ReleaseBuildTest(unittest.TestCase):
             v = updates.verify(data, cleararch.__version__, hashlib.sha256(data).hexdigest())
             self.assertEqual(v, cleararch.__version__)
             self.assertFalse(any(n.endswith(".pyc") for n in zipfile.ZipFile(out).namelist()))
-            legacy = zipfile.ZipFile(Path(d) / "clear-archcheck.zip").namelist()
-            for need in ("clear-archcheck/VERSION", "clear-archcheck/archcheck/adapters/cli.py",
-                         "clear-archcheck/archcheck/core/service.py", "clear-archcheck/cleararch/core/service.py"):
-                self.assertIn(need, legacy)
 
 
 if __name__ == "__main__":

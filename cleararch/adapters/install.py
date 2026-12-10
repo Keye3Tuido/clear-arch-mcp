@@ -157,8 +157,6 @@ def install(home: Path | None = None, *, client_keys: list[str] | None = None, c
                        f'command "{py}", args {json.dumps(args)}')
         for c in targets:
             try:
-                if clients.remove_legacy(c) == "removed":
-                    out.append(f"{c.title}: removed the old 'archcheck' entry (renamed to cleararch)")
                 out.append(f"{c.title}: {clients.register(c, py, args)} ({c.config()})")
             except clients.ClientError as e:
                 out.append(f"{c.title}: skipped, {e}")

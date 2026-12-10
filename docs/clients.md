@@ -42,13 +42,7 @@ python3 install.py          # 在源码目录或解压后的发布包中运行
 - 关闭：设置环境变量 `CLEARARCH_NO_UPDATE=1`，或在 `<home>/updates.json` 中写 `{"auto": false}`（只提示不安装）或 `{"repository": null}`（不检查）。
 - GitHub 匿名请求受频率限制；被限流时，如本机已登录 `gh`，会改用 `gh api` 查询。
 
-## 从 0.1.0（archcheck）升级
-
-0.1.0 时本项目叫 `archcheck`，与 PyPI 上一个无关项目的 Python 包名和命令名相同，同时安装会互相覆盖，所以 0.2.0 起统一改名为 `cleararch`（PyPI 包名、Python 包、命令、MCP 服务名、资源前缀 `cleararch://`、环境变量 `CLEARARCH_*`、用户目录 `~/.local/share/cleararch`）。
-
-已安装的 0.1.0 不需要手动处理：它的自动更新会下载 Release 中保留的旧名资产 `clear-archcheck.zip`，下次启动时自动安装 cleararch、把各客户端中的 `archcheck` 条目换成 `cleararch`（先备份），然后重启 agent 即可。也可以直接运行新版的 `install.py`，效果相同。旧的用户目录 `~/.local/share/clear-archcheck` 可在确认无误后删除。项目中由 0.1.0 写入的 pre-commit hook 需要重新运行 `cleararch setup` 更新。
-
 ## 发布新版（维护者）
 
 1. 修改 `cleararch/__init__.py` 的 `__version__`。
-2. 推送标签 `v<版本>`。`.github/workflows/release.yml` 运行测试、用 `scripts/build_release.py` 打包并创建 Release，附带 `cleararch.zip` 和给 0.1.0 安装用的 `clear-archcheck.zip`。
+2. 推送标签 `v<版本>`。`.github/workflows/release.yml` 运行测试、用 `scripts/build_release.py` 打包并创建 Release，附带 `cleararch.zip`。

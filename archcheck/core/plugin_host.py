@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from .model import Dep, External, Graph, Symbol, Violation
+from .model import Dep, External, Graph, Symbol, Use, Violation
 from .yamlsubset import YamlError, loads
 
 API_VERSION = 1
@@ -37,13 +37,15 @@ class Plugin:
     detect: tuple[str, ...]
     extract: tuple[str, ...]
     checks: tuple[str, ...] | None
+    resolve: tuple[str, ...] | None = None
+    priority: int = 0  # higher claims shared file patterns (such as *.h) first
 
     def handles(self, path: str) -> bool:
         name = PurePosixPath(path).name
         return any(fnmatch.fnmatchcase(name, pat) for pat in self.files)
 
-    def detected_in(self, root: Path) -> bool:
-        return any(any(root.glob(pat)) for pat in self.detect)
+    def detected_in(self, root: Path, files: list[str]) -> bool:
+        return any(self.handles(f) for f in files) or any(any(root.glob(p)) for p in self.detect)
 
 
 def _command(raw: Any, directory: Path, what: str) -> tuple[str, ...]:
@@ -82,7 +84,9 @@ def load_plugin(directory: Path) -> Plugin:
         name=data["name"], version=str(data.get("version", "0")), directory=directory,
         files=tuple(map(str, files)), detect=tuple(map(str, data.get("detect") or [])),
         extract=_command(data.get("extract"), directory, "extract"),
-        checks=_command(data["checks"], directory, "checks") if data.get("checks") else None)
+        checks=_command(data["checks"], directory, "checks") if data.get("checks") else None,
+        resolve=_command(data["resolve"], directory, "resolve") if data.get("resolve") else None,
+        priority=int(data.get("priority", 0)))
 
 
 def search_path() -> list[Path]:
@@ -103,13 +107,26 @@ def discover(paths: list[Path] | None = None) -> dict[str, Plugin]:
     return found
 
 
-def select(available: dict[str, Plugin], root: Path, languages: list[str]) -> list[Plugin]:
+def select(available: dict[str, Plugin], root: Path, languages: list[str], files: list[str]) -> list[Plugin]:
+    """Plugins to run, in the order they claim files: priority first, then config or name order."""
     if languages:
         missing = [n for n in languages if n not in available]
         if missing:
             raise PluginError(f"no plugin installed for: {', '.join(missing)}")
-        return [available[n] for n in languages]
-    return [p for _, p in sorted(available.items()) if p.detected_in(root)]
+        chosen = [available[n] for n in languages]
+    else:
+        chosen = [p for _, p in sorted(available.items()) if p.detected_in(root, files)]
+    return sorted(chosen, key=lambda p: -p.priority)
+
+
+def partition(plugins: list[Plugin], files: list[str]) -> dict[str, list[str]]:
+    """Give each file to the first plugin that handles it, so no file is analysed twice."""
+    parts: dict[str, list[str]] = {p.name: [] for p in plugins}
+    for f in files:
+        owner = next((p for p in plugins if p.handles(f)), None)
+        if owner:
+            parts[owner.name].append(f)
+    return parts
 
 
 def _run(cmd: tuple[str, ...], request: dict, timeout: int) -> Any:
@@ -155,6 +172,17 @@ def parse_graph(root: Path, data: Any) -> Graph:
     for s in data.get("symbols", []):
         g.symbols.append(Symbol(_rel(root, s.get("file"), "symbols[].file"), str(s.get("name", "")),
                                 bool(s.get("abstract", False))))
+    for u in data.get("uses", []):
+        ext = u.get("external") or []
+        if not isinstance(ext, list):
+            raise PluginError("uses[].external must be a list of names")
+        g.uses.append(Use(_rel(root, u.get("from"), "uses[].from"), int(u.get("line", 0)), str(u.get("kind", "")),
+                          str(u.get("name", "")), _rel(root, u["to"], "uses[].to") if u.get("to") else None,
+                          tuple(map(str, ext))))
+    for n in data.get("notes", []):
+        if isinstance(n, dict) and n.get("message"):
+            g.notes.append({"file": _rel(root, n.get("file"), "notes[].file"), "line": int(n.get("line", 0)),
+                            "message": str(n["message"])})
     for e in data.get("external", []):
         g.external.append(External(_rel(root, e.get("from"), "external[].from"), str(e.get("name", "")),
                                    int(e.get("line", 0))))
@@ -176,20 +204,43 @@ def parse_checks(root: Path, data: Any) -> list[Violation]:
     return out
 
 
-def extract(plugin: Plugin, root: Path, files: list[str] | None, timeout: int = DEFAULT_TIMEOUT) -> Graph:
-    request = {"api": API_VERSION, "root": str(root.resolve()),
-               "files": None if files is None else [f for f in files if plugin.handles(f)]}
-    if files is not None and not request["files"]:
+def extract(plugin: Plugin, root: Path, files: list[str], timeout: int = DEFAULT_TIMEOUT) -> Graph:
+    if not files:
         return Graph()
+    request = {"api": API_VERSION, "root": str(root.resolve()), "files": files}
     return parse_graph(root, _run(plugin.extract, request, timeout))
 
 
-def checks(plugin: Plugin, root: Path, files: list[str] | None, config: dict,
+def checks(plugin: Plugin, root: Path, files: list[str], config: dict,
            timeout: int = DEFAULT_TIMEOUT) -> list[Violation]:
-    if plugin.checks is None:
+    if plugin.checks is None or not files:
         return []
-    request = {"api": API_VERSION, "root": str(root.resolve()), "config": config,
-               "files": None if files is None else [f for f in files if plugin.handles(f)]}
-    if files is not None and not request["files"]:
-        return []
+    request = {"api": API_VERSION, "root": str(root.resolve()), "config": config, "files": files}
     return parse_checks(root, _run(plugin.checks, request, timeout))
+
+
+def resolve(plugin: Plugin, root: Path, src: str, specs: list[str],
+            timeout: int = DEFAULT_TIMEOUT) -> dict[str, dict]:
+    """Ask the plugin what each specifier, written in ``src``, refers to.
+
+    Returns ``{spec: {"file": path}}`` for project files or ``{spec: {"external": [names]}}``.
+    Plugins without ``resolve`` return an empty mapping.
+    """
+    if plugin.resolve is None or not specs:
+        return {}
+    data = _run(plugin.resolve, {"api": API_VERSION, "root": str(root.resolve()), "from": src,
+                                 "specs": specs}, timeout)
+    if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+        raise PluginError("resolve output must be an object with a results list")
+    out = {}
+    for item in data["results"]:
+        if not isinstance(item, dict) or not isinstance(item.get("spec"), str):
+            raise PluginError("each resolve result needs spec")
+        if item.get("file"):
+            out[item["spec"]] = {"file": _rel(root, item["file"], "resolve[].file")}
+        else:
+            names = item.get("external") or []
+            if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+                raise PluginError("resolve external must be a list of names")
+            out[item["spec"]] = {"external": names}
+    return out

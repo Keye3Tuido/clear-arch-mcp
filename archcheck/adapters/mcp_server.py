@@ -6,6 +6,7 @@ writes anything, and only a request file under ``.archcheck/requests/``.
 """
 from __future__ import annotations
 
+import threading
 from typing import Annotated, Any, Literal
 
 try:
@@ -19,7 +20,24 @@ except ImportError as e:  # pragma: no cover - exercised only without the extra
 from archcheck import __version__
 from archcheck.core import service
 
-from . import output
+from . import output, updates
+
+_UPDATE: dict = {}
+
+
+def _check_updates_in_background() -> None:
+    """Run once at server start (the start of an agent session). Never blocks tool calls."""
+    def run():
+        try:
+            _UPDATE.update(updates.check())
+        except Exception as e:  # never let an update problem affect the server
+            _UPDATE.update({"status": "error", "error": str(e)})
+    threading.Thread(target=run, name="archcheck-update", daemon=True).start()
+
+
+def _update_note() -> list[str]:
+    line = updates.summary(_UPDATE) if _UPDATE else None
+    return [line] if line else []
 
 INSTRUCTIONS = (
     "Call arch_context before creating a file or entering an unfamiliar directory. "
@@ -45,6 +63,7 @@ class Violation(BaseModel):
     message: str
     fix: str
     severity: str
+    component: str = ""
 
 
 class PathContext(BaseModel):
@@ -111,6 +130,8 @@ class RuleEntry(BaseModel):
     rule: str
     source: str | None = None
     check: str | None = None
+    example: str | None = None
+    how_to_fix: str | None = None
 
 
 class RuleResult(BaseModel):
@@ -148,6 +169,7 @@ def build() -> MCPServer:
                      paths: Annotated[list[str], Field(description="Files or directories, relative to project_root.")] = []
                      ) -> Annotated[CallToolResult, ContextResult]:
         data = _call(service.context, project_root, paths)
+        notes = _update_note()
         if "paths" in data:
             text = "\n".join(
                 f"{p['path']}: not registered. {p['hint']}" if p["unregistered"] else
@@ -155,6 +177,8 @@ def build() -> MCPServer:
                 f"{', '.join(p['may_depend_on_layers'])}" for p in data["paths"])
         else:
             text = data["hint"]
+        if notes:
+            text += "\n" + "\n".join(notes)
         return _result(data, text)
 
     @srv.tool(annotations=READ_ONLY, description=(
@@ -171,16 +195,17 @@ def build() -> MCPServer:
 
     @srv.tool(annotations=READ_ONLY, description=(
         "Check architecture rules and report only problems that are not in the baseline. The task "
-        "is done only when `blocking` is empty. `cycles` and `metrics` analyse the whole project and "
-        "are slower."))
+        "is done only when `blocking` is empty. Dependency rules and cycles are checked by default; "
+        "`metrics` analyses the whole project and is slower."))
     def arch_check(project_root: ProjectRoot,
                    scope: Literal["changed", "staged", "files", "full"] = "changed",
                    base: Annotated[str, Field(description="Revision compared with for scope 'changed'.")] = "HEAD",
                    files: Annotated[list[str], Field(description="Files for scope 'files'.")] = [],
-                   include: list[Literal["deps", "cycles", "metrics"]] = ["deps"],
+                   include: list[Literal["deps", "cycles", "metrics"]] = ["deps", "cycles"],
                    ) -> Annotated[CallToolResult, CheckResult]:
         data = _call(service.check, project_root, scope=scope, base=base, files=files, include=include)
         data["passed"] = not data["blocking"]
+        data["notes"] = [*data.get("notes", []), *_update_note()]
         text = output.check(data, "agent") or (
             f"passed: {data['files_checked']} files checked, no new problems")
         return _result(data, text)
@@ -200,7 +225,9 @@ def build() -> MCPServer:
     def arch_rule(rule_id: Annotated[str, Field(description="Rule id or group prefix.")]
                   ) -> Annotated[CallToolResult, RuleResult]:
         data = _call(service.rule, rule_id)
-        text = "\n".join(f"{r['id']}: {r['rule']} [{r.get('check', '')}]" for r in data["rules"])
+        text = "\n".join(f"{r['id']}: {r['rule']} [{r.get('check', '')}]"
+                         + (f"\n  example: {r['example']}\n  fix: {r['how_to_fix']}" if r.get("example") else "")
+                         for r in data["rules"])
         return _result(data, text)
 
     @srv.tool(annotations=REQUEST, description=(
@@ -235,5 +262,6 @@ def build() -> MCPServer:
 
 
 def main() -> int:
+    _check_updates_in_background()
     build().run("stdio")
     return 0

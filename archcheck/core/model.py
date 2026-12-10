@@ -35,6 +35,19 @@ class External:
     line: int = 0
 
 
+@dataclass(frozen=True)
+class Use:
+    """A named type used at one place: constructed ("new"), inherited ("extends") or used as
+    an annotation or decorator ("annotation"). ``dst`` is the project file that declares it,
+    or ``external`` lists the library names it comes from."""
+    src: str
+    line: int
+    kind: str
+    name: str
+    dst: str | None = None
+    external: tuple[str, ...] = ()
+
+
 @dataclass
 class Graph:
     """Dependency graph in the plugin-neutral format. All paths are project-relative POSIX paths."""
@@ -42,12 +55,16 @@ class Graph:
     deps: list[Dep] = field(default_factory=list)
     symbols: list[Symbol] = field(default_factory=list)
     external: list[External] = field(default_factory=list)
+    uses: list[Use] = field(default_factory=list)
+    notes: list[dict] = field(default_factory=list)  # {"file", "line", "message"} from plugins
 
     def merge(self, other: "Graph") -> None:
         self.files |= other.files
         self.deps.extend(other.deps)
         self.symbols.extend(other.symbols)
         self.external.extend(other.external)
+        self.uses.extend(other.uses)
+        self.notes.extend(other.notes)
 
 
 @dataclass(frozen=True)
@@ -64,6 +81,7 @@ class Violation:
     message: str
     fix: str = ""
     severity: Severity = "blocking"
+    component: str = ""  # set for component-level findings (metrics)
 
     @property
     def key(self) -> str:

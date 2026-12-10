@@ -1,0 +1,192 @@
+"""Python plugin: imports via the standard ``ast`` module.
+
+A module name resolves to a project file when ``<source root>/<a/b>.py`` or
+``<source root>/<a/b>/__init__.py`` exists. Source roots are the project root, ``src``
+and ``lib``. Relative imports resolve against the importing file's package. Anything
+else is external and reported by its top-level name (``requests`` for ``requests.adapters``)
+as well as its full dotted name, so forbidden patterns can use either.
+
+A class counts as abstract when it derives from ``Protocol`` or ``ABC``, uses
+``metaclass=ABCMeta``, or has an ``@abstractmethod``. Python interfaces are often
+implicit, so abstractness is only a hint (see the rules document).
+
+``uses`` report class bases, decorators and calls of imported capitalised names
+(``Repo()``, taken as construction) for DEP-04 and DEP-10. ``importlib.import_module``
+and ``__import__`` with a string literal count as imports; with any other argument the
+file gets a note, because the target cannot be known from the source.
+"""
+import ast
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import _common as C  # noqa: E402
+
+ROOTS = ("", "src", "lib")
+ABSTRACT_BASES = {"Protocol", "ABC", "typing.Protocol", "abc.ABC", "typing_extensions.Protocol"}
+
+
+def _name(node) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return f"{_name(node.value)}.{node.attr}"
+    if isinstance(node, ast.Subscript):
+        return _name(node.value)
+    return ""
+
+
+def _abstract(cls: ast.ClassDef) -> bool:
+    if any(_name(b) in ABSTRACT_BASES for b in cls.bases):
+        return True
+    if any(k.arg == "metaclass" and _name(k.value).endswith("ABCMeta") for k in cls.keywords):
+        return True
+    for item in cls.body:
+        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if any(_name(d).endswith("abstractmethod") for d in item.decorator_list):
+                return True
+    return False
+
+
+def _resolve(root: Path, dotted: str) -> str | None:
+    parts = dotted.split(".")
+    for base in ROOTS:
+        d = root / base if base else root
+        for cand in (d.joinpath(*parts).with_suffix(".py"), d.joinpath(*parts).with_suffix(".pyi"),
+                     d.joinpath(*parts, "__init__.py")):
+            r = C.rel(root, cand)
+            if r:
+                return r
+    return None
+
+
+def _package_of(rel: str) -> list[str]:
+    return rel.split("/")[:-1]
+
+
+def _strip_root(parts: list[str]) -> list[str]:
+    return parts[1:] if parts[:1] in (["src"], ["lib"]) else parts
+
+
+def _dynamic(node) -> tuple[str | None, bool]:
+    """(module, is_dynamic_import) for importlib.import_module(...) / __import__(...)."""
+    if not isinstance(node, ast.Call):
+        return None, False
+    fn = _name(node.func)
+    if fn not in ("importlib.import_module", "import_module", "__import__"):
+        return None, False
+    arg = node.args[0] if node.args else None
+    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+        return arg.value, True
+    return None, True
+
+
+def extract(root: Path, files: list[str], _req: dict) -> dict:
+    out = {"files": [], "deps": [], "symbols": [], "external": [], "uses": [], "notes": []}
+    for f in files:
+        out["files"].append({"path": f})
+        try:
+            tree = ast.parse(C.read_text(root / f), filename=f)
+        except SyntaxError:
+            continue
+        pkg = _strip_root(_package_of(f))
+        refs: list[tuple[str, int]] = []
+        bound: dict[str, str] = {}  # local name -> dotted origin ("shop.web.views.View")
+        for node in ast.walk(tree):
+            mod, dyn = _dynamic(node)
+            if dyn:
+                if mod and not mod.startswith("."):
+                    refs.append((mod, node.lineno))
+                else:
+                    out["notes"].append({"file": f, "line": node.lineno,
+                                         "message": "dynamic import with a computed name; its target is not checked"})
+            if isinstance(node, ast.Import):
+                refs += [(a.name, node.lineno) for a in node.names]
+                for a in node.names:
+                    bound[a.asname or a.name.split(".")[0]] = a.name if a.asname else a.name.split(".")[0]
+            elif isinstance(node, ast.ImportFrom):
+                if node.level:
+                    base = pkg[: len(pkg) - (node.level - 1)] if node.level > 1 else pkg
+                    mod = ".".join([*base, *(node.module.split(".") if node.module else [])])
+                else:
+                    mod = node.module or ""
+                # "from pkg import mod" may name a submodule; prefer it when it exists.
+                for a in node.names:
+                    sub = f"{mod}.{a.name}" if mod else a.name
+                    refs.append((sub if _resolve(root, sub) else mod, node.lineno))
+                    bound[a.asname or a.name] = sub
+            elif isinstance(node, ast.ClassDef):
+                out["symbols"].append({"file": f, "name": node.name, "abstract": _abstract(node)})
+        def origin(expr) -> str | None:
+            name = _name(expr)
+            if not name:
+                return None
+            head, _, rest = name.partition(".")
+            if head not in bound:
+                return None
+            return bound[head] + ("." + rest if rest else "")
+
+        def add_use(kind: str, expr, line: int) -> None:
+            dotted = origin(expr)
+            if not dotted:
+                return
+            parts = dotted.split(".")
+            hit = next((h for i in range(len(parts), 0, -1) if (h := _resolve(root, ".".join(parts[:i])))), None)
+            item = {"from": f, "line": line, "kind": kind, "name": parts[-1]}
+            if hit:
+                if hit == f:
+                    return
+                item["to"] = hit
+            else:
+                item["external"] = sorted({parts[0], ".".join(parts[:-1]) or parts[0], dotted})
+            out["uses"].append(item)
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef):
+                for b in node.bases:
+                    add_use("extends", b, node.lineno)
+            if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                for d in node.decorator_list:
+                    add_use("annotation", d.func if isinstance(d, ast.Call) else d, d.lineno)
+            if isinstance(node, ast.Call) and _name(node.func).split(".")[-1][:1].isupper():
+                add_use("new", node.func, node.lineno)
+
+        seen = set()
+        lines_seen = set()
+        for mod, line in refs:
+            if not mod or (mod, line) in seen:
+                continue
+            seen.add((mod, line))
+            target = _resolve(root, mod)
+            if target and target != f:
+                out["deps"].append({"from": f, "to": target, "line": line, "kind": "import"})
+            elif not target:
+                top = mod.split(".")[0]
+                out["external"].append({"from": f, "name": top, "line": line})
+                if top != mod:
+                    out["external"].append({"from": f, "name": mod, "line": line})
+                lines_seen.add(line)
+    return out
+
+
+def resolve_specs(root: Path, src: str, specs: list[str]) -> list[dict]:
+    """Dotted module names (``shop.db``) or relative ones (``..db``), as written in an import."""
+    pkg = _strip_root(_package_of(src))
+    out = []
+    for spec in specs:
+        s = spec.strip()
+        if s.startswith("."):
+            level = len(s) - len(s.lstrip("."))
+            base = pkg[: len(pkg) - (level - 1)] if level > 1 else pkg
+            s = ".".join([*base, *[p for p in s.lstrip(".").split(".") if p]])
+        target = _resolve(root, s) if s else None
+        out.append({"spec": spec, "file": target} if target else
+                   {"spec": spec, "external": sorted({s.split(".")[0], s})})
+    return out
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "resolve":
+        C.run_resolve(resolve_specs)
+    else:
+        C.run_plugin(extract)

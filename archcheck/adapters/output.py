@@ -19,6 +19,8 @@ def check(result: dict, fmt: str) -> str:
         return json.dumps(result, indent=2, ensure_ascii=False)
     lines = []
     if fmt == "agent":
+        if result["blocking"]:
+            lines.append(f"FAILED: {len(result['blocking'])} blocking, {len(result['warnings'])} warnings")
         lines += [violation_line(v) for v in result["blocking"]]
         lines += ["warning: " + violation_line(v) for v in result["warnings"]]
         lines += [f"note: {n}" for n in result.get("notes", [])]

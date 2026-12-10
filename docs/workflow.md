@@ -46,6 +46,7 @@ metrics:
   volatility_days: 90       # MET-05
   stable_exempt: [string-utils]
 ignore: ["src/generated/**"]   # 不参与检查的路径
+tests: ["tests/**"]            # 测试代码（TST-01）；省略时用常见约定，如 tests/**、**/*_test.*、**/*Test.java
 rules:                         # 按规则编号覆盖严重程度：blocking / warning / off
   MET-01: warning
 exceptions:
@@ -64,7 +65,7 @@ exceptions:
 
 只有一个本地 hook。不使用任何 agent 专有的 hook（会话开始、每次编辑前后、任务结束等）：它们各家格式不同，调用频繁，而 pre-commit 已能覆盖所有 agent 和人。
 
-用户若想在某个 agent 中得到更早的反馈，可以自行把 `archcheck check --scope changed` 接到该 agent 的任务结束 hook 上。这属于可选的本地配置，本项目只在 `docs/clients/` 中给出示例，不提供也不维护任何 agent 专属的集成代码。
+用户若想在某个 agent 中得到更早的反馈，可以自行把 `archcheck check --scope changed` 接到该 agent 的任务结束 hook 上。这属于可选的本地配置，本项目不提供 agent 专属的 hook。MCP 服务的登记由 `archcheck install` 完成，见 [clients.md](clients.md)。
 
 ## 4. AI 工作流程
 
@@ -132,8 +133,9 @@ exec <安装时的 Python> -m archcheck check --root <项目相对仓库根的�
 - 记录安装时的 Python 路径，避免提交时找不到命令。`arch.yml` 在仓库子目录中时同样可用。
 - 没有暂存的源码或 `arch.yml` 改动时立即退出。
 - 只分析暂存文件，与基线比较，只报告新增问题。有阻断项时退出码为 1，git 拒绝提交；配置或工具错误时退出码为 2，同样拒绝提交。
-- 暂存文件另有未暂存修改时，检查的是工作区版本，输出中会以 `note:` 提示。
-- 依赖环和指标需要全量依赖图，不在 hook 中计算，放到 CI。
+- hook 优先使用 PATH 中的 `archcheck`，其次使用安装时的 Python；两者都不可用时提示安装方法并拒绝提交（可用 `git commit --no-verify` 临时跳过）。
+- 检查的是暂存区（index）里的内容：先把暂存版本写到临时目录再分析，所以“暂存违规代码、工作区改回干净”不能绕过检查。
+- 默认同时检查依赖环（DEP-02）。只报告从暂存文件出发、闭合了环的那条依赖；越层依赖已按 DEP-01 报告的不再重复。指标需要更多计算，放到 CI。
 - 已存在、且不是 archcheck 写入的 pre-commit hook 不会被覆盖，`setup` 会报错并给出要加入的命令。
 - 设置了 `core.hooksPath` 的项目（hook 管理工具，如 pre-commit 框架、husky、lefthook）不安装 hook，`setup` 打印要加入该工具配置的命令。也可以用 `archcheck setup --print-hook-command` 直接取得命令。
 
@@ -152,7 +154,7 @@ exec <安装时的 Python> -m archcheck check --root <项目相对仓库根的�
 1. `archcheck init`：根据目录和插件识别结果生成 `arch.yml` 草稿，人工确认每个组件的层归属。
 2. `archcheck baseline`：记录现有违规。基线只能减少，新增条目需要人确认。
 3. `archcheck setup`：写入 `AGENTS.md` 片段，安装 pre-commit hook。
-4. 在所用 agent 中登记 MCP 服务（`archcheck mcp`），写法见 `docs/clients/`。
+4. 运行 `python3 install.py`（或 `archcheck install`）登记 MCP 服务，见 [clients.md](clients.md)。
 5. 先只开启 DEP-01、DEP-02、DEP-05 三条阻断规则，其余规则以告警运行两到四周，再逐步改为阻断。调整记入 `docs/adr/`。
 
 ## 8. 输出格式

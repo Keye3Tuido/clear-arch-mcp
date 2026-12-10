@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "clear-archcheck"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "Language-neutral architecture rule checker for AI-assisted coding"
 readme = "README.md"
 license = "MIT"
@@ -20,7 +20,7 @@ mcp = ["mcp==2.3.0"]
 archcheck = "archcheck.adapters.cli:main"
 
 [tool.setuptools.package-data]
-archcheck = ["templates/*.md", "data/*.md", "plugins/languages/*/*"]
+archcheck = ["templates/*.md", "data/*.md", "data/*.json", "plugins/languages/*.py", "plugins/languages/*/*.py", "plugins/languages/*/*.yml"]
 
 [tool.setuptools.packages.find]
 include = ["archcheck*"]

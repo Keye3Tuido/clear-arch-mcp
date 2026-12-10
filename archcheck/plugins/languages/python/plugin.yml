@@ -1,0 +1,7 @@
+name: python
+version: 0.1.0
+api: 1
+files: ["*.py", "*.pyi"]
+detect: []
+extract: ./extract.py
+resolve: ["./extract.py", "resolve"]

@@ -3,6 +3,6 @@ name: toy
 version: 0.0.1
 api: 1
 files: ["*.toy"]
-detect: ["**/*.toy"]
+detect: []
 extract: ./extract.py
 checks: ./checks.py

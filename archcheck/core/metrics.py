@@ -81,26 +81,28 @@ def violations(cfg: Config, graph: Graph, metrics: dict[str, ComponentMetrics],
     (no history available) every component not listed in ``stable_exempt`` counts as volatile.
     """
     out = []
+    path = {c.name: c.path for c in cfg.components}
     for name, m in sorted(metrics.items()):
         if m.distance is not None and m.distance > cfg.d_max:
             out.append(Violation(
-                "MET-03", f"component:{name}", 0, "distance",
+                "MET-03", path[name], 0, "distance",
                 f"{name} D={m.distance:.2f} > {cfg.d_max:.2f} (A={m.abstractness:.2f}, I={m.instability:.2f})",
                 "Move toward the main sequence: extract interfaces if many depend on it, "
-                "or reduce what depends on it.", "warning"))
+                "or reduce what depends on it.", "warning", component=name))
         exempt = name in cfg.stable_exempt
         is_volatile = (name in volatile) if volatile is not None else not exempt
         if m.zone == "pain" and is_volatile and not exempt:
             out.append(Violation(
-                "MET-05", f"component:{name}", 0, "zone",
-                f"{name} is in the zone of pain (A={m.abstractness:.2f}, I={m.instability:.2f}) and still changing",
+                "MET-05", path[name], 0, "zone",
+                f"{name} is in the zone of pain (A={m.abstractness:.2f}, I={m.instability:.2f})"
+                + (" and still changing" if volatile is not None else "; volatility unknown, treated as changing"),
                 "Extract interfaces for what dependants use, or list it in metrics.stable_exempt if it no longer changes.",
-                "warning"))
+                "warning", component=name))
         if m.zone == "useless":
             out.append(Violation(
-                "MET-06", f"component:{name}", 0, "zone",
+                "MET-06", path[name], 0, "zone",
                 f"{name} is in the zone of uselessness (A={m.abstractness:.2f}, I={m.instability:.2f})",
-                "Remove abstractions nobody implements or uses, or merge them into their users.", "warning"))
+                "Remove abstractions nobody implements or uses, or merge them into their users.", "warning", component=name))
 
     for a, targets in sorted(component_edges(cfg, graph).items()):
         ia = metrics[a].instability
@@ -111,7 +113,7 @@ def violations(cfg: Config, graph: Graph, metrics: dict[str, ComponentMetrics],
                     "MET-01", src, line, dst,
                     f"{a} (I={ia:.2f}) depends on less stable {b} (I={ib:.2f})",
                     f"Invert the dependency with an interface owned by {a} or by a new stable component.",
-                    "warning"))
+                    "warning", component=a))
     return out
 
 

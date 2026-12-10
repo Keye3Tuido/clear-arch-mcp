@@ -121,7 +121,9 @@ class McpProtocolTest(ProjectCase):
         self.assertFalse(r.is_error)
         self.assertFalse(r.structured_content["passed"])
         self.assertEqual(r.structured_content["blocking"][0]["rule"], "DEP-01")
-        self.assertTrue(r.content[0].text.startswith("DEP-01 src/core/entities/order.toy:2"))
+        lines = r.content[0].text.splitlines()
+        self.assertTrue(lines[0].startswith("FAILED: 1 blocking"))
+        self.assertTrue(lines[1].startswith("DEP-01 src/core/entities/order.toy:2"))
 
     def test_same_result_as_cli_service(self):
         write(self.root, "src/core/entities/order.toy", "lib sqlite3\nuse src/main/main.toy\n")

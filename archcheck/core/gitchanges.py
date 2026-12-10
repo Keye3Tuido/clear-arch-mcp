@@ -55,3 +55,27 @@ def changed(root: Path, base: str = "HEAD") -> list[str]:
         tracked = _git(root, "diff", "--cached", "--relative", "--name-only", "-z", "--diff-filter=ACMR")
     untracked = _git(root, "ls-files", "--others", "--exclude-standard", "-z")
     return sorted(set(_paths(tracked)) | set(_paths(untracked)))
+
+
+def all_files(root: Path) -> list[str]:
+    """Tracked and untracked, non-ignored files under ``root``. Raises GitError outside a work tree."""
+    return _paths(_git(root, "ls-files", "--cached", "--others", "--exclude-standard", "-z"))
+
+
+def repo_top(root: Path) -> Path:
+    return Path(_git(root, "rev-parse", "--show-toplevel").strip()).resolve()
+
+
+def snapshot_index(root: Path, dest: Path) -> Path:
+    """Write the staged (index) version of every file in the repository under ``dest``.
+
+    Returns the path inside ``dest`` that corresponds to ``root``, so a check can run on
+    exactly what would be committed. Only writes into ``dest``; the repository is untouched.
+    """
+    top = repo_top(root)
+    prefix = str(dest.resolve()) + "/"
+    proc = subprocess.run(["git", "-C", str(top), "checkout-index", "--all", "--force", f"--prefix={prefix}"],
+                          capture_output=True, text=True, timeout=120, check=False)
+    if proc.returncode != 0:
+        raise GitError(proc.stderr.strip() or "git checkout-index failed")
+    return dest.resolve() / root.resolve().relative_to(top)

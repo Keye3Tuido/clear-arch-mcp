@@ -1,16 +1,18 @@
 """Language-neutral dependency and structure rules.
 
-Implemented here: STR-04, DEP-01, DEP-02, DEP-05, DEP-08 and EXC-01 (expired exception).
+Implemented here: STR-04, DEP-01, DEP-02, DEP-04, DEP-05, DEP-08, DEP-10, TST-01 and EXC-01
+(expired exception). DEP-04 and DEP-10 need ``uses`` from the language plugin.
 Language-specific rules come from plugin ``checks`` output and pass through ``finalize``.
 """
 from __future__ import annotations
 
+import dataclasses
 import datetime as _dt
 import fnmatch
 from collections.abc import Iterable
 
 from .config import Component, Config
-from .model import Graph, Violation
+from .model import Graph, Use, Violation
 
 
 def evaluate(cfg: Config, graph: Graph, *, only_files: Iterable[str] | None = None,
@@ -35,7 +37,14 @@ def evaluate(cfg: Config, graph: Graph, *, only_files: Iterable[str] | None = No
                 "Register its directory as a component (with a layer) before adding code."))
 
     for d in graph.deps:
-        if (scope is not None and d.src not in scope) or cfg.is_ignored(d.src) or cfg.is_ignored(d.dst):
+        if (scope is not None and d.src not in scope) or cfg.is_ignored(d.src):
+            continue
+        if cfg.is_test(d.dst) and not cfg.is_test(d.src) and cfg.component_of(d.src):
+            found.append(Violation(
+                "TST-01", d.src, d.line, d.dst, f"production code {d.src} depends on test code {d.dst}",
+                "Move what production needs out of the test tree; tests may depend on production, not the reverse."))
+            continue
+        if cfg.is_ignored(d.dst):
             continue
         v = dependency_violation(cfg, d.src, d.dst)
         if v:
@@ -50,8 +59,15 @@ def evaluate(cfg: Config, graph: Graph, *, only_files: Iterable[str] | None = No
             rule, msg, fix = v
             found.append(Violation(rule, e.src, e.line, e.name, msg, fix))
 
+    for u in graph.uses:
+        if (scope is not None and u.src not in scope) or cfg.is_ignored(u.src):
+            continue
+        v = use_violation(cfg, u)
+        if v:
+            found.append(Violation(v[0], u.src, u.line, f"{u.kind} {u.name}", v[1], v[2]))
+
     if cycles:
-        found.extend(cycle_violations(cfg, graph))
+        found.extend(cycle_violations(cfg, graph, touched=scope))
 
     for ex in cfg.exceptions:
         if ex.expires is not None and ex.expires < today:
@@ -67,11 +83,16 @@ def evaluate(cfg: Config, graph: Graph, *, only_files: Iterable[str] | None = No
 def finalize(cfg: Config, violations: Iterable[Violation], today: _dt.date) -> list[Violation]:
     out = []
     seen = set()
+    seen_lines = set()
     for v in violations:
+        if v.rule == "DEP-05":  # one report per import line, even if several names match
+            if (v.file, v.line) in seen_lines:
+                continue
+            seen_lines.add((v.file, v.line))
         sev = cfg.severity.get(v.rule, v.severity)
         if sev == "off" or (v.rule != "EXC-01" and cfg.exception_for(v.rule, v.file, today)):
             continue
-        v = Violation(v.rule, v.file, v.line, v.subject, v.message, v.fix, sev)  # type: ignore[arg-type]
+        v = dataclasses.replace(v, severity=sev)
         if (v.key, v.line) in seen:
             continue
         seen.add((v.key, v.line))
@@ -96,6 +117,26 @@ def dependency_violation(cfg: Config, src: str, dst: str) -> tuple[str, str, str
     return None
 
 
+def use_violation(cfg: Config, u: Use) -> tuple[str, str, str] | None:
+    a = cfg.component_of(u.src)
+    if a is None:
+        return None
+    if u.kind == "new" and u.dst:
+        b = cfg.component_of(u.dst)
+        if b and b.name != a.name and cfg.layer_rank(a.layer) < cfg.layer_rank(b.layer):
+            return ("DEP-04", f"{u.src} creates {u.name} from {b.name} ({a.layer} -> {b.layer})",
+                    f"Take an interface owned by {a.layer} as a parameter; create {u.name} in the main component.")
+    if u.kind in ("extends", "annotation"):
+        how = "inherits from" if u.kind == "extends" else "is annotated with"
+        for name in u.external:
+            for pat in cfg.forbidden.get(a.layer, []):
+                if fnmatch.fnmatchcase(name, pat):
+                    return ("DEP-10", f"{u.src} {how} {u.name} from {name}, which is forbidden in layer {a.layer}",
+                            "Keep the framework at the boundary: use a plain class here and an adapter "
+                            "in an outer layer that extends or annotates the framework type.")
+    return None
+
+
 def external_violation(cfg: Config, src: str, name: str) -> tuple[str, str, str] | None:
     comp = cfg.component_of(src)
     if comp is None:
@@ -116,10 +157,15 @@ def _is_public(comp: Component, file: str) -> bool:
 
 # ---------------------------------------------------------------- cycles (DEP-02)
 
-def component_edges(cfg: Config, graph: Graph) -> dict[str, dict[str, tuple[str, str, int]]]:
-    """Component adjacency, keeping one sample file-level dependency per edge."""
+def component_edges(cfg: Config, graph: Graph,
+                    prefer: set[str] | None = None) -> dict[str, dict[str, tuple[str, str, int]]]:
+    """Component adjacency, keeping one sample file-level dependency per edge.
+
+    Samples from files in ``prefer`` win, so incremental checks point at the changed file.
+    """
     edges: dict[str, dict[str, tuple[str, str, int]]] = {}
-    for d in sorted(graph.deps, key=lambda d: (d.src, d.line, d.dst)):
+    prefer = prefer or set()
+    for d in sorted(graph.deps, key=lambda d: (d.src not in prefer, d.src, d.line, d.dst)):
         if cfg.is_ignored(d.src) or cfg.is_ignored(d.dst):
             continue
         a, b = cfg.component_of(d.src), cfg.component_of(d.dst)
@@ -176,17 +222,62 @@ def strongly_connected(nodes: Iterable[str], edges: dict[str, dict]) -> list[lis
     return sorted(result)
 
 
-def cycle_violations(cfg: Config, graph: Graph) -> list[Violation]:
-    edges = component_edges(cfg, graph)
+def _edge_list(edges: list[tuple[str, str, int]]) -> str:
+    return "; ".join(f"{s}:{l} -> {d}" for s, d, l in edges)
+
+
+def cycle_violations(cfg: Config, graph: Graph, touched: set[str] | None = None) -> list[Violation]:
+    """DEP-02, one finding per cycle, for cycles between components and between
+    directories inside one component.
+
+    For component cycles only edges that stay in one layer are listed: outward edges are
+    already DEP-01, and outer-to-inner edges are legitimate. A cycle made
+    only of DEP-01 edges is not reported again. With ``touched`` (incremental check) a
+    cycle is reported only when one of its listed edges starts in a touched file.
+    The reported file and line are the first listed edge, so baselines stay stable.
+    """
     out = []
-    for scc in strongly_connected([c.name for c in cfg.components], edges):
+    comp = {c.name: c for c in cfg.components}
+    pair_edges: dict[tuple[str, str], list[tuple[str, str, int]]] = {}
+    dir_pairs: dict[tuple[str, str], list[tuple[str, str, int]]] = {}
+    for d in sorted(graph.deps, key=lambda d: (d.src, d.line, d.dst)):
+        if cfg.is_ignored(d.src) or cfg.is_ignored(d.dst):
+            continue
+        a, b = cfg.component_of(d.src), cfg.component_of(d.dst)
+        if not (a and b):
+            continue
+        if a.name != b.name:
+            pair_edges.setdefault((a.name, b.name), []).append((d.src, d.dst, d.line))
+        else:
+            da, db = d.src.rsplit("/", 1)[0], d.dst.rsplit("/", 1)[0]
+            if da != db:
+                dir_pairs.setdefault((da, db), []).append((d.src, d.dst, d.line))
+
+    def report(scc, listed, what, fix):
+        if not listed or (touched is not None and not any(s in touched for s, _, _ in listed)):
+            return
+        s, d, l = listed[0]
+        out.append(Violation("DEP-02", s, l, f"cycle:{','.join(scc)}",
+                             f"dependency cycle between {what} {', '.join(scc)}: {_edge_list(listed)}", fix))
+
+    adj: dict[str, dict] = {}
+    for (a, b) in pair_edges:
+        adj.setdefault(a, {})[b] = True
+    for scc in strongly_connected(list(comp), adj):
         members = set(scc)
-        for a in scc:
-            for b, (src, dst, line) in sorted(edges.get(a, {}).items()):
-                if b in members:
-                    out.append(Violation(
-                        "DEP-02", src, line, dst,
-                        f"{src} -> {dst} is part of a dependency cycle between components {', '.join(scc)}",
-                        "Break the cycle: invert one of these dependencies with an interface, "
-                        "or move the shared part into a new component both can depend on."))
+        listed = sorted(e for (a, b), es in pair_edges.items() if a in members and b in members
+                        and cfg.layer_rank(comp[a].layer) == cfg.layer_rank(comp[b].layer) for e in es)
+        report(scc, listed, "components",
+               "Break the cycle: invert one listed dependency with an interface, "
+               "or move the shared part into a component both can depend on.")
+
+    dadj: dict[str, dict] = {}
+    for (a, b) in dir_pairs:
+        dadj.setdefault(a, {})[b] = True
+    nodes = set(dadj) | {x for v in dadj.values() for x in v}
+    for scc in strongly_connected(nodes, dadj):
+        members = set(scc)
+        listed = sorted(e for (a, b), es in dir_pairs.items() if a in members and b in members for e in es)
+        report(scc, listed, "directories",
+               "Break the cycle: move the shared code into one directory, or invert one listed dependency.")
     return out

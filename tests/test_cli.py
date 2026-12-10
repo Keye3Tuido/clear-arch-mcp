@@ -38,7 +38,9 @@ class CliTest(ProjectCase):
         write(self.root, "src/core/entities/order.toy", "class Order\nuse src/web/controller.toy\n")
         code, out, _ = self.run_cli("check", "--format", "agent")
         self.assertEqual(code, 1)
-        self.assertTrue(out.startswith("DEP-01 src/core/entities/order.toy:2 "), out)
+        first, second = out.splitlines()[:2]
+        self.assertEqual(first, "FAILED: 1 blocking, 0 warnings")
+        self.assertTrue(second.startswith("DEP-01 src/core/entities/order.toy:2 "), out)
 
     def test_text_format_summary(self):
         code, out, _ = self.run_cli("check", "--scope", "full", "--include", "deps,cycles,metrics")
@@ -94,6 +96,35 @@ class HookTest(ProjectCase):
         ok = commit(self.root)
         self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
 
+    def test_hook_checks_index_not_work_tree(self):
+        self.setup_project()
+        git(self.root, "add", "-A")
+        commit(self.root)
+        # Stage a violation, then clean the work tree: the staged content must still be blocked.
+        write(self.root, "src/core/entities/order.toy", "class Order\nuse src/web/controller.toy\n")
+        git(self.root, "add", "-A")
+        write(self.root, "src/core/entities/order.toy", "class Order\n")
+        blocked = commit(self.root)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn("DEP-01 src/core/entities/order.toy:2", blocked.stdout + blocked.stderr)
+        # The reverse: clean index, dirty work tree must pass.
+        write(self.root, "src/core/entities/order.toy", "class Order\nclass Line\n")
+        git(self.root, "add", "-A")
+        write(self.root, "src/core/entities/order.toy", "use src/web/controller.toy\n")
+        ok = commit(self.root)
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+
+    def test_hook_blocks_new_cycle(self):
+        self.setup_project()
+        git(self.root, "add", "-A")
+        commit(self.root)
+        write(self.root, "src/web/x/a.toy", "use src/web/y/b.toy\n")
+        write(self.root, "src/web/y/b.toy", "use src/web/x/a.toy\n")
+        git(self.root, "add", "-A")
+        blocked = commit(self.root)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn("DEP-02", blocked.stdout + blocked.stderr)
+
     def test_hook_ignores_unstaged_only_changes(self):
         self.setup_project()
         git(self.root, "add", "-A")
@@ -115,6 +146,19 @@ class HookTest(ProjectCase):
         blocked = commit(self.root)
         self.assertNotEqual(blocked.returncode, 0)
         self.assertIn("DEP-01 src/core/entities/order.toy", blocked.stdout + blocked.stderr)
+
+    def test_hook_reports_missing_archcheck(self):
+        self.setup_project()
+        git(self.root, "add", "-A")
+        env = {"PATH": "/usr/bin:/bin", "HOME": os.environ.get("HOME", "/tmp"),
+               "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+        hook = (self.root / ".git" / "hooks" / "pre-commit").read_text()
+        # Point the fallback interpreter at one that cannot import archcheck.
+        (self.root / ".git" / "hooks" / "pre-commit").write_text(hook.replace(sys.executable, "/usr/bin/false"))
+        r = subprocess.run(["git", "-C", str(self.root), "commit", "-q", "-m", "x"], capture_output=True, text=True, env=env)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("archcheck: not found", r.stderr)
 
     def test_does_not_overwrite_foreign_hook(self):
         hook = self.root / ".git" / "hooks" / "pre-commit"

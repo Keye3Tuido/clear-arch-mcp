@@ -114,10 +114,29 @@ class RulesTest(unittest.TestCase):
         self.cfg = config.parse(loads(ARCH_YML), Path("/x"))
 
     def test_cycle_detection(self):
+        # web -> main is outward (DEP-01); the cycle it closes is not reported twice.
         g = Graph(files={"src/web/a.toy", "src/main/b.toy"},
                   deps=[Dep("src/web/a.toy", "src/main/b.toy", 1), Dep("src/main/b.toy", "src/web/a.toy", 2)])
         found = rules.evaluate(self.cfg, g, cycles=True, today=dt.date(2026, 1, 1))
-        self.assertEqual(sorted(v.rule for v in found), ["DEP-01", "DEP-02", "DEP-02"])
+        self.assertEqual(sorted(v.rule for v in found), ["DEP-01"])
+
+    def test_same_layer_cycle_and_directory_cycle(self):
+        text = ARCH_YML.replace("  - { name: app,", "  - { name: web2, layer: adapters, path: src/web2 }\n  - { name: app,")
+        cfg = config.parse(loads(text), Path("/x"))
+        g = Graph(files={"src/web/a.toy", "src/web2/b.toy", "src/main/x/p.toy", "src/main/y/q.toy"},
+                  deps=[Dep("src/web/a.toy", "src/web2/b.toy", 1), Dep("src/web2/b.toy", "src/web/a.toy", 2),
+                        Dep("src/main/x/p.toy", "src/main/y/q.toy", 3), Dep("src/main/y/q.toy", "src/main/x/p.toy", 4)])
+        found = rules.evaluate(cfg, g, cycles=True, today=dt.date(2026, 1, 1))
+        # One finding per cycle, anchored at its first edge, listing every edge.
+        self.assertEqual(sorted((v.rule, v.file) for v in found),
+                         [("DEP-02", "src/main/x/p.toy"), ("DEP-02", "src/web/a.toy")])
+        web = next(v for v in found if v.file == "src/web/a.toy")
+        self.assertIn("src/web2/b.toy:2 -> src/web/a.toy", web.message)
+        # Incremental: reported when the touched file has an edge in the cycle, same anchor.
+        inc = rules.evaluate(cfg, g, cycles=True, only_files=["src/web2/b.toy"], today=dt.date(2026, 1, 1))
+        self.assertEqual([(v.rule, v.file) for v in inc], [("DEP-02", "src/web/a.toy")])
+        none = rules.evaluate(cfg, g, cycles=True, only_files=["src/main/x/other.toy"], today=dt.date(2026, 1, 1))
+        self.assertEqual(none, [])
 
     def test_exception_and_expiry(self):
         cfg = config.parse(loads(ARCH_YML + "exceptions:\n  - {rule: DEP-01, path: src/core/entities, "
@@ -184,9 +203,7 @@ class ServiceTest(ProjectCase):
         result = service.check(self.root, scope="changed")
         self.assertEqual((result["blocking"], result["baseline_hits"]), ([], 1))
         data = json.loads((self.root / baseline.BASELINE_PATH).read_text())
-        # The outward dependency also closes a cycle, so the full baseline records DEP-02 too.
-        self.assertIn("DEP-01|src/core/entities/order.toy|src/web/controller.toy", data["entries"])
-        self.assertEqual(sorted({e.split("|")[0] for e in data["entries"]}), ["DEP-01", "DEP-02"])
+        self.assertEqual(data["entries"], ["DEP-01|src/core/entities/order.toy|src/web/controller.toy"])
 
     def test_severity_override(self):
         write(self.root, "arch.yml", ARCH_YML + "rules: {DEP-05: warning}\n")

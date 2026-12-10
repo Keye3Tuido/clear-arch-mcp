@@ -5,7 +5,7 @@ from pathlib import Path
 
 req = json.load(sys.stdin)
 root = Path(req["root"])
-files = req["files"] if req["files"] is not None else [p.relative_to(root).as_posix() for p in sorted(root.rglob("*.toy"))]
+files = req["files"]
 out = []
 for f in files:
     path = root / f

@@ -23,7 +23,13 @@ DEFAULT_SEVERITY = {
     "MET-05": "warning",    # zone of pain
     "MET-06": "warning",    # zone of uselessness
     "EXC-01": "blocking",   # expired exception
+    "TST-01": "blocking",   # production code depends on test code
+    "DEP-04": "blocking",   # inner layer constructs an outer-layer type
+    "DEP-10": "blocking",   # inner layer inherits from or is annotated with a forbidden framework type
 }
+
+DEFAULT_TESTS = ["tests/**", "test/**", "src/test/**", "**/__tests__/**", "**/test_*.py", "**/*_test.*",
+                 "**/*.test.*", "**/*.spec.*", "**/*Test.java", "**/*Tests.java"]
 
 
 class ConfigError(ValueError):
@@ -65,6 +71,11 @@ class Config:
     stable_exempt: list[str] = field(default_factory=list)
     severity: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_SEVERITY))
     exceptions: list[Exception_] = field(default_factory=list)
+    tests: list[str] = field(default_factory=lambda: list(DEFAULT_TESTS))
+
+    def is_test(self, file: str) -> bool:
+        return any(fnmatch.fnmatchcase(file, p) or (p.startswith("**/") and fnmatch.fnmatchcase(file, p[3:]))
+                   or (p.endswith("/**") and _under(file, p[:-3])) for p in self.tests)
 
     def layer_rank(self, layer: str) -> int:
         return self.layers.index(layer)
@@ -146,7 +157,7 @@ def parse(data: Any, root: Path) -> Config:
     if not isinstance(data, dict):
         raise ConfigError("top level must be a mapping")
     known = {"version", "languages", "layers", "components", "forbidden", "ignore",
-             "metrics", "rules", "exceptions"}
+             "metrics", "rules", "exceptions", "tests"}
     unknown = set(data) - known
     if unknown:
         raise ConfigError(f"unknown top-level keys: {', '.join(sorted(unknown))}")
@@ -193,6 +204,7 @@ def parse(data: Any, root: Path) -> Config:
             raise ConfigError(f"forbidden: unknown layer {layer!r}")
         forbidden[layer] = _str_list(pats, f"forbidden.{layer}")
 
+    tests = data.get("tests")
     m = data.get("metrics") or {}
     if not isinstance(m, dict):
         raise ConfigError("metrics must be a mapping")
@@ -205,6 +217,8 @@ def parse(data: Any, root: Path) -> Config:
                 raise ConfigError(f"metrics.{key} must be a number")
             setattr(cfg, key, typ(m[key]))
     cfg.stable_exempt = _str_list(m.get("stable_exempt"), "metrics.stable_exempt")
+    if tests is not None:
+        cfg.tests = _str_list(tests, "tests")
 
     rules = data.get("rules") or {}
     if not isinstance(rules, dict):

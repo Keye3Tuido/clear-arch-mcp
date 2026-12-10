@@ -1,0 +1,9 @@
+name: c
+version: 0.1.0
+api: 1
+priority: 0
+files: ["*.c", "*.h"]
+detect: []
+extract: ./extract.py
+checks: ./checks.py
+resolve: ./resolve.py

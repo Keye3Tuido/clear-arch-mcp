@@ -57,20 +57,30 @@ def _norm_path(root: Path, path: str) -> str:
 
 
 def request(root: Path, rule: str, path: str, reason: str, expires: str,
-            today: _dt.date | None = None) -> dict:
+            today: _dt.date | None = None, known_rules: set[str] | None = None) -> dict:
     today = today or _dt.date.today()
+    errors = []
     if not _RULE.match(rule):
-        raise WaiverError(f"rule must look like DEP-01: {rule!r}")
+        errors.append(f"rule must look like DEP-01: {rule!r}")
+    elif known_rules is not None and rule not in known_rules:
+        errors.append(f"unknown rule {rule}; see arch_rule for valid ids")
     reason = reason.strip()
     if len(reason) < 10:
-        raise WaiverError("reason must explain why the rule cannot be followed (at least 10 characters)")
+        errors.append("reason must explain why the rule cannot be followed (at least 10 characters)")
+    exp = None
     try:
         exp = _dt.date.fromisoformat(expires)
-    except ValueError as e:
-        raise WaiverError(f"expires must be a date like 2027-03-31: {expires!r}") from e
-    if exp <= today:
-        raise WaiverError("expires must be in the future")
-    rel = _norm_path(root, path)
+        if exp <= today:
+            errors.append("expires must be in the future")
+    except ValueError:
+        errors.append(f"expires must be a date like 2027-03-31: {expires!r}")
+    rel = ""
+    try:
+        rel = _norm_path(root, path)
+    except WaiverError as e:
+        errors.append(str(e))
+    if errors:
+        raise WaiverError("; ".join(errors))
     digest = hashlib.sha256(f"{rule}|{rel}|{reason}".encode()).hexdigest()[:6]
     rid = f"{today:%Y%m%d}-{rule}-{digest}"
     target = root / REQUESTS_DIR / f"{rid}.yml"

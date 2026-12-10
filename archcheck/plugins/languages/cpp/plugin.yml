@@ -1,0 +1,10 @@
+# Claims *.h before the c plugin, so mixed projects analyse headers once.
+name: cpp
+version: 0.1.0
+api: 1
+priority: 10
+files: ["*.cpp", "*.cc", "*.cxx", "*.c++", "*.hpp", "*.hh", "*.hxx", "*.h++", "*.ipp", "*.inl", "*.h", "*.mm"]
+detect: []
+extract: ./extract.py
+checks: ./checks.py
+resolve: ./resolve.py

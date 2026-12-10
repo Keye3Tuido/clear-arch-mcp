@@ -1,0 +1,207 @@
+"""Regression tests for problems found by the MCP evaluation sessions (C/C++, Python/Java, JS/TS)."""
+from __future__ import annotations
+
+import os
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+from archcheck.core import service
+from tests.test_core import git
+
+ARCH = """\
+version: 1
+languages: [{langs}]
+layers: [core, web]
+components:
+  - {{ name: core, layer: core, path: {core} }}
+  - {{ name: web,  layer: web,  path: {web} }}
+forbidden:
+  core: [{forbidden}]
+"""
+
+
+class Case(unittest.TestCase):
+    def make(self, langs, files, core="src/core", web="src/web", forbidden=""):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        env = os.environ.pop("ARCHCHECK_PLUGIN_PATH", None)
+        if env is not None:
+            self.addCleanup(os.environ.__setitem__, "ARCHCHECK_PLUGIN_PATH", env)
+        root = Path(self._tmp.name).resolve()
+        (root / "arch.yml").write_text(ARCH.format(langs=langs, core=core, web=web, forbidden=forbidden))
+        for rel, text in files.items():
+            p = root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(textwrap.dedent(text).lstrip("\n"))
+        git(root, "init", "-q")
+        return root
+
+    def blocking(self, root, **kw):
+        return {(v["rule"], v["file"], v["line"]) for v in service.check(root, scope="full", **kw)["blocking"]}
+
+    def verdicts(self, root, src, targets):
+        return [(r["allowed"], r.get("rule")) for r in service.can_depend(root, src, targets)["results"]]
+
+
+class CFamilyTest(Case):
+    def setUp(self):
+        self.root = self.make("cpp", {
+            "compile_commands.json": '[{"directory": ".", "file": "src/core/a.cpp", "command": "c++ -Isrc -c src/core/a.cpp"}]',
+            "src/core/a.cpp": "int a;\n",
+            "src/web/view.hpp": "struct View {};\n",
+        }, forbidden='"windows.h"')
+
+    def test_can_depend_include_spellings(self):
+        self.assertEqual(self.verdicts(self.root, "src/core/a.cpp",
+                                       ["web/view.hpp", '"../web/view.hpp"', "<windows.h>", "<Windows.h>",
+                                        "<string>", "src/nope/x.h"]),
+                         [(False, "DEP-01"), (False, "DEP-01"), (False, "DEP-05"), (False, "DEP-05"),
+                          (True, None), (False, "STR-04")])
+
+    def test_case_backslash_and_if0(self):
+        (self.root / "src/core/b.cpp").write_text(
+            '#include <Windows.h>\n#include "..\\web\\view.hpp"\n#if 0\n#include "../web/view.hpp"\n#endif\n')
+        self.assertEqual(self.blocking(self.root), {("DEP-05", "src/core/b.cpp", 1), ("DEP-01", "src/core/b.cpp", 2)})
+
+    def test_more_platform_macros(self):
+        (self.root / "src/core/p.cpp").write_text("#ifdef WIN32\n#endif\n#if defined(ESP_PLATFORM)\n#endif\n")
+        subjects = {v["subject"] for v in service.check(self.root, scope="full")["blocking"] if v["rule"] == "EMB-03"}
+        self.assertEqual(subjects, {"WIN32", "ESP_PLATFORM"})
+
+
+class JsTsTest(Case):
+    def setUp(self):
+        self.root = self.make("typescript", {
+            "tsconfig.base.json": '{"compilerOptions": {"baseUrl": ".", "paths": {"@web/*": ["src/web/*"]}}}',
+            "tsconfig.json": '{ "extends": "./tsconfig.base.json" }',
+            "src/core/a.ts": """
+                const s = "import x from '../web/view'";
+                const t = 'require("../web/view")';
+                obj.require("express");
+                export const ok = 1;
+            """,
+            "src/web/view.ts": "export class View {}\n",
+        }, forbidden='"express"')
+
+    def test_no_imports_from_strings_or_member_calls(self):
+        self.assertEqual(self.blocking(self.root), set())
+
+    def test_extends_alias_and_can_depend(self):
+        (self.root / "src/core/b.ts").write_text("import { View } from '@web/view';\n")
+        self.assertEqual(self.blocking(self.root), {("DEP-01", "src/core/b.ts", 1)})
+        self.assertEqual(self.verdicts(self.root, "src/core/a.ts", ["@web/view", "../web/view", "./missing", "express"]),
+                         [(False, "DEP-01"), (False, "DEP-01"), (True, None), (False, "DEP-05")])
+
+
+class PythonTest(Case):
+    def test_case_insensitive_fs_and_tests_dependency(self):
+        root = self.make("python", {
+            "src/shop/__init__.py": "",
+            "src/shop/core/__init__.py": "from .order import Order\n",
+            "src/shop/core/order.py": "class Order: pass\n",
+            "src/shop/core/use.py": "from . import Order\nfrom tests.helpers import fake\n",
+            "src/shop/web/__init__.py": "",
+            "tests/helpers.py": "fake = 1\n",
+        }, core="src/shop/core", web="src/shop/web")
+        (root / "arch.yml").write_text((root / "arch.yml").read_text() + 'ignore: ["src/shop/__init__.py", "tests/**"]\n')
+        self.assertEqual(self.blocking(root), {("TST-01", "src/shop/core/use.py", 2)})
+        self.assertEqual(self.verdicts(root, "src/shop/core/use.py", ["shop.web", "..web", "requests"]),
+                         [(False, "DEP-01"), (False, "DEP-01"), (True, None)])
+
+
+class JavaTest(Case):
+    def test_fully_qualified_references(self):
+        root = self.make("java", {
+            "src/main/java/com/shop/core/A.java": """
+                package com.shop.core;
+
+                public class A {
+                    java.sql.Connection c;
+                    Object v = new com.shop.web.View();
+                    String s = "com.shop.web.View";
+                }
+            """,
+            "src/main/java/com/shop/web/View.java": "package com.shop.web;\npublic class View {}\n",
+        }, core="src/main/java/com/shop/core", web="src/main/java/com/shop/web", forbidden='"java.sql.*"')
+        f = "src/main/java/com/shop/core/A.java"
+        # new com.shop.web.View() is both an outward dependency and a construction (DEP-04).
+        self.assertEqual(self.blocking(root), {("DEP-05", f, 4), ("DEP-01", f, 5), ("DEP-04", f, 5)})
+        self.assertEqual(self.verdicts(root, f, ["com.shop.web.View", "java.sql.Connection"]),
+                         [(False, "DEP-01"), (False, "DEP-05")])
+
+
+class ServiceMessagesTest(Case):
+    def test_unknown_rule_and_missing_metrics_version(self):
+        root = self.make("python", {"src/core/a.py": ""})
+        with self.assertRaisesRegex(service.ServiceError, "unknown rule"):
+            service.request_exception(root, "FOO-99", "src/core", "a good long reason", "2099-01-01")
+        with self.assertRaisesRegex(service.ServiceError, "saved versions: none"):
+            service.metrics(root, compare_to="v9")
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class UsesTest(Case):
+    """DEP-04 (inner layer constructs an outer type) and DEP-10 (framework base or annotation)."""
+
+    def test_python(self):
+        root = self.make("python", {
+            "src/web/__init__.py": "", "src/web/repo.py": "class Repo: pass\n",
+            "src/core/__init__.py": "",
+            "src/core/a.py": "from web.repo import Repo\nfrom sqlalchemy.orm import DeclarativeBase\n"
+                             "class Order(DeclarativeBase):\n    pass\ndef f():\n    return Repo()\n",
+            "src/core/d.py": "import importlib\nm = importlib.import_module(name)\n",
+        }, forbidden='"sqlalchemy*"')
+        got = self.blocking(root)
+        self.assertIn(("DEP-04", "src/core/a.py", 6), got)
+        self.assertIn(("DEP-10", "src/core/a.py", 3), got)
+        notes = service.check(root, scope="full")["notes"]
+        self.assertTrue(any("src/core/d.py:2" in n and "dynamic import" in n for n in notes), notes)
+
+    def test_typescript(self):
+        root = self.make("typescript", {
+            "src/web/repo.ts": "export class Repo {}\n",
+            "src/core/a.ts": "import { Repo } from '../web/repo';\nimport { Entity } from 'typeorm';\n"
+                             "@Entity()\nexport class A { r = new Repo(); }\n",
+        }, forbidden='"typeorm"')
+        got = self.blocking(root)
+        self.assertIn(("DEP-04", "src/core/a.ts", 4), got)
+        self.assertIn(("DEP-10", "src/core/a.ts", 3), got)
+
+    def test_java_same_package_and_annotation(self):
+        root = self.make("java", {
+            "src/core/A.java": "package shop.core;\nimport jakarta.persistence.Entity;\n@Entity\n"
+                               "public class A { Helper h; }\n",
+            "src/core/Helper.java": "package shop.core;\npublic class Helper {}\n",
+            "src/web/V.java": "package shop.web;\npublic class V {}\n",
+        }, forbidden='"jakarta.*"')
+        self.assertIn(("DEP-10", "src/core/A.java", 3), self.blocking(root))
+        graph, _ = service.build_graph(root, service._load(root), None)
+        self.assertIn(("src/core/A.java", "src/core/Helper.java"), {(d.src, d.dst) for d in graph.deps})
+
+    def test_cpp_new_and_macro_include_note(self):
+        root = self.make("cpp", {
+            "src/web/repo.hpp": "class Repo {};\n",
+            "src/core/a.cpp": '#include "../web/repo.hpp"\n#include PLATFORM_H\nvoid f() { auto* r = new Repo(); }\n',
+        })
+        result = service.check(root, scope="full")
+        self.assertIn(("DEP-04", "src/core/a.cpp", 3), {(v["rule"], v["file"], v["line"]) for v in result["blocking"]})
+        self.assertTrue(any("PLATFORM_H" in n for n in result["notes"]))
+
+
+class OutputDetailsTest(Case):
+    def test_rule_examples_and_metric_component_field(self):
+        r = service.rule("DEP-04")["rules"][0]
+        self.assertTrue(r["example"] and r["how_to_fix"])
+        root = self.make("python", {"src/core/a.py": "class A: pass\n",
+                                    "src/web/b.py": "from core.a import A\n"})
+        warnings = service.check(root, scope="full", include=["metrics"])["warnings"]
+        met = [w for w in warnings if w["rule"].startswith("MET-0") and w["rule"] != "MET-01"]
+        self.assertTrue(met)
+        for w in met:
+            self.assertTrue(w["component"])
+            self.assertFalse(w["file"].startswith("component:"))

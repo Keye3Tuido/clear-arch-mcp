@@ -38,11 +38,38 @@ def _repo_top(root: Path) -> Path:
     return Path(_git(root, "rev-parse", "--show-toplevel")).resolve()
 
 
-def hook_command(root: Path) -> str:
-    """The check command, run from the repository top (where git runs hooks)."""
+def _check_args(root: Path) -> str:
     rel = os.path.relpath(root.resolve(), _repo_top(root))
-    return " ".join([shlex.quote(sys.executable), "-m", "archcheck", "check", "--root", shlex.quote(rel),
-                     "--scope", "staged", "--format", "agent"])
+    return f"check --root {shlex.quote(rel)} --scope staged --format agent"
+
+
+def hook_command(root: Path) -> str:
+    """Command for hook managers: the archcheck command, run from the repository top."""
+    return f"archcheck {_check_args(root)}"
+
+
+def hook_script(root: Path) -> str:
+    """Portable hook: use ``archcheck`` from PATH, else the Python that ran setup if it can
+    still import archcheck, else fail with install instructions instead of a stack trace."""
+    from . import updates
+    py = shlex.quote(sys.executable)
+    shim = shlex.quote(str(updates.default_home() / "bin" / "archcheck"))
+    args = _check_args(root)
+    return f"""#!/bin/sh
+{MARKER}
+if command -v archcheck >/dev/null 2>&1; then
+  exec archcheck {args}
+fi
+if [ -x {shim} ]; then
+  exec {shim} {args}
+fi
+if {py} -c "import archcheck" >/dev/null 2>&1; then
+  exec {py} -m archcheck {args}
+fi
+echo "archcheck: not found. Install it (pip install clear-archcheck) or put it on PATH," >&2
+echo "then commit again. To skip this check once: git commit --no-verify" >&2
+exit 1
+"""
 
 
 def install_hook(root: Path) -> str:
@@ -58,7 +85,7 @@ def install_hook(root: Path) -> str:
         raise SetupError(f"{hook} already exists and was not written by archcheck. Add this line to it:\n"
                          f"  {hook_command(root)}")
     hook.parent.mkdir(parents=True, exist_ok=True)
-    hook.write_text(f"#!/bin/sh\n{MARKER}\nexec {hook_command(root)}\n", encoding="utf-8")
+    hook.write_text(hook_script(root), encoding="utf-8")
     hook.chmod(hook.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     return f"Installed pre-commit hook at {hook}"
 

@@ -1,0 +1,8 @@
+name: javascript
+version: 0.1.0
+api: 1
+files: ["*.js", "*.jsx", "*.mjs", "*.cjs"]
+detect: []
+extract: ./extract.py
+checks: ./checks.py
+resolve: ./resolve.py

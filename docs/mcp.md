@@ -2,7 +2,7 @@
 
 ## 1. 为什么用 MCP，以及 MCP 管不到什么
 
-MCP 适合做 AI 的主要入口。支持本地 stdio MCP 的 agent 和 IDE 插件都能接入同一个服务进程，不用为每个 agent 单独写集成。各客户端的支持情况在 `docs/clients/` 中逐个核实后记录，不支持 MCP 的 agent 改用同名命令行工具。
+MCP 适合做 AI 的主要入口。支持本地 stdio MCP 的 agent 和 IDE 插件都能接入同一个服务进程，不用为每个 agent 单独写集成。已知客户端的配置位置和自动登记方法见 [clients.md](clients.md)，不支持 MCP 的 agent 改用同名命令行工具。
 
 MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提交。所以强制检查放在与 agent 无关的两个位置：
 
@@ -31,7 +31,7 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 3. **无状态**：每次调用显式传入 `project_root`，服务不保存会话。新版 MCP 规范已去掉协议层会话，并把 roots 标为弃用，所以不依赖它们获取项目目录。
 4. **结构化输出**：每个工具声明 `outputSchema`，同时返回结构化结果和一段简短文字摘要，兼容只读文字的客户端。
 5. **资源都有工具入口**：规则文本也通过 resources 提供，但部分客户端不支持 resources 和 prompts，所以同样的内容都能用工具取到。
-6. **本地、离线**：默认 stdio 传输，不联网，不收集使用数据。所有路径限制在 `project_root` 内，越界直接报错。
+6. **本地**：默认 stdio 传输，不收集使用数据。唯一的联网行为是启动时后台查询 GitHub Releases 新版（见 [clients.md](clients.md)），可关闭。所有路径限制在 `project_root` 内，越界直接报错。
 7. **可预测**：相同输入得到相同输出，违规按文件和行号排序。错误以 `isError` 结果返回，附带下一步该做什么。
 8. **快**：默认只分析改动文件。依赖环和指标这类全量计算只在明确请求时执行，并设超时。
 
@@ -68,7 +68,7 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 }
 ```
 
-输出每个目标的 `allowed`、`rule`（拒绝时）和 `fix`（一句修复建议）。一次可查多个目标，减少调用次数。
+目标可以按源码里的写法传入：`<x.h>`、`"../web/view.hpp"`、`@web/view`、`..db`、`com.acme.db.Repo`。核心交给语言插件的 `resolve` 解析后再判断。输出每个目标的 `allowed`、`rule`（拒绝时）、`fix` 和解析到的 `resolved` 路径。目标不在任何组件中时返回 STR-04。单个目标出错只影响该项，不让整次调用失败。
 
 ### 3.3 `arch_check`
 
@@ -85,7 +85,7 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 ```
 
 - `scope`：`changed`（工作区相对 `base` 的改动，默认）、`staged`、`files`、`full`。
-- `include`：`deps`（默认，分层与边界规则）、`cycles`、`metrics`。后两项需要整个依赖图，较慢。
+- `include`：默认 `["deps", "cycles"]`，可加 `metrics`。`changed`、`staged` 范围下只报告从改动文件出发的环边。
 - 输出 `blocking`、`warnings`、`baseline_hits`（已在基线中、本次不报的数量）、`self_review`（与本次改动相关的自查条目编号）和 `report_id`。
 - `blocking` 为空才算通过。工具本身只报告结果，是否允许提交由 git hook 决定。
 
@@ -95,7 +95,7 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 
 ### 3.5 `arch_rule`
 
-输入规则编号，如 `DEP-07`，或分组前缀，如 `DEP`。返回规则说明、检查方式、常见违规示例和修复方式。内容来自本项目的规则文档。
+输入规则编号，如 `DEP-07`，或分组前缀，如 `DEP`。返回规则说明、检查方式，自动检查的规则还附带一个违规示例和修复方式（`example`、`how_to_fix`）。内容来自本项目的规则文档和 `archcheck/data/rule-examples.json`，均为本项目自写。
 
 ### 3.6 `arch_request_exception`
 
@@ -129,7 +129,7 @@ command: archcheck
 args:    ["mcp"]
 ```
 
-`archcheck setup` 只做与 agent 无关的事：生成 `arch.yml` 草稿、写入指引文件片段、安装 git pre-commit hook。各客户端的 MCP 配置写法放在 `docs/clients/` 下，每个客户端一页，社区维护，核心不依赖其中任何一个。
+`archcheck setup` 只做与 agent 无关的事：生成 `arch.yml` 草稿、写入指引文件片段、安装 git pre-commit hook。`archcheck install` 把服务登记到已检测到的客户端配置中，见 [clients.md](clients.md)。核心和服务本身不依赖任何客户端。
 
 ## 7. 实现选择
 

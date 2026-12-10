@@ -8,7 +8,7 @@
 - **语言插件化**：核心不认识任何语言，各语言通过子进程和 JSON 协议提供依赖图。
 - **核心零依赖**：只用 Python 3.10+ 标准库。MCP 服务是可选功能。
 
-> 当前状态：0.2.0 预览版，通过 GitHub Releases 发布，尚未发布到 PyPI。核心、CLI、pre-commit hook、MCP 服务以及 C、C++、Python、Java、JavaScript、TypeScript 六个内置语言插件已实现并有测试。其他语言可按[插件协议](docs/plugins.md)自行编写。`cleararch init` 尚未实现，需要手写 `arch.yml`。
+> 当前状态：0.2.1 预览版，通过 GitHub Releases 发布，尚未发布到 PyPI。核心、CLI、pre-commit hook、MCP 服务以及 C、C++、Python、Java、JavaScript、TypeScript 六个内置语言插件已实现并有测试。其他语言可按[插件协议](docs/plugins.md)自行编写。`cleararch init` 尚未实现，需要手写 `arch.yml`。
 
 ## 安装
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble the npm package in dist/npm (publish with: npm publish dist/npm).
+"""Assemble the npm package in dist/npm (publish with: npm publish ./dist/npm).
 
 The package holds the cleararch Python package and a small Node launcher, so
 ``npx cleararch ...`` works wherever Python 3.10+ is installed. Its version always

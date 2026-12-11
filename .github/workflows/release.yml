@@ -75,4 +75,4 @@ jobs:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
       - run: npm install -g npm@latest
-      - run: npm publish dist/npm --provenance --access public
+      - run: npm publish ./dist/npm --provenance --access public

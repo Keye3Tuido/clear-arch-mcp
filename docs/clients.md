@@ -54,4 +54,4 @@ python3 install.py          # 在源码目录或解压后的发布包中运行
 PyPI 和 npm 用可信发布（OIDC），仓库里不存放令牌。首次发布前需要在两个网站各配置一次：
 
 - PyPI：在 <https://pypi.org/manage/account/publishing/> 添加待定发布者，项目名 `cleararch`，仓库 `Keye3Tuido/clear-arch-mcp`，工作流 `release.yml`，环境 `pypi`。
-- npm：注册账号后首次手动发布一次（未配置前，发布流程会跳过 npm），然后在仓库设置中把变量 `NPM_PUBLISH` 设为 `true`。具体是：首次手动发布一次（`npm publish dist/npm --access public`，需先 `npm login`），然后在 npm 的包设置页添加可信发布者，仓库同上，工作流 `release.yml`，环境 `npm`。
+- npm：注册账号后首次手动发布一次（未配置前，发布流程会跳过 npm），然后在仓库设置中把变量 `NPM_PUBLISH` 设为 `true`。具体是：首次手动发布一次（`npm publish ./dist/npm --access public`，需先 `npm login`），然后在 npm 的包设置页添加可信发布者，仓库同上，工作流 `release.yml`，环境 `npm`。

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cleararch"
-version = "0.4.2"
+version = "0.4.3"
 description = "Language-neutral architecture rule checker for AI-assisted coding"
 readme = "README.md"
 license = "MIT"

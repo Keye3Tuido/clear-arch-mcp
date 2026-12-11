@@ -7,14 +7,22 @@ next to the running version and then switches ``current.json`` atomically. The r
 process keeps its code; the new version takes effect the next time an agent starts the
 MCP server. A copy run from source is never modified: it only reports a newer release.
 
-Settings (``<home>/updates.json``): ``{"repository": "owner/name", "auto": true}``.
+Sources are tried in order: PyPI, then npm, then GitHub Releases. The first source that
+answers decides whether a newer version exists; when downloading or verifying from it
+fails, the next source is tried. Every source publishes a digest that is checked: the
+SHA-256 of the PyPI wheel, the npm ``integrity`` (SHA-512) and the GitHub asset digest.
+
+Settings (``<home>/updates.json``): ``{"repository": "owner/name", "auto": true,
+"sources": ["pypi", "npm", "github"]}``.
 ``CLEARARCH_NO_UPDATE=1`` disables network checks entirely.
 """
 from __future__ import annotations
 
+import base64
 import datetime as _dt
 import hashlib
 import io
+import tarfile
 import json
 import os
 import re
@@ -37,6 +45,10 @@ REPOSITORY = "Keye3Tuido/clear-arch-mcp"
 ASSET = "cleararch.zip"
 TOP = "cleararch"
 REQUIRED = ("VERSION", "cleararch/__init__.py", "cleararch/commands.py", "cleararch/core/service.py")
+PACKAGE = "cleararch"
+SOURCES = ("pypi", "npm", "github")
+PYPI_HOSTS = {"pypi.org", "files.pythonhosted.org"}
+NPM_HOSTS = {"registry.npmjs.org"}
 MAX_BYTES = 16 * 1024 * 1024
 MAX_ENTRIES = 2000
 THROTTLE_SECONDS = 600
@@ -101,11 +113,11 @@ def atomic_write(path: Path, text: str) -> None:
 
 
 def settings(home: Path) -> dict:
-    out = {"repository": REPOSITORY, "auto": True}
+    out = {"repository": REPOSITORY, "auto": True, "sources": list(SOURCES)}
     try:
         data = json.loads((home / "updates.json").read_text(encoding="utf-8"))
         if isinstance(data, dict):
-            out.update({k: data[k] for k in ("repository", "auto") if k in data})
+            out.update({k: data[k] for k in ("repository", "auto", "sources") if k in data})
     except (OSError, ValueError):
         pass
     return out
@@ -201,33 +213,173 @@ def verify(data: bytes, tag: str, sha256: str) -> str:
     return version
 
 
-def install_bundle(home: Path, data: bytes) -> str:
-    """Extract a verified bundle to ``versions/<version>`` and make it current."""
-    with zipfile.ZipFile(io.BytesIO(data)) as bundle:
-        version = bundle.read(f"{TOP}/VERSION").decode("utf-8").strip()
-        target = home / "versions" / version
-        if not (target / "cleararch" / "__init__.py").is_file():
-            tmp = Path(tempfile.mkdtemp(dir=home / "versions" if (home / "versions").is_dir() else _mk(home / "versions"),
-                                        prefix=f".{version}."))
-            try:
-                for e in bundle.infolist():
-                    rel = PurePosixPath(e.filename).relative_to(TOP)
-                    if not rel.parts:
+def _safe(name: str) -> PurePosixPath:
+    p = PurePosixPath(name)
+    if name.startswith("/") or "\\" in name or ".." in p.parts or not p.parts:
+        raise UpdateError(f"package has an invalid entry: {name!r}")
+    return p
+
+
+def _package_files(data: bytes, kind: str) -> dict[str, bytes]:
+    """Files of the ``cleararch`` package inside a downloaded archive, keyed by their path
+    below the version directory (``cleararch/...``, plus ``VERSION``)."""
+    out: dict[str, bytes] = {}
+    total = 0
+    if kind == "npm":
+        try:
+            tar = tarfile.open(fileobj=io.BytesIO(data), mode="r:gz")
+        except tarfile.TarError as e:
+            raise UpdateError("npm package is not a valid tarball") from e
+        with tar:
+            members = tar.getmembers()
+            if len(members) > MAX_ENTRIES:
+                raise UpdateError("npm package has too many entries")
+            for m in members:
+                p = _safe(m.name)
+                if m.isdir():
+                    continue
+                if not m.isfile():
+                    raise UpdateError(f"npm package has a link or special file: {m.name!r}")
+                if p.parts[0] != "package" or len(p.parts) < 2:
+                    continue
+                rel = PurePosixPath(*p.parts[1:])
+                if rel.parts[0] == PACKAGE or str(rel) == "VERSION":
+                    total += m.size
+                    out[str(rel)] = tar.extractfile(m).read()
+    else:
+        try:
+            z = zipfile.ZipFile(io.BytesIO(data))
+        except zipfile.BadZipFile as e:
+            raise UpdateError("package is not a valid zip file") from e
+        with z:
+            entries = z.infolist()
+            if len(entries) > MAX_ENTRIES:
+                raise UpdateError("package has too many entries")
+            for e in entries:
+                p = _safe(e.filename)
+                mode = stat.S_IFMT(e.external_attr >> 16)
+                if mode not in (0, stat.S_IFREG, stat.S_IFDIR):
+                    raise UpdateError(f"package has a link or special file: {e.filename!r}")
+                if e.is_dir():
+                    continue
+                if kind == "github":
+                    if p.parts[0] != TOP:
+                        raise UpdateError(f"release package has an invalid entry: {e.filename!r}")
+                    rel = PurePosixPath(*p.parts[1:])
+                else:  # wheel: package at the top, metadata in *.dist-info
+                    rel = p
+                    if rel.parts[0] != PACKAGE:
                         continue
-                    dest = tmp.joinpath(*rel.parts)
-                    if e.is_dir():
-                        dest.mkdir(parents=True, exist_ok=True)
-                        continue
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    dest.write_bytes(bundle.read(e))
-                if target.exists():
-                    shutil.rmtree(target)
-                os.replace(tmp, target)
-            except BaseException:
-                shutil.rmtree(tmp, ignore_errors=True)
-                raise
+                total += e.file_size
+                out[str(rel)] = z.read(e)
+            if z.testzip() is not None:
+                raise UpdateError("package is corrupt")
+    if total > 4 * MAX_BYTES:
+        raise UpdateError("package is too large when extracted")
+    return out
+
+
+def check_files(files: dict[str, bytes], version: str) -> dict[str, bytes]:
+    if "VERSION" not in files:
+        files = {**files, "VERSION": (version + "\n").encode()}
+    for req in REQUIRED:
+        if req not in files:
+            raise UpdateError(f"package is missing {req}")
+    inner = files["VERSION"].decode("utf-8").strip()
+    if parse_version(inner) != parse_version(version):
+        raise UpdateError(f"package version {inner} does not match the published version {version}")
+    return files
+
+
+def install_files(home: Path, files: dict[str, bytes]) -> str:
+    """Write verified package files to ``versions/<version>`` and make it current."""
+    version = files["VERSION"].decode("utf-8").strip()
+    target = home / "versions" / version
+    if not (target / "cleararch" / "__init__.py").is_file():
+        tmp = Path(tempfile.mkdtemp(dir=_mk(home / "versions"), prefix=f".{version}."))
+        try:
+            for rel, data in files.items():
+                dest = tmp.joinpath(*PurePosixPath(rel).parts)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(data)
+            if target.exists():
+                shutil.rmtree(target)
+            os.replace(tmp, target)
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
     set_current(home, version)
     return version
+
+
+def install_bundle(home: Path, data: bytes) -> str:
+    """Install a verified GitHub release bundle (kept for the bundle format checks in verify)."""
+    with zipfile.ZipFile(io.BytesIO(data)) as bundle:
+        version = bundle.read(f"{TOP}/VERSION").decode("utf-8").strip()
+    return install_files(home, check_files(_package_files(data, "github"), version))
+
+
+# ---------------------------------------------------------------- sources
+
+def _pypi(get: Fetch) -> dict | None:
+    try:
+        data = json.loads(get(f"https://pypi.org/pypi/{PACKAGE}/json", PYPI_HOSTS, 4 * 1024 * 1024))
+    except HTTPError as e:
+        if e.code == 404:
+            return None
+        raise UpdateError(f"PyPI HTTP {e.code}") from e
+    version = str(data["info"]["version"])
+    wheel = next((u for u in data.get("urls", []) if u.get("packagetype") == "bdist_wheel"
+                  and str(u.get("filename", "")).endswith("-py3-none-any.whl")), None)
+    if not wheel or not re.fullmatch(r"[0-9a-f]{64}", (wheel.get("digests") or {}).get("sha256", "")):
+        raise UpdateError(f"PyPI release {version} has no universal wheel with a SHA-256 digest")
+    if urlsplit(wheel["url"]).hostname not in PYPI_HOSTS:
+        raise UpdateError("PyPI wheel URL is on an unexpected host")
+    return {"source": "pypi", "version": version, "url": wheel["url"], "kind": "wheel",
+            "check": ("sha256", wheel["digests"]["sha256"])}
+
+
+def _npm(get: Fetch) -> dict | None:
+    try:
+        data = json.loads(get(f"https://registry.npmjs.org/{PACKAGE}/latest", NPM_HOSTS, 1024 * 1024))
+    except HTTPError as e:
+        if e.code == 404:
+            return None
+        raise UpdateError(f"npm HTTP {e.code}") from e
+    version = str(data["version"])
+    dist = data.get("dist") or {}
+    integrity = str(dist.get("integrity") or "")
+    if not integrity.startswith("sha512-") or urlsplit(str(dist.get("tarball", ""))).hostname not in NPM_HOSTS:
+        raise UpdateError(f"npm release {version} has no tarball with a SHA-512 integrity")
+    return {"source": "npm", "version": version, "url": dist["tarball"], "kind": "npm",
+            "check": ("sha512b64", integrity[7:])}
+
+
+def _github(repo: str, get: Fetch) -> dict | None:
+    release = latest_release(repo, get)
+    if release is None:
+        return None
+    tag = str(release["tag_name"])
+    asset = next((a for a in release.get("assets", []) if a.get("name") == ASSET), None)
+    expected = f"https://github.com/{repo}/releases/download/{quote(tag, safe='')}/{ASSET}"
+    digest = (asset or {}).get("digest") or ""
+    if not asset or asset.get("browser_download_url") != expected or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        raise UpdateError(f"release {tag} has no {ASSET} asset with a SHA-256 digest")
+    return {"source": "github", "version": tag.lstrip("v"), "url": expected, "kind": "github",
+            "check": ("sha256", digest[7:])}
+
+
+def _verified(get: Fetch, rel: dict) -> dict[str, bytes]:
+    hosts = {"pypi": PYPI_HOSTS, "npm": NPM_HOSTS, "github": DOWNLOAD_HOSTS}[rel["source"]]
+    data = get(rel["url"], hosts, MAX_BYTES)
+    algo, expected = rel["check"]
+    if algo == "sha256":
+        ok = hashlib.sha256(data).hexdigest() == expected
+    else:
+        ok = base64.b64encode(hashlib.sha512(data).digest()).decode() == expected
+    if not ok:
+        raise UpdateError(f"{rel['source']} package digest does not match the published digest")
+    return check_files(_package_files(data, rel["kind"]), rel["version"])
 
 
 def _mk(p: Path) -> Path:
@@ -294,33 +446,43 @@ def check(home: Path | None = None, *, apply: bool | None = None, force: bool = 
         state = {}
     if not force and time.time() - float(state.get("checked_at", 0)) < THROTTLE_SECONDS:
         return {**base, "status": "skipped", "latest": state.get("latest")}
-    try:
-        release = latest_release(repo, get)
-        _remember(state_path, None if release is None else release.get("tag_name"))
-        if release is None:
-            return {**base, "status": "no_release"}
-        tag = str(release["tag_name"])
-        installed = current_version(home)
-        newest_local = max([v for v in (running, installed) if v], key=parse_version)
-        if parse_version(tag) <= parse_version(newest_local):
-            return {**base, "status": "up_to_date", "latest": tag,
-                    **({"installed": installed} if installed and installed != running else {})}
-        if not apply:
-            return {**base, "status": "available", "latest": tag,
-                    "how": "run: cleararch update (installed copy) or reinstall from the release"}
-        asset = next((a for a in release.get("assets", []) if a.get("name") == ASSET), None)
-        expected = f"https://github.com/{repo}/releases/download/{quote(tag, safe='')}/{ASSET}"
-        digest = (asset or {}).get("digest") or ""
-        if not asset or asset.get("browser_download_url") != expected or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
-            raise UpdateError(f"release {tag} has no {ASSET} asset with a SHA-256 digest")
-        with _Lock(home / ".update.lock"):
-            data = get(expected, DOWNLOAD_HOSTS, MAX_BYTES)
-            verify(data, tag, digest[7:])
-            version = install_bundle(home, data)
-        return {**base, "status": "updated", "latest": tag, "installed": version,
-                "how": "restart the MCP server (or the agent) to use the new version"}
-    except (UpdateError, KeyError, TypeError, ValueError, OSError) as e:
-        return {**base, "status": "error", "error": str(e) or type(e).__name__}
+    sources = [s for s in cfg.get("sources") or SOURCES if s in SOURCES]
+    errors: list[str] = []
+    found: list[dict] = []
+    for name in sources:
+        try:
+            rel = _pypi(get) if name == "pypi" else _npm(get) if name == "npm" else _github(repo, get)
+        except (UpdateError, KeyError, TypeError, ValueError, OSError) as e:
+            errors.append(f"{name}: {e}")
+            continue
+        if rel is not None:
+            found.append(rel)
+    if not found:
+        _remember(state_path, None)
+        if errors and len(errors) == len(sources):
+            return {**base, "status": "error", "error": "; ".join(errors)}
+        return {**base, "status": "no_release", **({"errors": errors} if errors else {})}
+    latest = max(found, key=lambda r: parse_version(r["version"]))["version"]
+    _remember(state_path, latest)
+    installed = current_version(home)
+    newest_local = max([v for v in (running, installed) if v], key=parse_version)
+    if parse_version(latest) <= parse_version(newest_local):
+        return {**base, "status": "up_to_date", "latest": latest,
+                "sources": {r["source"]: r["version"] for r in found},
+                **({"installed": installed} if installed and installed != running else {})}
+    if not apply:
+        return {**base, "status": "available", "latest": latest,
+                "how": "run: cleararch update (installed copy) or pip install -U cleararch"}
+    # Prefer the source order (PyPI, npm, GitHub) among sources that have the newest version.
+    for rel in [r for r in found if parse_version(r["version"]) == parse_version(latest)]:
+        try:
+            with _Lock(home / ".update.lock"):
+                version = install_files(home, _verified(get, rel))
+            return {**base, "status": "updated", "latest": latest, "installed": version, "source": rel["source"],
+                    "how": "restart the MCP server (or the agent) to use the new version"}
+        except (UpdateError, KeyError, TypeError, ValueError, OSError) as e:
+            errors.append(f"{rel['source']}: {e}")
+    return {**base, "status": "error", "latest": latest, "error": "; ".join(errors)}
 
 
 def _remember(path: Path, latest: str | None) -> None:

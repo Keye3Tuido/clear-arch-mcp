@@ -1,2 +1,3 @@
 {"at": "2026-12-11T09:21:32", "changes": ["root: unclassified -> main", "cleararch: unclassified -> main", "cleararch-plugins: unclassified -> frameworks", "layout confirmed: layer rules now block"]}
 {"at": "2026-12-11T09:57:25", "changes": ["cleararch-domain: unclassified -> entities", "cleararch-core: entities -> usecases", "cleararch-infra: unclassified -> frameworks", "cleararch-integrations: unclassified -> frameworks"]}
+{"at": "2026-12-11T16:02:13", "changes": ["npm-bin: unclassified -> main"]}

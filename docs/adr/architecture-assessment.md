@@ -25,7 +25,7 @@ Status: maintained by cleararch. Sections 1-3 are regenerated from the code on e
 | CMP-02 | measure | info | 2 of 4 frequently co-changing file pairs cross component boundaries |
 | CMP-03 | measure | warn | 1 interfaces have 8 or more methods |
 | CMP-04 | measure | warn | release metadata: pyproject.toml |
-| CMP-05 | measure | info | 8 components; changes often span components: consider grouping by change (CCP) |
+| CMP-05 | measure | info | 9 components; changes often span components: consider grouping by change (CCP) |
 | CMP-06 | semantic | review | judged per change; see section 4 |
 | MET-01 | auto | pass | dependencies point at more stable components |
 | MET-02 | measure | info | stability and abstractness per component |
@@ -38,14 +38,14 @@ Status: maintained by cleararch. Sections 1-3 are regenerated from the code on e
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | judged per change; see section 4 |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
-| STR-01 | measure | info | 1 of 7 component names are technical rather than business terms |
+| STR-01 | measure | info | 1 of 8 component names are technical rather than business terms |
 | STR-02 | auto | pass | 0 components declare a public entry; none is bypassed |
 | STR-03 | measure | info | no build targets found; boundaries are not enforced by the build |
 | STR-04 | auto | pass | every source file belongs to a component |
 | BND-01 | measure | info | view and driver files are thin |
 | BND-02 | semantic | review | judged per change; see section 4 |
 | BND-03 | auto | pass | no SQL text in inner layers (ORM libraries are checked by DEP-05) |
-| BND-04 | measure | info | main holds 1 types and 16 branches |
+| BND-04 | measure | info | main holds 1 types and 22 branches |
 | BND-05 | measure | info | 0 partial boundaries (interface and its only implementations in one component) |
 | TST-01 | auto | pass | production code does not depend on tests |
 | TST-02 | measure | info | 3 test files exercise inner layers directly, 5 go through outer layers |
@@ -134,12 +134,12 @@ release metadata: pyproject.toml
 
 ### CMP-05
 
-8 components; changes often span components: consider grouping by change (CCP)
+9 components; changes often span components: consider grouping by change (CCP)
 
 ```json
 {
   "co_changes": 4,
-  "components": 8,
+  "components": 9,
   "cross_component_co_changes": 3,
   "files_per_component": {
     "cleararch": 4,
@@ -149,6 +149,7 @@ release metadata: pyproject.toml
     "cleararch-infra": 5,
     "cleararch-integrations": 6,
     "cleararch-plugins": 20,
+    "npm-bin": 1,
     "root": 1
   }
 }
@@ -231,12 +232,13 @@ no saved release metrics yet (saved automatically at tagged commits)
 
 ### STR-01
 
-1 of 7 component names are technical rather than business terms
+1 of 8 component names are technical rather than business terms
 
 ```json
 {
   "component_names": [
     "adapters",
+    "bin",
     "cleararch",
     "core",
     "domain",
@@ -247,7 +249,7 @@ no saved release metrics yet (saved automatically at tagged commits)
   "technical": [
     "core"
   ],
-  "technical_ratio": 0.14
+  "technical_ratio": 0.12
 }
 ```
 
@@ -257,7 +259,7 @@ no saved release metrics yet (saved automatically at tagged commits)
 
 ```json
 {
-  "components": 8,
+  "components": 9,
   "components_with_public_entry": []
 }
 ```
@@ -278,12 +280,12 @@ view and driver files are thin
 
 ### BND-04
 
-main holds 1 types and 16 branches
+main holds 1 types and 22 branches
 
 ```json
 {
-  "branches": 16,
-  "main_files": 5,
+  "branches": 22,
+  "main_files": 6,
   "types": 1
 }
 ```
@@ -315,8 +317,8 @@ main holds 1 types and 16 branches
   "tests_using_internals": 0
 }
 ```
-- tests/test_autoconfig.py: depends on 9 production files
 - tests/test_core.py: depends on 8 production files
+- tests/test_autoconfig.py: depends on 9 production files
 
 ### TST-05
 
@@ -378,6 +380,7 @@ external libraries per layer; inner layers use 17
     "_java",
     "_jsfamily",
     "ast",
+    "base64",
     "dataclasses",
     "datetime",
     "fnmatch",
@@ -394,18 +397,19 @@ external libraries per layer; inner layers use 17
     "stat",
     "subprocess",
     "sys",
+    "tarfile",
     "tempfile",
     "threading",
     "time",
     "tokenize",
     "typing",
-    "urllib",
-    "venv",
-    "zipfile"
+    "urllib"
   ],
   "main": [
     "__future__",
+    "child_process",
     "json",
+    "path",
     "pathlib",
     "sys"
   ],
@@ -479,7 +483,7 @@ decoupling mode: source-level (one deployable)
 ```json
 {
   "build_targets": 0,
-  "components": 8,
+  "components": 9,
   "decoupling_mode": "source-level (one deployable)"
 }
 ```

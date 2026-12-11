@@ -40,6 +40,8 @@ def fake_github(tag: str | None, data: bytes = b"", digest: str | None = None):
 
     def get(url, allowed, limit):
         calls.append(url)
+        if "pypi.org/pypi/" in url or "registry.npmjs.org/" in url:
+            raise HTTPError(url, 404, "Not Found", {}, None)  # not published there
         if "api.github.com" in url:
             if tag is None:
                 raise HTTPError(url, 404, "Not Found", {}, None)
@@ -80,7 +82,7 @@ class UpdateCheckTest(HomeCase):
 
     def test_source_checkout_only_reports(self):
         r = updates.check(self.home, force=True, get=fake_github("v9.0.0", bundle("9.0.0")))
-        self.assertEqual((r["status"], r["latest"]), ("available", "v9.0.0"))
+        self.assertEqual((r["status"], r["latest"]), ("available", "9.0.0"))
         self.assertFalse((self.home / "versions").exists())
 
     def test_installs_and_switches_current(self):
@@ -116,6 +118,98 @@ class UpdateCheckTest(HomeCase):
             raise OSError("offline")
         r = updates.check(self.home, force=True, get=boom)
         self.assertEqual(r["status"], "error")
+
+
+def wheel(version: str) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for p in (REPO / "cleararch").rglob("*.py"):
+            if "__pycache__" not in p.parts:
+                text = p.read_text()
+                if p.name == "version.py" and p.parent.name == "domain":
+                    text = text.replace(cleararch.__version__, version)
+                z.writestr(p.relative_to(REPO).as_posix(), text)
+        z.writestr(f"cleararch-{version}.dist-info/METADATA", "Name: cleararch\n")
+    return buf.getvalue()
+
+
+def npm_tgz(version: str) -> bytes:
+    import tarfile
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, data in [("package/package.json", json.dumps({"name": "cleararch", "version": version}).encode()),
+                           ("package/VERSION", (version + "\n").encode())]:
+            info = tarfile.TarInfo(name); info.size = len(data); tar.addfile(info, io.BytesIO(data))
+        for p in (REPO / "cleararch").rglob("*.py"):
+            if "__pycache__" not in p.parts:
+                data = p.read_bytes()
+                if p.name == "version.py" and p.parent.name == "domain":
+                    data = data.replace(cleararch.__version__.encode(), version.encode())
+                info = tarfile.TarInfo("package/" + p.relative_to(REPO).as_posix()); info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def registries(pypi: str | None = None, npm: str | None = None, github: str | None = None, bad: set = frozenset()):
+    import base64
+    w = wheel(pypi) if pypi else b""
+    n = npm_tgz(npm) if npm else b""
+    g = bundle(github) if github else b""
+    calls = []
+
+    def get(url, allowed, limit):
+        calls.append(url)
+        if url == "https://pypi.org/pypi/cleararch/json":
+            if not pypi:
+                raise HTTPError(url, 404, "Not Found", {}, None)
+            sha = "0" * 64 if "pypi" in bad else hashlib.sha256(w).hexdigest()
+            return json.dumps({"info": {"version": pypi}, "urls": [{
+                "packagetype": "bdist_wheel", "filename": f"cleararch-{pypi}-py3-none-any.whl",
+                "url": "https://files.pythonhosted.org/x.whl", "digests": {"sha256": sha}}]}).encode()
+        if url == "https://files.pythonhosted.org/x.whl":
+            return w
+        if url == "https://registry.npmjs.org/cleararch/latest":
+            if not npm:
+                raise HTTPError(url, 404, "Not Found", {}, None)
+            integ = "sha512-" + ("A" * 86 + "==" if "npm" in bad else base64.b64encode(hashlib.sha512(n).digest()).decode())
+            return json.dumps({"version": npm, "dist": {"tarball": "https://registry.npmjs.org/cleararch/-/x.tgz",
+                                                       "integrity": integ}}).encode()
+        if url == "https://registry.npmjs.org/cleararch/-/x.tgz":
+            return n
+        if not github:
+            raise HTTPError(url, 404, "Not Found", {}, None)
+        return fake_github("v" + github, g)(url, allowed, limit)
+    get.calls = calls
+    return get
+
+
+class SourceOrderTest(HomeCase):
+    def test_pypi_first(self):
+        get = registries(pypi="9.0.0", npm="9.0.0", github="9.0.0")
+        r = updates.check(self.home, force=True, apply=True, get=get)
+        self.assertEqual((r["status"], r["source"], r["installed"]), ("updated", "pypi", "9.0.0"))
+        self.assertTrue((self.home / "versions/9.0.0/cleararch/core/service.py").is_file())
+        self.assertNotIn("https://registry.npmjs.org/cleararch/-/x.tgz", get.calls)
+
+    def test_falls_back_to_npm_then_github_on_bad_digest(self):
+        r = updates.check(self.home, force=True, apply=True, get=registries(pypi="9.0.0", npm="9.0.0", bad={"pypi"}))
+        self.assertEqual((r["status"], r["source"]), ("updated", "npm"))
+        r = updates.check(Path(self._tmp.name) / "h2", force=True, apply=True,
+                          get=registries(pypi="9.0.0", npm="9.0.0", github="9.0.0", bad={"pypi", "npm"}))
+        self.assertEqual((r["status"], r["source"]), ("updated", "github"))
+
+    def test_newest_source_wins(self):
+        r = updates.check(self.home, force=True, apply=True, get=registries(pypi="9.0.0", github="9.1.0"))
+        self.assertEqual((r["source"], r["installed"]), ("github", "9.1.0"))
+
+    def test_npm_tarball_with_link_is_rejected(self):
+        import tarfile
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            info = tarfile.TarInfo("package/cleararch/evil"); info.type = tarfile.SYMTYPE; info.linkname = "/etc/passwd"
+            tar.addfile(info)
+        with self.assertRaises(updates.UpdateError):
+            updates._package_files(buf.getvalue(), "npm")
 
 
 class ClientConfigTest(HomeCase):

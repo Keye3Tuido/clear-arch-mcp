@@ -8,7 +8,7 @@
 - **语言插件化**：核心不认识任何语言，各语言通过子进程和 JSON 协议提供依赖图。
 - **核心零依赖**：只用 Python 3.10+ 标准库。MCP 服务是可选功能。
 
-> 当前状态：0.4.0 预览版，通过 GitHub Releases 发布，尚未发布到 PyPI。核心、CLI、pre-commit hook、MCP 服务以及 C、C++、Python、Java、JavaScript、TypeScript 六个内置语言插件已实现并有测试。其他语言可按[插件协议](docs/plugins.md)自行编写。项目里没有 `arch.yml` 时，cleararch 在第一次被调用时自动扫描并生成，之后随源码目录自动维护，不需要手动执行任何命令。
+> 当前状态：0.4.1 预览版，通过 GitHub Releases、PyPI 和 npm 发布。核心、CLI、pre-commit hook、MCP 服务以及 C、C++、Python、Java、JavaScript、TypeScript 六个内置语言插件已实现并有测试。其他语言可按[插件协议](docs/plugins.md)自行编写。项目里没有 `arch.yml` 时，cleararch 在第一次被调用时自动扫描并生成，之后随源码目录自动维护，不需要手动执行任何命令。
 
 ## 安装
 
@@ -17,6 +17,16 @@
 ```bash
 git clone https://github.com/Keye3Tuido/clear-arch-mcp.git
 python3 clear-arch-mcp/install.py
+```
+
+也可以从 PyPI 或 npm 安装（需要 Python 3.10+），再运行 `cleararch install` 登记到 agent：
+
+```bash
+pip install 'cleararch[mcp]' && cleararch install
+```
+
+```bash
+npx cleararch install
 ```
 
 详见 [docs/clients.md](docs/clients.md)。也可以作为普通 Python 包从源码安装：

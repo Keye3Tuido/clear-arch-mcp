@@ -36,15 +36,22 @@ python3 install.py          # 在源码目录或解压后的发布包中运行
 
 ## 自动更新
 
-- MCP 服务每次启动（即 agent 开启会话）时，在后台查询 GitHub Releases 的最新版本，不阻塞工具调用。10 分钟内重复启动不再查询。
-- 发现新版时下载发布包 `cleararch.zip`，校验 GitHub 公布的 SHA-256、包内路径和版本号，解压到 `versions/<版本>/`，再原子切换 `current.json`。
-- 当前会话继续使用旧版；`arch_check` 和 `arch_context` 的输出会提示“已安装新版，重启 MCP 服务后生效”。下次 agent 启动服务时，启动器自动加载新版，客户端配置不需要改动。
-- 从源码目录运行时不会改动代码，只提示有新版。
+- MCP 服务每次启动（即 agent 开启会话）时，在后台按 **PyPI → npm → GitHub Releases** 的顺序查询最新版本，不阻塞工具调用。10 分钟内重复启动不再查询。
+- 取各渠道中最新的版本；同一版本优先从 PyPI 下载，失败（网络、校验）时依次换 npm、GitHub。
+- 每个渠道都校验官方公布的摘要：PyPI wheel 的 SHA-256、npm 的 `integrity`（SHA-512）、GitHub 资产的 SHA-256；再检查包内路径、必需文件和版本号，拒绝链接和越界路径。
+- 校验通过后解压到 `versions/<版本>/`，原子切换 `current.json`。当前会话继续用旧版，下次启动生效，客户端配置不用改。
+- 从源码目录或 pip 安装的副本运行时不改动代码，只提示有新版。
 - `cleararch update` 立即检查并安装，`cleararch update --check-only` 只检查。
-- 关闭：设置环境变量 `CLEARARCH_NO_UPDATE=1`，或在 `<home>/updates.json` 中写 `{"auto": false}`（只提示不安装）或 `{"repository": null}`（不检查）。
-- GitHub 匿名请求受频率限制；被限流时，如本机已登录 `gh`，会改用 `gh api` 查询。
+- 关闭：环境变量 `CLEARARCH_NO_UPDATE=1`；或在 `<home>/updates.json` 中写 `{"auto": false}`（只提示）、`{"sources": ["github"]}`（只用指定渠道）。
 
 ## 发布新版（维护者）
 
-1. 修改 `cleararch/domain/version.py` 的 `__version__` 和 `pyproject.toml` 的 `version`。
-2. 推送标签 `v<版本>`。`.github/workflows/release.yml` 运行测试、用 `scripts/build_release.py` 打包并创建 Release，附带 `cleararch.zip`。
+日常只需要改 GitHub 上的代码：
+
+1. 修改 `cleararch/domain/version.py` 的 `__version__` 和 `pyproject.toml` 的 `version`，提交并推送。
+2. 推送标签 `v<版本>`。`.github/workflows/release.yml` 运行测试，打包后同时发布到 GitHub Releases、PyPI（`cleararch`）和 npm（`cleararch`）。
+
+PyPI 和 npm 用可信发布（OIDC），仓库里不存放令牌。首次发布前需要在两个网站各配置一次：
+
+- PyPI：在 <https://pypi.org/manage/account/publishing/> 添加待定发布者，项目名 `cleararch`，仓库 `Keye3Tuido/clear-arch-mcp`，工作流 `release.yml`，环境 `pypi`。
+- npm：注册账号后首次手动发布一次（未配置前，发布流程会跳过 npm），然后在仓库设置中把变量 `NPM_PUBLISH` 设为 `true`。具体是：首次手动发布一次（`npm publish dist/npm --access public`，需先 `npm login`），然后在 npm 的包设置页添加可信发布者，仓库同上，工作流 `release.yml`，环境 `npm`。

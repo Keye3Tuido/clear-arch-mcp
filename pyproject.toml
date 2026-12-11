@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cleararch"
-version = "0.4.0"
+version = "0.4.1"
 description = "Language-neutral architecture rule checker for AI-assisted coding"
 readme = "README.md"
 license = "MIT"
@@ -12,6 +12,10 @@ license-files = ["LICENSE"]
 authors = [{ name = "Keye3Tuido" }]
 requires-python = ">=3.10"
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/Keye3Tuido/clear-arch-mcp"
+Issues = "https://github.com/Keye3Tuido/clear-arch-mcp/issues"
 
 [project.optional-dependencies]
 mcp = ["mcp==2.3.0"]

@@ -22,7 +22,7 @@ Status: maintained by cleararch. Sections 1-3 are regenerated from the code on e
 | DEP-10 | auto | pass | no framework base classes or annotations inside |
 | DEP-11 | semantic | review | judged per change; see section 4 |
 | CMP-01 | semantic | review | judged per change; see section 4 |
-| CMP-02 | measure | info | 2 of 4 frequently co-changing file pairs cross component boundaries |
+| CMP-02 | measure | info | 2 of 7 frequently co-changing file pairs cross component boundaries |
 | CMP-03 | measure | warn | 1 interfaces have 8 or more methods |
 | CMP-04 | measure | warn | release metadata: pyproject.toml |
 | CMP-05 | measure | info | 9 components; changes often span components: consider grouping by change (CCP) |
@@ -45,7 +45,7 @@ Status: maintained by cleararch. Sections 1-3 are regenerated from the code on e
 | BND-01 | measure | info | view and driver files are thin |
 | BND-02 | semantic | review | judged per change; see section 4 |
 | BND-03 | auto | pass | no SQL text in inner layers (ORM libraries are checked by DEP-05) |
-| BND-04 | measure | info | main holds 1 types and 22 branches |
+| BND-04 | measure | info | main holds 1 types and 21 branches |
 | BND-05 | measure | info | 0 partial boundaries (interface and its only implementations in one component) |
 | TST-01 | auto | pass | production code does not depend on tests |
 | TST-02 | measure | info | 3 test files exercise inner layers directly, 5 go through outer layers |
@@ -90,13 +90,13 @@ inner layers depend on abstractions or entities
 
 ### CMP-02
 
-2 of 4 frequently co-changing file pairs cross component boundaries
+2 of 7 frequently co-changing file pairs cross component boundaries
 
 ```json
 {
-  "co_changing_pairs": 4,
+  "co_changing_pairs": 7,
   "pairs_across_components": 2,
-  "pairs_within_components": 2,
+  "pairs_within_components": 5,
   "window_days": 90
 }
 ```
@@ -138,9 +138,9 @@ release metadata: pyproject.toml
 
 ```json
 {
-  "co_changes": 4,
+  "co_changes": 7,
   "components": 9,
-  "cross_component_co_changes": 3,
+  "cross_component_co_changes": 5,
   "files_per_component": {
     "cleararch": 4,
     "cleararch-adapters": 3,
@@ -280,11 +280,11 @@ view and driver files are thin
 
 ### BND-04
 
-main holds 1 types and 22 branches
+main holds 1 types and 21 branches
 
 ```json
 {
-  "branches": 22,
+  "branches": 21,
   "main_files": 6,
   "types": 1
 }
@@ -444,8 +444,11 @@ change rate per component (boundaries belong between different rates)
     "cleararch": 3,
     "cleararch-adapters": 3,
     "cleararch-core": 2,
+    "cleararch-domain": 1,
+    "cleararch-integrations": 1,
     "cleararch-plugins": 1,
-    "root": 3
+    "npm-bin": 1,
+    "root": 4
   },
   "window_days": 90
 }
@@ -490,4 +493,4 @@ decoupling mode: source-level (one deployable)
 
 ## 4. Recorded decisions
 
-None yet. Agents record conclusions for review items with arch_record_decision.
+- **CMP-03** (2026-12-11, agent): This change only extended integrations/updates.py with PyPI and npm sources; no new interface or module-level state was added, and the wide Vcs port and the global _ports registry are unchanged. Reason: The update sources live in the frameworks layer and talk to the network directly; they are not used by core, so they do not belong in a port.

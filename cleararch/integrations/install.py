@@ -112,9 +112,14 @@ def prepare_python(home: Path, python: str | None) -> str:
         return python
     vdir = home / "venv"
     vpy = vdir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if not vpy.exists() and _has_mcp(sys.executable):
+        return sys.executable  # e.g. installed with pip install 'cleararch[mcp]': no second copy of the SDK
     if not vpy.exists():
+        print(f"Creating a private Python environment for the MCP SDK in {vdir} (one-time, needs network)...",
+              file=sys.stderr, flush=True)
         venv.EnvBuilder(with_pip=True, clear=False).create(vdir)
     if not _has_mcp(str(vpy)):
+        print(f"Installing {MCP_REQUIREMENT} (one-time)...", file=sys.stderr, flush=True)
         proc = subprocess.run([str(vpy), "-m", "pip", "install", "--disable-pip-version-check", "-q", MCP_REQUIREMENT],
                               capture_output=True, text=True, timeout=600)
         if proc.returncode != 0:

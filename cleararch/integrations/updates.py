@@ -309,7 +309,25 @@ def install_files(home: Path, files: dict[str, bytes]) -> str:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
     set_current(home, version)
+    prune(home, keep=2)
     return version
+
+
+def prune(home: Path, keep: int = 2) -> list[str]:
+    """Remove old version directories, keeping the current one and the newest ``keep``."""
+    vdir = home / "versions"
+    cur = current_version(home)
+    try:
+        names = [p.name for p in vdir.iterdir() if p.is_dir() and not p.name.startswith(".")]
+        names.sort(key=lambda n: parse_version(n) if _VERSION.fullmatch(n) else (0,))
+    except (OSError, UpdateError):
+        return []
+    removed = []
+    for n in names[:-keep] if len(names) > keep else []:
+        if n != cur:
+            shutil.rmtree(vdir / n, ignore_errors=True)
+            removed.append(n)
+    return removed
 
 
 def install_bundle(home: Path, data: bytes) -> str:
@@ -469,9 +487,10 @@ def check(home: Path | None = None, *, apply: bool | None = None, force: bool = 
     if parse_version(latest) <= parse_version(newest_local):
         return {**base, "status": "up_to_date", "latest": latest,
                 "sources": {r["source"]: r["version"] for r in found},
+                **({"errors": errors} if errors else {}),
                 **({"installed": installed} if installed and installed != running else {})}
     if not apply:
-        return {**base, "status": "available", "latest": latest,
+        return {**base, "status": "available", "latest": latest, **({"errors": errors} if errors else {}),
                 "how": "run: cleararch update (installed copy) or pip install -U cleararch"}
     # Prefer the source order (PyPI, npm, GitHub) among sources that have the newest version.
     for rel in [r for r in found if parse_version(r["version"]) == parse_version(latest)]:

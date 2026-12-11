@@ -212,6 +212,27 @@ class SourceOrderTest(HomeCase):
             updates._package_files(buf.getvalue(), "npm")
 
 
+class BehaviourTest(HomeCase):
+    def test_failed_source_is_reported_even_when_up_to_date(self):
+        def get(url, allowed, limit):
+            if "api.github.com" in url:
+                raise OSError("rate limited")
+            return registries(pypi=cleararch.__version__)(url, allowed, limit)
+        r = updates.check(self.home, force=True, get=get)
+        self.assertEqual(r["status"], "up_to_date")
+        self.assertTrue(any(e.startswith("github:") for e in r["errors"]), r)
+
+    def test_old_versions_are_pruned(self):
+        for v in ("9.0.0", "9.1.0", "9.2.0"):
+            updates.check(self.home, force=True, apply=True, get=registries(pypi=v))
+        self.assertEqual(sorted(p.name for p in (self.home / "versions").iterdir()), ["9.1.0", "9.2.0"])
+
+    def test_install_reuses_python_with_mcp(self):
+        with mock.patch.object(install, "_has_mcp", return_value=True):
+            self.assertEqual(install.prepare_python(self.home, None), sys.executable)
+        self.assertFalse((self.home / "venv").exists())
+
+
 class ClientConfigTest(HomeCase):
     LAUNCHER = "/x/cleararch-launcher.py"
 

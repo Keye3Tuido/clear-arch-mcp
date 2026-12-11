@@ -15,7 +15,7 @@ from unittest import mock
 from urllib.error import HTTPError
 
 import cleararch
-from cleararch.adapters import clients, install, updates
+from cleararch.integrations import clients, install, updates
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -27,7 +27,7 @@ def bundle(version: str, extra: dict | None = None) -> bytes:
         for p in (REPO / "cleararch").rglob("*.py"):
             if "__pycache__" not in p.parts:
                 text = p.read_text()
-                if p.name == "__init__.py" and p.parent.name == "cleararch":
+                if p.name == "version.py" and p.parent.name == "domain":
                     text = text.replace(cleararch.__version__, version)
                 z.writestr(f"cleararch/{p.relative_to(REPO).as_posix()}", text)
         for name, data in (extra or {}).items():

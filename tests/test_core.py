@@ -10,9 +10,10 @@ import textwrap
 import unittest
 from pathlib import Path
 
-from cleararch.core import baseline, config, metrics, rules, service
-from cleararch.core.model import Dep, Graph, Symbol
-from cleararch.core.yamlsubset import YamlError, loads
+from cleararch.core import baseline, configstore, service
+from cleararch.domain import config, metrics, rules
+from cleararch.domain.model import Dep, Graph, Symbol
+from cleararch.domain.yamlsubset import YamlError, loads
 
 FIXTURE_PLUGINS = Path(__file__).parent / "fixtures" / "plugins"
 

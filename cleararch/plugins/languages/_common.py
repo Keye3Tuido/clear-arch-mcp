@@ -233,3 +233,23 @@ def inner_layer_files(req: dict, files: list[str]) -> list[str]:
         if comp and comp["layer"] in inner:
             out.append(f)
     return out
+
+
+# ---------------------------------------------------------------- facts shared by plugins
+
+import re as _re
+
+BRANCH = _re.compile(r"\b(?:if|elif|for|while|case|catch|except|switch)\b|\?\s*[^:?\s]")
+# SQL keywords in upper case at the start of a string literal; prose such as
+# "please select one from the menu" is not matched.
+SQL = _re.compile(r"""(["'`])\s*(?:SELECT\s+(?:\*|DISTINCT\b|[\w.,\s]+?)\s+FROM\s+\w|INSERT\s+INTO\s+\w|"""
+                  r"""UPDATE\s+\w+\s+SET\s+\w|DELETE\s+FROM\s+\w|CREATE\s+TABLE\s+\w)""")
+
+
+def generic_facts(f: str, code_no_comments: str, code_with_strings: str) -> list[dict]:
+    """Branch count (BND-01, BND-04) and SQL text (BND-03) for one file."""
+    out = [{"file": f, "line": 0, "kind": "branches", "detail": len(BRANCH.findall(code_no_comments))}]
+    for m in SQL.finditer(code_with_strings):
+        out.append({"file": f, "line": line_of(code_with_strings, m.start()), "kind": "sql",
+                    "detail": m.group(0)[:60]})
+    return out

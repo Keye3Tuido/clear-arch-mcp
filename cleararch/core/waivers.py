@@ -13,8 +13,8 @@ import re
 import tempfile
 from pathlib import Path, PurePosixPath
 
-from . import config as _config
-from .yamlsubset import YamlError, loads
+from cleararch.domain import config as _config
+from cleararch.domain.yamlsubset import YamlError, loads
 
 REQUESTS_DIR = Path(".cleararch") / "requests"
 _RULE = re.compile(r"[A-Z]{3}-[0-9]{2}$")

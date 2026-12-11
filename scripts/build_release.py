@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def version() -> str:
-    text = (ROOT / "cleararch" / "__init__.py").read_text(encoding="utf-8")
+    text = (ROOT / "cleararch" / "domain" / "version.py").read_text(encoding="utf-8")
     return re.search(r'__version__ = "([^"]+)"', text).group(1)
 
 
@@ -41,7 +41,7 @@ def main() -> int:
     args = ap.parse_args()
     v = version()
     if args.tag and args.tag.lstrip("v") != v:
-        print(f"tag {args.tag} does not match cleararch.__version__ {v}", file=sys.stderr)
+        print(f"tag {args.tag} does not match cleararch version {v}", file=sys.stderr)
         return 1
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)

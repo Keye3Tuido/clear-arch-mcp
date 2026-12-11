@@ -16,16 +16,15 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from .model import Dep, External, Graph, Symbol, Use, Violation
-from .yamlsubset import YamlError, loads
+from cleararch.domain.model import Dep, External, Graph, Symbol, Use, Violation
+from cleararch.domain.yamlsubset import YamlError, loads
 
 API_VERSION = 1
 DEFAULT_TIMEOUT = 60
 PLUGIN_PATH_ENV = "CLEARARCH_PLUGIN_PATH"
 
 
-class PluginError(RuntimeError):
-    pass
+from cleararch.core.ports import PluginError  # noqa: E402  (the port's error type)
 
 
 @dataclass(frozen=True)
@@ -171,7 +170,12 @@ def parse_graph(root: Path, data: Any) -> Graph:
                           int(d.get("line", 0)), str(d.get("kind", "import"))))
     for s in data.get("symbols", []):
         g.symbols.append(Symbol(_rel(root, s.get("file"), "symbols[].file"), str(s.get("name", "")),
-                                bool(s.get("abstract", False))))
+                                bool(s.get("abstract", False)), int(s.get("methods", 0) or 0),
+                                int(s.get("line", 0) or 0)))
+    for fct in data.get("facts", []):
+        if isinstance(fct, dict) and fct.get("kind"):
+            g.facts.append({"file": _rel(root, fct.get("file"), "facts[].file"), "line": int(fct.get("line", 0)),
+                            "kind": str(fct["kind"]), "detail": fct.get("detail")})
     for u in data.get("uses", []):
         ext = u.get("external") or []
         if not isinstance(ext, list):

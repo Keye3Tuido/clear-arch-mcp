@@ -26,6 +26,9 @@ TYPE = re.compile(r"((?:\b(?:public|protected|private|abstract|final|sealed|non-
                   r"\b(class|interface|enum|record|@interface)\s+([A-Za-z_]\w*)")
 FQN = re.compile(r"(?<![\w.])((?:[a-z_][\w]*\.)+)([A-Z]\w*)")
 LIB_ROOTS = ("java.", "javax.", "jakarta.", "org.", "com.", "io.", "net.", "android.", "kotlin.")
+METHOD = re.compile(r"(?:public|protected)\s+(?:static\s+|final\s+|abstract\s+|synchronized\s+|default\s+)*"
+                    r"(?:<[^>]*>\s*)?([\w.<>\[\],? ]+?)\s+(\w+)\s*\(([^)]*)\)")
+MUTABLE_STATIC = re.compile(r"\bstatic\s+(?!final\b)(?:[\w.<>\[\],? ]+?)\s+(\w+)\s*[=;]")
 INSTANCEOF = re.compile(r"\binstanceof\s+([A-Z]\w*)")
 
 
@@ -154,7 +157,21 @@ def extract(root: Path, files: list[str], _req: dict) -> dict:
                 continue
             mods, kind, name = m.group(1), m.group(2), m.group(3)
             abstract = kind in ("interface", "@interface") or re.search(r"\babstract\b", mods) is not None
-            out["symbols"].append({"file": f, "name": name, "abstract": abstract})
+            brace = code.find("{", m.end())
+            body = code[brace:C.matching_brace(code, brace)] if brace >= 0 else ""
+            methods = len(re.findall(r"\w\s*\([^;{)]*\)\s*(?:throws[^;{]+)?[;{]", body)) if body else 0
+            out["symbols"].append({"file": f, "name": name, "abstract": abstract, "methods": methods,
+                                   "line": C.line_of(code, m.start())})
+        facts = out.setdefault("facts", [])
+        for m in METHOD.finditer(code):
+            types = re.findall(r"\b[A-Z]\w*", m.group(1) + " " + m.group(3))
+            if types:
+                facts.append({"file": f, "line": C.line_of(code, m.start()), "kind": "signature",
+                              "detail": {"name": m.group(2), "types": sorted(set(types))}})
+        for m in MUTABLE_STATIC.finditer(code):
+            facts.append({"file": f, "line": C.line_of(code, m.start()), "kind": "mutable_state",
+                          "detail": f"static field {m.group(1)}"})
+        facts += C.generic_facts(f, code, C.strip_c_like(C.read_text(root / f), keep_strings=True))
     return out
 
 

@@ -46,5 +46,5 @@ python3 install.py          # 在源码目录或解压后的发布包中运行
 
 ## 发布新版（维护者）
 
-1. 修改 `cleararch/__init__.py` 的 `__version__`。
+1. 修改 `cleararch/domain/version.py` 的 `__version__` 和 `pyproject.toml` 的 `version`。
 2. 推送标签 `v<版本>`。`.github/workflows/release.yml` 运行测试、用 `scripts/build_release.py` 打包并创建 Release，附带 `cleararch.zip`。

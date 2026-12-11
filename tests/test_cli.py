@@ -8,7 +8,8 @@ import sys
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from cleararch.adapters import cli, setup
+from cleararch.adapters import cli
+from cleararch.integrations import setup
 from tests.test_core import ARCH_YML, ProjectCase, git, write
 
 REPO = Path(__file__).resolve().parent.parent

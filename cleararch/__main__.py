@@ -1,5 +1,5 @@
 import sys
 
-from cleararch.adapters.cli import main
+from cleararch.commands import main
 
 sys.exit(main())

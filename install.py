@@ -8,6 +8,6 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from cleararch.adapters.cli import main  # noqa: E402
+from cleararch.commands import main  # noqa: E402
 
 sys.exit(main(["install", *sys.argv[1:]]))

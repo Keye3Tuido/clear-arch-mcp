@@ -24,8 +24,19 @@ def check(result: dict, fmt: str) -> str:
         lines += [violation_line(v) for v in result["blocking"]]
         lines += ["warning: " + violation_line(v) for v in result["warnings"]]
         lines += [f"note: {n}" for n in result.get("notes", [])]
-        if result["blocking"] and result["self_review"]:
-            lines.append("self-review after fixing: " + ", ".join(result["self_review"]))
+        a = (result.get("standard") or {}).get("assessment") or {}
+        if a.get("overview"):
+            ov = a["overview"]
+            lines.append("rules: " + ", ".join(f"{k} {v}" for k, v in ov["by_status"].items())
+                         + (f"; failed: {', '.join(ov['failed'])}" if ov["failed"] else ""))
+            for r in a.get("rules", []):
+                if r["status"] == "fail":
+                    lines.append(f"rule {r['id']} failed: {r['summary']}")
+            for item in a.get("review", [])[:12]:
+                lines.append(f"review {item['rule']}: {item['ask']}")
+            if a.get("review"):
+                lines.append("record each review conclusion with arch_record_decision (it goes into the ADR"
+                             + (f" {a['adr']}" if a.get("adr") else "") + ")")
         return "\n".join(lines)
     for title, key in (("Blocking", "blocking"), ("Warnings", "warnings")):
         if result[key]:

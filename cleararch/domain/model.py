@@ -25,6 +25,8 @@ class Symbol:
     file: str
     name: str
     abstract: bool = False
+    methods: int = 0   # number of methods or member functions, when the plugin knows it
+    line: int = 0
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,10 @@ class Graph:
     external: list[External] = field(default_factory=list)
     uses: list[Use] = field(default_factory=list)
     notes: list[dict] = field(default_factory=list)  # {"file", "line", "message"} from plugins
+    # Structural facts for rule assessment: {"file", "line", "kind", "detail"}. Kinds:
+    # signature (detail: {"name", "types"}), mutable_state, branches (detail: count),
+    # sql, type_switch.
+    facts: list[dict] = field(default_factory=list)
 
     def merge(self, other: "Graph") -> None:
         self.files |= other.files
@@ -65,6 +71,7 @@ class Graph:
         self.external.extend(other.external)
         self.uses.extend(other.uses)
         self.notes.extend(other.notes)
+        self.facts.extend(other.facts)
 
 
 @dataclass(frozen=True)

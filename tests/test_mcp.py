@@ -12,7 +12,8 @@ import sys
 import unittest
 from pathlib import Path
 
-from cleararch.core import config, service, waivers
+from cleararch.core import configstore, service, waivers
+from cleararch.domain import config
 from tests.test_core import ProjectCase, write
 
 REPO = Path(__file__).resolve().parent.parent
@@ -20,13 +21,13 @@ REPO = Path(__file__).resolve().parent.parent
 try:
     from mcp import Client, StdioServerParameters
 
-    from cleararch.adapters import mcp_server
+    from cleararch.integrations import mcp_server
     HAVE_MCP = True
 except ImportError:
     HAVE_MCP = False
 
 TOOLS = {"arch_context", "arch_can_depend", "arch_check", "arch_metrics", "arch_rule", "arch_request_exception",
-         "arch_layout"}
+         "arch_layout", "arch_record_decision"}
 
 
 class PackagedRulesTest(unittest.TestCase):
@@ -52,7 +53,7 @@ class WaiverTest(ProjectCase):
         self.assertEqual(len(waivers.pending(self.root)), 1)
         before = (self.root / "arch.yml").read_text()
         waivers.approve(self.root, r["id"], "Alex", self.TODAY)
-        cfg = config.load(self.root)
+        cfg = configstore.load(self.root)
         self.assertEqual([(e.rule, e.path, e.owner) for e in cfg.exceptions],
                          [("DEP-01", "src/core/entities/order.toy", "Alex")])
         self.assertTrue((self.root / "arch.yml").read_text().startswith(before))
@@ -70,13 +71,13 @@ class WaiverTest(ProjectCase):
         r = waivers.request(self.root, "DEP-01", "src/main", "temporary shortcut for the demo",
                             "2027-01-31", self.TODAY)
         waivers.approve(self.root, r["id"], "Sam", self.TODAY)
-        self.assertEqual([e.rule for e in config.load(self.root).exceptions], ["DEP-05", "DEP-01"])
+        self.assertEqual([e.rule for e in configstore.load(self.root).exceptions], ["DEP-05", "DEP-01"])
 
     def test_quoting_survives_round_trip(self):
         reason = 'needs "quotes", colons: and # hashes'
         r = waivers.request(self.root, "DEP-01", "src/main", reason, "2027-01-31", self.TODAY)
         waivers.approve(self.root, r["id"], "Li: ops", self.TODAY)
-        e = config.load(self.root).exceptions[0]
+        e = configstore.load(self.root).exceptions[0]
         self.assertEqual((e.reason, e.owner), (reason, "Li: ops"))
 
     def test_rejects_bad_input(self):
@@ -94,7 +95,7 @@ class WaiverTest(ProjectCase):
     def test_reject(self):
         r = waivers.request(self.root, "DEP-01", "src/main", "a good long reason", "2027-01-01", self.TODAY)
         waivers.reject(self.root, r["id"], "Kim")
-        self.assertEqual(config.load(self.root).exceptions, [])
+        self.assertEqual(configstore.load(self.root).exceptions, [])
         self.assertEqual(waivers.pending(self.root), [])
 
 
@@ -196,4 +197,4 @@ class CliExceptionTest(ProjectCase):
         self.assertEqual(run("approve", r["id"]).returncode, 2)  # --owner missing
         ok = run("approve", r["id"], "--owner", "Pat")
         self.assertEqual(ok.returncode, 0, ok.stderr)
-        self.assertEqual(config.load(self.root).exceptions[0].owner, "Pat")
+        self.assertEqual(configstore.load(self.root).exceptions[0].owner, "Pat")

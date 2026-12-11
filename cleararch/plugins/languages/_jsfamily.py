@@ -41,6 +41,9 @@ EXTENDS = re.compile(r"\bclass\s+[\w$]*\s*(?:<[^>{]*>)?\s*extends\s+([A-Za-z_$][
 DECORATOR = re.compile(r"(?<![\w$.@])@([A-Za-z_$][\w$]*)(?:\s*\.\s*([A-Za-z_$][\w$]*))?")
 REFERENCE = re.compile(r"^[ \t]*///[ \t]*<reference[ \t]+path[ \t]*=[ \t]*(['\"])([^'\"]+)\1", re.M)
 TYPE = re.compile(r"^[ \t]*(?:export\s+)?(?:default\s+)?(?:declare\s+)?(abstract\s+)?(class|interface)\s+([A-Za-z_$][\w$]*)", re.M)
+EXPORTED_FN = re.compile(r"^[ \t]*export\s+(?:async\s+)?(?:function\s+(\w+)\s*(?:<[^>]*>)?\s*\(([^)]*)\)\s*(?::\s*([^{=]+))?"
+                         r"|const\s+(\w+)\s*=\s*(?:async\s*)?\(([^)]*)\)\s*(?::\s*([^=]+))?=>)", re.M)
+MUTABLE_TOP = re.compile(r"^(?:export\s+)?let\s+(\w+)|^(?:export\s+)?(?:const|var)\s+(\w+)\s*(?::[^=]+)?=\s*(?:\[|\{|new\s+Map|new\s+Set)", re.M)
 INSTANCEOF = re.compile(r"\binstanceof\s+([A-Z][\w$]*)")
 
 
@@ -207,8 +210,28 @@ def extract(root: Path, files: list[str], _req: dict) -> dict:
                 name = m.group(2) or m.group(1)
                 out["uses"].append({"from": f, "line": C.line_of(bare, m.start()), "kind": kind, "name": name, **tgt})
         for m in TYPE.finditer(bare):
-            out["symbols"].append({"file": f, "name": m.group(3),
-                                   "abstract": m.group(2) == "interface" or bool(m.group(1))})
+            brace = bare.find("{", m.end())
+            body = bare[brace:C.matching_brace(bare, brace)] if brace >= 0 else ""
+            methods = len(re.findall(r"^\s*(?:public\s+|private\s+|protected\s+|static\s+|async\s+|abstract\s+|readonly\s+)*"
+                                     r"\w+\s*\??\s*\([^)]*\)", body, re.M))
+            out["symbols"].append({"file": f, "name": m.group(3), "line": C.line_of(bare, m.start()),
+                                   "abstract": m.group(2) == "interface" or bool(m.group(1)), "methods": methods})
+        facts = out.setdefault("facts", [])
+        for m in EXPORTED_FN.finditer(bare):
+            name = m.group(1) or m.group(4)
+            types = re.findall(r"\b[A-Z]\w*", " ".join(x or "" for x in (m.group(2), m.group(3), m.group(5), m.group(6))))
+            if types:
+                facts.append({"file": f, "line": C.line_of(bare, m.start()), "kind": "signature",
+                              "detail": {"name": name, "types": sorted(set(types))}})
+        for m in MUTABLE_TOP.finditer(bare):
+            name = m.group(1) or m.group(2)
+            line_end = bare.find("\n", m.end())
+            stmt = bare[m.start(): line_end if line_end >= 0 else len(bare)]
+            if m.group(2) and (name.isupper() or "as const" in stmt or "Object.freeze" in stmt):
+                continue  # constant by convention or frozen
+            facts.append({"file": f, "line": C.line_of(bare, m.start()), "kind": "mutable_state",
+                          "detail": f"module variable {name}"})
+        facts += C.generic_facts(f, bare, code)
     return out
 
 

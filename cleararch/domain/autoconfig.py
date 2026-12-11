@@ -20,7 +20,6 @@ name keywords; directories without one are ``unclassified``, which no layer rule
 from __future__ import annotations
 
 import re
-import subprocess
 from pathlib import Path, PurePosixPath
 from typing import Iterable
 
@@ -83,8 +82,14 @@ def layer_of(name: str) -> str | None:
     return None
 
 
-def _skip(part: str) -> bool:
-    return part.lower() in SKIP_ROOTS or part.startswith(".")
+# Below the top level only names that are clearly not first-party code are skipped:
+# "tools", "bin", "docs" or "scripts" inside src/ are usually real modules.
+SKIP_NESTED = {"tests", "test", "spec", "specs", "__tests__", "third_party", "thirdparty", "3rdparty", "vendor",
+               "vendors", "external", "externals", "node_modules", "generated", "__pycache__"}
+
+
+def _skip(part: str, nested: bool = False) -> bool:
+    return part.startswith(".") or part.lower() in (SKIP_NESTED if nested else SKIP_ROOTS)
 
 
 def source_dirs(files: Iterable[str]) -> set[str]:
@@ -100,7 +105,7 @@ def infer(files: list[str]) -> tuple[list[dict], list[str]]:
     ignore_set, keep = set(), []
     for f in files:
         parts = f.split("/")[:-1]
-        hit = next((i for i, p in enumerate(parts) if _skip(p)), None)
+        hit = next((i for i, p in enumerate(parts) if _skip(p, nested=i > 0)), None)
         if hit is None:
             keep.append(f)
         else:  # tests/, src/tests/, include/third_party/ ... at any depth
@@ -136,7 +141,7 @@ def infer(files: list[str]) -> tuple[list[dict], list[str]]:
         d = root
         while d not in dirs and len(children(d)) == 1:
             d = children(d)[0]
-        kids = [k for k in children(d) if has_sources(k) and not _skip(k.rsplit("/", 1)[-1])]
+        kids = [k for k in children(d) if has_sources(k) and not _skip(k.rsplit("/", 1)[-1], nested=True)]
         if d in dirs or not kids:  # loose files here, or nothing to split
             add(d, layer_of(d.rsplit("/", 1)[-1]) if d != root else None)
         for k in kids:
@@ -223,9 +228,14 @@ def refresh(data: dict, files: list[str]) -> tuple[dict, list[str]]:
                            "its layer is restored if files return")
     paths = [str(c.get("path")) for c in kept]
 
+    inferred_paths = {c["path"] for c in inferred}
+
     def covered(path: str) -> bool:
-        # "." owns only files directly in the project root, never subdirectories.
-        return any(p != "." and (path == p or path.startswith(p + "/")) for p in paths)
+        # "." owns only files directly in the project root, never subdirectories. A parent
+        # that inference itself splits into children (it proposes both) does not cover them,
+        # so a restructure that adds subpackages gets components for them.
+        return any(p != "." and (path == p or (path.startswith(p + "/") and p not in inferred_paths))
+                   for p in paths)
 
     names = {c.get("name") for c in kept}
     layers = list(data.get("layers") or [])
@@ -260,20 +270,6 @@ def refresh(data: dict, files: list[str]) -> tuple[dict, list[str]]:
     if ignore:
         out["ignore"] = sorted(set(data.get("ignore") or []) | set(ignore))
     return out, changes
-
-
-def is_project_root(root: Path) -> bool:
-    """Only write arch.yml at the top of a git work tree or a directory with a build file."""
-    if root == Path.home():
-        return False
-    if any((root / m).exists() for m in PROJECT_MARKERS):
-        return True
-    try:
-        top = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"], capture_output=True,
-                             text=True, timeout=10).stdout.strip()
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return bool(top) and Path(top).resolve() == root.resolve()
 
 
 # ---------------------------------------------------------------- writing

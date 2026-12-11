@@ -6,7 +6,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from cleararch.core import autoconfig, config, service
+from cleararch.core import configstore, service
+from cleararch.domain.yamlsubset import loads as config_loads
+from cleararch.domain import autoconfig, config
 from tests.test_core import git
 
 
@@ -27,7 +29,7 @@ class InferTest(unittest.TestCase):
 
     def test_dump_round_trips(self):
         data = autoconfig.generate(["src/domain/a.py", "src/web/b.py"])
-        cfg = config.parse(config.loads(autoconfig.dump(data)), Path("/x"))
+        cfg = config.parse(config_loads(autoconfig.dump(data)), Path("/x"))
         self.assertTrue(cfg.auto)
         self.assertFalse(cfg.confirmed)
 
@@ -148,7 +150,7 @@ class AutoProjectTest(unittest.TestCase):
         (self.root / "src/core").mkdir()
         (self.root / "src/core/k.py").write_text("x = 1\n")
         service.context(self.root)
-        self.assertEqual(config.load(self.root).by_name("src-core").layer, "unclassified")
+        self.assertEqual(configstore.load(self.root).by_name("src-core").layer, "unclassified")
 
     def test_cycle_closed_in_uncommitted_file_is_not_baselined(self):
         (self.root / "src/web/page.py").write_text("x = 1\n")
@@ -169,10 +171,10 @@ class AutoProjectTest(unittest.TestCase):
         (self.root / "src/web/page.py").unlink()
         (self.root / "src/web/__init__.py").unlink()
         service.context(self.root)
-        self.assertIsNone(config.load(self.root).by_name("src-web"))
+        self.assertIsNone(configstore.load(self.root).by_name("src-web"))
         (self.root / "src/web/page.py").write_text("x = 1\n")
         service.context(self.root)
-        self.assertEqual(config.load(self.root).by_name("src-web").layer, "adapters")
+        self.assertEqual(configstore.load(self.root).by_name("src-web").layer, "adapters")
 
     def test_superproject_with_only_submodules(self):
         with tempfile.TemporaryDirectory() as d:
@@ -210,7 +212,7 @@ class AutoProjectTest(unittest.TestCase):
     def test_unicode_directory_names(self):
         comps, _ = autoconfig.infer(["src/订单/a.py", "src/支付/b.py"])
         self.assertEqual(sorted(c["name"] for c in comps), ["src-支付", "src-订单"])
-        cfg = config.parse(config.loads(autoconfig.dump(autoconfig.generate(["src/订单/a.py"]))), Path("/x"))
+        cfg = config.parse(config_loads(autoconfig.dump(autoconfig.generate(["src/订单/a.py"]))), Path("/x"))
         self.assertTrue(cfg.components)
 
     def test_layer_change_cannot_hide_uncommitted_violation(self):
@@ -220,7 +222,7 @@ class AutoProjectTest(unittest.TestCase):
         (self.root / "src/domain/new.py").write_text("from web import page\n")
         with self.assertRaisesRegex(service.ServiceError, "would hide problems"):
             service.layout(self.root, [{"component": "src-domain", "layer": "frameworks"}])
-        self.assertEqual(config.load(self.root).by_name("src-domain").layer, "entities")
+        self.assertEqual(configstore.load(self.root).by_name("src-domain").layer, "entities")
 
     def test_can_depend_target_relative_to_given_directory(self):
         service.check(self.root, scope="full")
@@ -229,7 +231,7 @@ class AutoProjectTest(unittest.TestCase):
         self.assertTrue(r["results"][0]["allowed"], r)
 
     def test_double_star_ignore_matches_root_level(self):
-        cfg = config.parse(config.loads("version: 1\nlayers: [a]\nignore: [\"**/generated/**\"]\n"), Path("/x"))
+        cfg = config.parse(config_loads("version: 1\nlayers: [a]\nignore: [\"**/generated/**\"]\n"), Path("/x"))
         self.assertTrue(cfg.is_ignored("generated/x.py"))
         self.assertTrue(cfg.is_ignored("src/generated/x.py"))
 
@@ -271,7 +273,7 @@ class AutoProjectTest(unittest.TestCase):
         ts = [threading.Thread(target=run) for _ in range(4)]
         [x.start() for x in ts]; [x.join() for x in ts]
         self.assertEqual(errors, [])
-        got = {c.path for c in config.load(self.root).components}
+        got = {c.path for c in configstore.load(self.root).components}
         self.assertTrue(set(names) <= got)
         self.assertFalse((self.root / ".cleararch" / "arch.lock").exists())
         self.assertIn("arch.lock", (self.root / ".cleararch" / ".gitignore").read_text())
@@ -281,7 +283,7 @@ class AutoProjectTest(unittest.TestCase):
         def other_process_wins(root):
             (root / "arch.yml").write_text(autoconfig.dump(autoconfig.generate(["src/domain/order.py"])))
             return True
-        with mock.patch.object(autoconfig, "is_project_root", other_process_wins):
+        with mock.patch.object(__import__("cleararch.infra.git", fromlist=["x"]), "is_project_root", other_process_wins):
             r = service.context(self.root)
         self.assertIn("src-web", {c["name"] for c in r["components"]})  # refreshed, not stuck
 
@@ -416,7 +418,7 @@ class AutoProjectTest(unittest.TestCase):
         self.assertEqual(r["files_checked"], 1)
 
     def test_setup_in_fresh_project(self):
-        from cleararch.adapters import setup
+        from cleararch.integrations import setup
         lines = setup.run(self.root)
         self.assertTrue((self.root / "arch.yml").is_file())
         self.assertTrue(any("pre-commit" in l for l in lines), lines)
@@ -433,7 +435,7 @@ class AutoProjectTest(unittest.TestCase):
 
     def test_can_depend_survives_resolve_failure(self):
         from unittest import mock
-        from cleararch.core import plugin_host
+        from cleararch.infra import plugins as plugin_host
         service.context(self.root)
         with mock.patch.object(plugin_host, "resolve", side_effect=plugin_host.PluginError("boom")):
             r = service.can_depend(self.root, "src/web/page.py", ["json"])
@@ -698,6 +700,42 @@ class AutoProjectTest(unittest.TestCase):
         self.assertEqual(s["unlogged_config_changes"], [])
         self.assertTrue(s["meets_standard"], s["problems"])
 
+    def test_confirm_does_not_return_stale_note(self):
+        service.context(self.root)
+        r = service.layout(self.root, confirm=True)
+        self.assertFalse(any("not confirmed" in n for n in r["notes"]), r["notes"])
+
+    def test_reverted_weakening_and_broken_commit_are_not_reported(self):
+        (self.root / "src/domain/order.py").write_text("x = 1\n")
+        self._confirmed()
+        p = self.root / "arch.yml"
+        good = p.read_text()
+        for bad in (good.replace("auto: true", "auto: false"), good + "components: [oops\n"):
+            p.write_text(bad)
+            self.commit()
+            p.write_text(good)
+            self.commit()
+        s = service.check(self.root)["standard"]
+        self.assertEqual(s["unlogged_config_changes"], [])
+        self.assertTrue(s["meets_standard"], s["problems"])
+
+    def test_nested_tools_and_bin_are_real_code(self):
+        comps, ignore = autoconfig.infer(["src/app/a.py", "src/tools/t.py", "src/bin/b.py", "src/tests/x.py"])
+        self.assertEqual(ignore, ["src/tests/**"])
+        self.assertEqual(sorted(c["path"] for c in comps), ["src/app", "src/bin", "src/tools"])
+
+    def test_new_subpackages_of_existing_component_are_registered(self):
+        (self.root / "app").mkdir()
+        (self.root / "app/main.py").write_text("x = 1\n")
+        (self.root / "app/core").mkdir()
+        (self.root / "app/core/c.py").write_text("x = 1\n")
+        service.context(self.root)
+        (self.root / "app/domain").mkdir()
+        (self.root / "app/domain/d.py").write_text("x = 1\n")
+        service.context(self.root)
+        comps = {c.name: c.layer for c in configstore.load(self.root).components}
+        self.assertEqual(comps.get("app-domain"), "entities", comps)
+
     def test_refresh_adds_and_removes_components(self):
         service.context(self.root)
         (self.root / "src/infra").mkdir()
@@ -715,7 +753,7 @@ class AutoProjectTest(unittest.TestCase):
         (self.root / "src/extra").mkdir()
         (self.root / "src/extra/x.py").write_text("x = 1\n")
         service.context(self.root)
-        cfg = config.load(self.root)
+        cfg = configstore.load(self.root)
         self.assertEqual(cfg.by_name("src-web").layer, "adapters")
         with self.assertRaises(service.ServiceError):
             service.layout(self.root, [{"component": "nope", "layer": "entities"}])

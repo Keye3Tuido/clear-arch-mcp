@@ -1,0 +1,20 @@
+# Generated and maintained by cleararch (auto: true). Components follow the source tree;
+# fix a layer by editing it, and set confirmed: true once the layers are right.
+# Set auto: false to stop automatic updates. Comments at the top or above a component are kept.
+version: 1
+auto: true
+confirmed: true
+layers: [entities, usecases, adapters, frameworks, main, unclassified]
+components:
+  - { name: root, layer: main, path: "." }
+  - { name: cleararch, layer: main, path: cleararch }
+  - { name: cleararch-adapters, layer: adapters, path: cleararch/adapters }
+  - { name: cleararch-core, layer: usecases, path: cleararch/core }
+  - { name: cleararch-plugins, layer: frameworks, path: cleararch/plugins }
+  - { name: cleararch-domain, layer: entities, path: cleararch/domain }
+  - { name: cleararch-infra, layer: frameworks, path: cleararch/infra }
+  - { name: cleararch-integrations, layer: frameworks, path: cleararch/integrations }
+forbidden:
+  entities: [windows.h, sqlite3*, cocos2d*, qt*, sdl*, gl/*, vulkan/*, react*, vue, express, "@nestjs/*", typeorm, prisma, "@prisma/*", django*, flask*, fastapi*, sqlalchemy*, requests, java.sql.*, javax.*, jakarta.*, org.springframework*, android.*]
+  usecases: [windows.h, sqlite3*, cocos2d*, qt*, sdl*, gl/*, vulkan/*, react*, vue, express, "@nestjs/*", typeorm, prisma, "@prisma/*", django*, flask*, fastapi*, sqlalchemy*, requests, java.sql.*, javax.*, jakarta.*, org.springframework*, android.*]
+ignore: [scripts/**, tests/**]

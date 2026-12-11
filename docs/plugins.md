@@ -6,36 +6,21 @@
 
 ```text
 cleararch/
-├── core/                      # 与语言无关，只用 Python 标准库
-│   ├── model.py               # 依赖图、违规、指标等数据结构（最内层）
-│   ├── yamlsubset.py          # arch.yml / plugin.yml 用的 YAML 子集解析
-│   ├── config.py              # 读取并校验 arch.yml
-│   ├── rules.py               # STR-04、DEP-01/02/05/08、EXC-01
-│   ├── metrics.py             # Fan-in、Fan-out、I、A、D、区域和历史比较
-│   ├── baseline.py            # 基线读写，只报告新增问题
-│   ├── plugin_host.py         # 发现、调用插件，校验插件输出
-│   ├── gitchanges.py          # 只读地列出改动和暂存文件
-│   └── service.py             # 三个入口共用的用例：context、can_depend、check、metrics
-├── adapters/                  # 三个入口，共用 core，结果一致
-│   ├── cli/                   # 命令行和输出格式
-│   ├── mcp/                   # 本地 stdio MCP 服务，见 mcp.md
-│   └── githook/               # pre-commit 入口
+├── domain/                    # entities：规则、指标、arch.yml 解析与生成、数据模型（纯计算）
+├── core/                      # usecases：检查、维护配置、基线、例外、合规判断
+│   └── ports.py               # 用例需要的 git、插件、文件列表接口
+├── adapters/                  # adapters：命令行和输出格式
+├── infra/                     # frameworks：git、插件子进程、文件列表，实现 ports
+├── integrations/              # frameworks：MCP 服务、安装、更新、客户端配置、git hook
 ├── plugins/
-│   └── languages/
-│       ├── cpp/
-│       ├── typescript/
-│       ├── python/
-│       ├── java/
-│       └── go/
-├── templates/
-│   ├── agents-md.md           # 写入目标项目 AGENTS.md 的规则摘要
-│   └── ci/                    # CI 示例
-└── docs/                      # 含 clients.md：已知客户端的配置位置和手动登记方法
+│   └── languages/             # 各语言插件：c、cpp、python、java、javascript、typescript
+├── wiring.py、commands.py     # main：把 infra 接到 ports，把外层命令挂到 CLI
+└── __init__.py
 ```
 
-核心和 MCP 服务不依赖任何 agent。唯一与客户端有关的代码是 `adapters/clients.py`：安装器用它把 MCP 服务登记到已检测到的客户端配置里，只改配置文件，删掉它不影响检查功能。
+核心和 MCP 服务不依赖任何 agent。唯一与客户端有关的代码是 `integrations/clients.py`，安装器用它登记 MCP 服务，只改配置文件。
 
-本项目自己也遵守这套规则：`core/model.py` 和 `core/rules.py` 是内层，`core/service.py` 是用例层，`plugin_host.py`、`gitchanges.py` 和 `adapters/*` 是适配器，`plugins/languages/*` 是框架与驱动层。核心通过 `plugin_host` 定义的接口调用插件，插件不得引用核心内部代码，只依赖公开的数据格式。
+本项目自己也遵守这套规则，并用 cleararch 检查自身，分层见 [how-it-works.md](how-it-works.md#9-本项目自身的结构)。核心通过 `core/ports.py` 的接口调用插件；插件是独立进程，不引用核心代码，只依赖公开的数据格式。
 
 ## 2. 单个语言插件的内容
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cleararch"
-version = "0.3.1"
+version = "0.4.0"
 description = "Language-neutral architecture rule checker for AI-assisted coding"
 readme = "README.md"
 license = "MIT"
@@ -17,7 +17,7 @@ dependencies = []
 mcp = ["mcp==2.3.0"]
 
 [project.scripts]
-cleararch = "cleararch.adapters.cli:main"
+cleararch = "cleararch.commands:main"
 
 [tool.setuptools.package-data]
 cleararch = ["templates/*.md", "data/*.md", "data/*.json", "plugins/languages/*.py", "plugins/languages/*/*.py", "plugins/languages/*/*.yml"]

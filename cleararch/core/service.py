@@ -14,11 +14,14 @@ from pathlib import Path, PurePosixPath
 from typing import Iterable, Literal
 
 from . import baseline as _baseline
-from . import config as _config
-from . import autoconfig, compliance as _compliance, gitchanges, metrics as _metrics, plugin_host, projectfiles, rules
+from cleararch.domain import config as _config
+from . import configstore, history, ports
+from cleararch.domain import autoconfig, metrics as _metrics, rules
+from . import assess as _assess
+from . import compliance as _compliance
 from . import waivers as _waivers
-from .model import Graph, Violation
-from .yamlsubset import loads as loads_yaml
+from cleararch.domain.model import Graph, Violation
+from cleararch.domain.yamlsubset import loads as loads_yaml
 
 Scope = Literal["changed", "staged", "files", "full"]
 SELF_REVIEW = ["CMP-01", "CLS-01", "CMP-06", "DEP-07", "TST-02"]
@@ -70,10 +73,10 @@ def _inputs(project_root: str | Path, root: Path, paths: Iterable[str]) -> list[
 
 def _source_files(root: Path) -> list[str]:
     try:
-        plugins = list(plugin_host.discover().values())
-    except plugin_host.PluginError as e:
+        plugins = list(ports.plugins().discover().values())
+    except ports.PluginError as e:
         raise ServiceError(str(e)) from e
-    return [f for f in projectfiles.list_files(root) if any(p.handles(f) for p in plugins)]
+    return [f for f in ports.files().list_files(root) if any(p.handles(f) for p in plugins)]
 
 
 class _ConfigLock:
@@ -165,8 +168,8 @@ def _save_state(root: Path, state: dict) -> None:
 
 def _head(root: Path) -> str | None:
     try:
-        return gitchanges._git(root, "rev-parse", "HEAD").strip() if gitchanges.has_commits(root) else None
-    except gitchanges.GitError:
+        return ports.vcs().run(root, "rev-parse", "HEAD").strip() if ports.vcs().has_commits(root) else None
+    except ports.VcsError:
         return None
 
 
@@ -199,20 +202,20 @@ def prepare(project_root: str | Path) -> tuple[Path, list[str]]:
     (plus a baseline of existing problems) when the project has none, and keep an
     auto-maintained one in step with the source tree. Returns (root, notes)."""
     given = _root(project_root)
-    root = _config.find_root(given)
+    root = configstore.find_root(given)
     if root is None:
         try:
-            root = gitchanges.repo_top(given)  # a directory inside a work tree: use its top
-        except gitchanges.GitError:
+            root = ports.vcs().repo_top(given)  # a directory inside a work tree: use its top
+        except ports.VcsError:
             root = given
     notes: list[str] = []
     path = root / _config.CONFIG_NAME
     if not path.is_file():
-        if not autoconfig.is_project_root(root):
+        if not ports.vcs().is_project_root(root):
             raise ServiceError(f"{root} has no {_config.CONFIG_NAME} and is not a project root (no git "
                                "work tree top or build file); pass the project's top directory")
         files = _source_files(root)
-        subs = [str(root / s) for s in gitchanges.submodules(root)]
+        subs = [str(root / s) for s in ports.vcs().submodules(root)]
         data = autoconfig.generate(files) if files else None
         if not data or not data["components"]:
             hint = (" Its code is in git submodules, which are separate projects; pass one as project_root: "
@@ -236,14 +239,14 @@ def prepare(project_root: str | Path) -> tuple[Path, list[str]]:
                      "(arch_context) and fix or confirm them with arch_layout.")
         return root, notes
     try:
-        data = _config.load_data(root)
+        data = configstore.load_data(root)
     except _config.ConfigError as e:
         raise ServiceError(str(e)) from e
     if data.get("auto"):
         new, changes = autoconfig.refresh(data, _source_files(root))
         if changes:
             with _ConfigLock(root):
-                data = _config.load_data(root)  # re-read under the lock
+                data = configstore.load_data(root)  # re-read under the lock
                 new, changes = autoconfig.refresh(data, _source_files(root))
                 if changes:
                     _write_config(root, new)
@@ -264,7 +267,7 @@ def layout(project_root: str | Path, updates: Iterable[dict] = (), confirm: bool
 
 
 def _layout_locked(root: Path, notes: list[str], updates: list[dict], confirm: bool) -> dict:
-    data = _config.load_data(root)
+    data = configstore.load_data(root)
     if not data.get("auto"):
         raise ServiceError("arch.yml is maintained by hand (auto is not true); a person edits it")
     comps = {c.get("name"): c for c in data.get("components") or [] if isinstance(c, dict)}
@@ -300,6 +303,7 @@ def _layout_locked(root: Path, notes: list[str], updates: list[dict], confirm: b
     if confirm:
         data["confirmed"] = True
         changed.append("layout confirmed: layer rules now block")
+        notes = [n for n in notes if "not confirmed" not in n]  # written before this call confirmed
     _write_config(root, data)
     if confirm or changed:
         # While unconfirmed, layer rules only warned, so the commit hook let such problems in;
@@ -341,7 +345,7 @@ def _log_layout(root: Path, changed: list[str]) -> None:
 
 def _load(root: Path) -> _config.Config:
     try:
-        return _config.load(root)
+        return configstore.load(root)
     except _config.ConfigError as e:
         raise ServiceError(str(e)) from e
 
@@ -403,15 +407,15 @@ def can_depend(project_root: str | Path, src: str, targets: Iterable[str]) -> di
                                   and (given / t).exists() and not (root / t).exists()) else t for t in raw]
     resolved: dict[str, dict] = {}
     try:
-        plugins = plugin_host.select(plugin_host.discover(), root, cfg.languages, [src])
+        plugins = ports.plugins().select(ports.plugins().discover(), root, cfg.languages, [src])
         owner = next((p for p in plugins if p.handles(src)), None)
         if owner:
             try:
-                resolved = plugin_host.resolve(owner, root, src, targets)
-            except plugin_host.PluginError as e:
+                resolved = ports.plugins().resolve(owner, root, src, targets)
+            except ports.PluginError as e:
                 notes = [*notes, f"plugin {owner.name} could not resolve targets ({e}); "
                                  "they were judged as paths or library names"]
-    except plugin_host.PluginError as e:
+    except ports.PluginError as e:
         raise ServiceError(str(e)) from e
     today = _dt.date.today()
     results = []
@@ -479,17 +483,17 @@ def _plugin_config(cfg: _config.Config) -> dict:
 
 def build_graph(root: Path, cfg: _config.Config, files: list[str] | None) -> tuple[Graph, list[Violation]]:
     """Run plugins over ``files`` (None: the whole project). Each file goes to one plugin."""
-    listed = projectfiles.list_files(root) if files is None else [f for f in files if (root / f).is_file()]
+    listed = ports.files().list_files(root) if files is None else [f for f in files if (root / f).is_file()]
     listed = [f for f in listed if not cfg.is_ignored(f)]
     graph, extra = Graph(), []
     try:
-        plugins = plugin_host.select(plugin_host.discover(), root, cfg.languages, listed)
-        parts = plugin_host.partition(plugins, listed)
+        plugins = ports.plugins().select(ports.plugins().discover(), root, cfg.languages, listed)
+        parts = ports.plugins().partition(plugins, listed)
         pcfg = _plugin_config(cfg)
         for p in plugins:
-            graph.merge(plugin_host.extract(p, root, parts[p.name]))
-            extra.extend(plugin_host.checks(p, root, parts[p.name], pcfg))
-    except plugin_host.PluginError as e:
+            graph.merge(ports.plugins().extract(p, root, parts[p.name]))
+            extra.extend(ports.plugins().checks(p, root, parts[p.name], pcfg))
+    except ports.PluginError as e:
         raise ServiceError(str(e)) from e
     return graph, extra
 
@@ -499,9 +503,9 @@ def _scope_files(root: Path, scope: Scope, base: str, files: Iterable[str]) -> l
         if scope == "full":
             return None
         if scope == "staged":
-            return gitchanges.staged(root)
+            return ports.vcs().staged(root)
         if scope == "changed":
-            return gitchanges.changed(root, base)
+            return ports.vcs().changed(root, base)
         if scope == "files":
             out = set()
             for f in files:
@@ -512,7 +516,7 @@ def _scope_files(root: Path, scope: Scope, base: str, files: Iterable[str]) -> l
                 else:
                     out.add(rel)
             return sorted(out)
-    except gitchanges.GitError as e:
+    except ports.VcsError as e:
         raise ServiceError(f"git: {e}") from e
     raise ServiceError(f"unknown scope: {scope}")
 
@@ -530,7 +534,7 @@ def check(project_root: str | Path, scope: Scope = "changed", base: str = "HEAD"
         raise ServiceError(f"unknown include values: {', '.join(sorted(unknown))}")
     _load(root)
     files = _inputs(project_root, root, files)
-    if scope in ("changed", "staged") and not gitchanges.in_work_tree(root):
+    if scope in ("changed", "staged") and not ports.vcs().in_work_tree(root):
         prep_notes = [*prep_notes, f"{root} is not a git work tree, so the whole project was checked"]
         scope = "full"
     selected = _scope_files(root, scope, base, files)
@@ -545,8 +549,8 @@ def check(project_root: str | Path, scope: Scope = "changed", base: str = "HEAD"
     tmp = Path(tempfile.mkdtemp(prefix="cleararch-index-"))
     try:
         try:
-            snap = gitchanges.snapshot_index(root, tmp)
-        except gitchanges.GitError as e:
+            snap = ports.vcs().snapshot_index(root, tmp)
+        except ports.VcsError as e:
             raise ServiceError(f"git: {e}") from e
         for keep in (_config.CONFIG_NAME, str(_baseline.BASELINE_PATH)):
             if (root / keep).is_file() and not (snap / keep).is_file():
@@ -555,7 +559,7 @@ def check(project_root: str | Path, scope: Scope = "changed", base: str = "HEAD"
         # An auto-maintained arch.yml was refreshed in the work tree by prepare(); check the
         # staged files against that refreshed layout, and remind the user to stage it.
         try:
-            auto = _config.load_data(root).get("auto")
+            auto = configstore.load_data(root).get("auto")
         except _config.ConfigError:
             auto = False
         if auto and (root / _config.CONFIG_NAME).read_bytes() != (snap / _config.CONFIG_NAME).read_bytes():
@@ -595,7 +599,8 @@ def _check_tree(root: Path, tree: Path, scope: str, selected: list[str] | None, 
         metrics_out = {"components": {n: asdict(v) for n, v in m.items()}, "summary": _metrics.summary(m)}
 
     standard = _standard(tree, cfg, graph if needs_full or only is None else None,
-                         extra if only is None else None, today, history=root)
+                         extra if only is None else None, today, history=root,
+                         changed=None if only is None else set(only))
     try:
         known_keys = _baseline.load(tree) if use_baseline else set()
     except ValueError as e:
@@ -622,17 +627,17 @@ def _untrusted(root: Path) -> set[str] | None:
     since = _creation(root)
     if since:
         try:
-            dirty |= set(gitchanges.changed(root, since))
-        except gitchanges.GitError:
-            dirty |= set(projectfiles.list_files(root))
+            dirty |= set(ports.vcs().changed(root, since))
+        except ports.VcsError:
+            dirty |= set(ports.files().list_files(root))
     return dirty
 
 
 def _uncommitted(root: Path) -> set[str] | None:
     """Files that differ from HEAD (or are untracked); None outside git."""
     try:
-        return set(gitchanges.changed(root, "HEAD"))
-    except gitchanges.GitError:
+        return set(ports.vcs().changed(root, "HEAD"))
+    except ports.VcsError:
         return None
 
 
@@ -657,12 +662,12 @@ def rebaseline_safely(root: Path, initial: bool = False, since: str | None = Non
     if since is not None and dirty is not None:
         if since:
             try:
-                dirty |= set(gitchanges.changed(root, since))
-            except gitchanges.GitError:
-                dirty |= set(projectfiles.list_files(root))
+                dirty |= set(ports.vcs().changed(root, since))
+            except ports.VcsError:
+                dirty |= set(ports.files().list_files(root))
         else:  # arch.yml was created before the first commit: every file is newer
-            dirty |= set(projectfiles.list_files(root))
-    if initial and dirty is not None and not gitchanges.has_commits(root):
+            dirty |= set(ports.files().list_files(root))
+    if initial and dirty is not None and not ports.vcs().has_commits(root):
         dirty = None  # no commit yet: nothing tells old problems from new ones
     def accept(v) -> bool:
         if v.key in before:
@@ -678,7 +683,7 @@ def rebaseline_safely(root: Path, initial: bool = False, since: str | None = Non
 
 
 def _standard(root: Path, cfg: _config.Config, graph: Graph | None, extra: list | None,
-              today: _dt.date | None, history: Path | None = None) -> dict:
+              today: _dt.date | None, history: Path | None = None, changed: set[str] | None = None) -> dict:
     """Does the whole project meet every rule right now?
 
     Independent of maintained state: no baseline, the layout counts as confirmed, rules
@@ -687,8 +692,8 @@ def _standard(root: Path, cfg: _config.Config, graph: Graph | None, extra: list 
     a person approved with `cleararch exception approve` apply. Every setting in arch.yml
     that weakens this is listed, so a hand edit cannot make the answer "met"."""
     import dataclasses
-    files = projectfiles.list_files(root)
-    plugins = list(plugin_host.discover().values())
+    files = ports.files().list_files(root)
+    plugins = list(ports.plugins().discover().values())
     sources = [f for f in files if any(p.handles(f) for p in plugins)]
     _, inferred_ignore = autoconfig.infer(sources)
     allowed_ignore = set(inferred_ignore)
@@ -784,6 +789,14 @@ def _standard(root: Path, cfg: _config.Config, graph: Graph | None, extra: list 
     else:
         rep["weakened_settings"] = []
     rep["summary"] = _compliance.summary(rep)
+    try:
+        rep["assessment"] = _assess.run(
+            root, strict, graph, found, changed, sources, build_graph, debt=rep.get("debt", 0),
+            exceptions=len(cfg.exceptions),
+            expired=sum(1 for e in cfg.exceptions if e.expires and e.expires < (today or _dt.date.today())),
+            write=history is None or history == root)
+    except Exception as e:  # noqa: BLE001 - the assessment must never break a check
+        rep["assessment"] = {"error": f"assessment failed: {e}"}
     return rep
 
 
@@ -823,13 +836,13 @@ def metrics(project_root: str | Path, components: Iterable[str] = (), compare_to
                  "warnings": [_violation(v) for v in _metrics.violations(cfg, graph, m)], "notes": notes}
     try:
         if compare_to:
-            saved = sorted(p.stem for p in (root / _metrics.HISTORY_DIR).glob("*.json"))
+            saved = sorted(p.stem for p in (root / history.HISTORY_DIR).glob("*.json"))
             if compare_to not in saved:
                 raise ServiceError(f"no saved metrics for version {compare_to!r}; saved versions: "
                                    f"{', '.join(saved) or 'none'}. A person saves one with: cleararch metrics --save <version>")
-            out["changes"] = _metrics.compare(cfg, m, _metrics.load(root, compare_to), compare_to)
+            out["changes"] = _metrics.compare(cfg, m, history.load(root, compare_to), compare_to)
         if save_as:
-            out["saved"] = str(_metrics.save(root, save_as, m))
+            out["saved"] = str(history.save(root, save_as, m))
     except (OSError, ValueError, KeyError) as e:
         raise ServiceError(f"metrics history: {e}") from e
     return out
@@ -943,3 +956,20 @@ _RULE_FIELDS = {"规则": "rule", "出处": "source", "检查": "check"}
 _PKG = Path(__file__).resolve().parent.parent
 # The packaged copy is kept identical to docs/architecture-rules.md by a test.
 _RULES_DOC_CANDIDATES = [_PKG / "data" / "architecture-rules.md"]
+
+
+# ---------------------------------------------------------------- decisions (arch_record_decision)
+
+def record_decision(project_root: str | Path, rule: str, decision: str, reason: str = "", by: str = "agent") -> dict:
+    """Record the conclusion for a rule that needs judgement; it is written into the ADR."""
+    root, _ = prepare(project_root)
+    rows = {r["id"] for r in _rule_rows(rules_document())}
+    if rule.strip().upper() not in rows:
+        raise ServiceError(f"unknown rule {rule}; see arch_rule for valid ids")
+    try:
+        with _ConfigLock(root):
+            entry = _assess.record_decision(root, rule, decision, reason, by)
+    except ValueError as e:
+        raise ServiceError(str(e)) from e
+    return {"recorded": entry, "adr": str(root / _assess.ADR_PATH),
+            "next_step": "the ADR is regenerated with this decision on the next arch_check"}

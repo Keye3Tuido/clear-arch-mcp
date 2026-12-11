@@ -17,10 +17,12 @@ try:
 except ImportError as e:  # pragma: no cover - exercised only without the extra
     raise SystemExit("cleararch mcp needs the MCP SDK: pip install 'cleararch[mcp]'") from e
 
-from cleararch import __version__
+from cleararch.domain.version import __version__
 from cleararch.core import service
 
-from . import output, updates
+from cleararch.adapters import output
+
+from . import updates
 
 _UPDATE: dict = {}
 
@@ -44,7 +46,8 @@ INSTRUCTIONS = (
     "Call arch_context before creating a file or entering an unfamiliar directory. "
     "Call arch_can_depend before adding an import or include. "
     "Call arch_check before finishing a task and fix every blocking item. "
-    "Report warnings and self-review answers in your summary. "
+    "Answer every 'review' item arch_check returns and record each conclusion with arch_record_decision; "
+    "report warnings in your summary. "
     "If arch_context says the layout is not confirmed, check the inferred layers and fix or confirm them "
     "with arch_layout. Do not edit arch.yml or the baseline by hand; ask for waivers with arch_request_exception."
 )
@@ -165,6 +168,12 @@ class LayoutResult(BaseModel):
     notes: list[str] = []
 
 
+class DecisionResult(BaseModel):
+    recorded: dict[str, Any]
+    adr: str
+    next_step: str
+
+
 class ExceptionRequestResult(BaseModel):
     id: str
     status: str
@@ -280,6 +289,18 @@ def build() -> MCPServer:
                                ) -> Annotated[CallToolResult, ExceptionRequestResult]:
         data = _call(service.request_exception, project_root, rule, path, reason, expires)
         return _result(data, f"Request {data['id']} recorded. {data['next_step']}")
+
+    @srv.tool(annotations=REQUEST, description=(
+        "Record your conclusion for a rule that needs judgement (the 'review' items of arch_check, such as "
+        "CMP-01 or CMP-06). Decisions are appended to .cleararch/decisions.jsonl and written into the "
+        "project's ADR (docs/adr/architecture-assessment.md)."))
+    def arch_record_decision(project_root: ProjectRoot,
+                             rule: Annotated[str, Field(description="Rule id, for example CMP-01.")],
+                             decision: Annotated[str, Field(description="What you concluded, in one or two sentences.")],
+                             reason: Annotated[str, Field(description="Evidence or reasoning.")] = "",
+                             ) -> Annotated[CallToolResult, DecisionResult]:
+        data = _call(service.record_decision, project_root, rule, decision, reason, "agent")
+        return _result(data, f"recorded {data['recorded']['rule']}; {data['next_step']}")
 
     @srv.resource("cleararch://rules", mime_type="text/markdown",
                   description="Full architecture rules document.")

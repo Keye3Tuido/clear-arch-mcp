@@ -68,6 +68,57 @@ def _strip_root(parts: list[str]) -> list[str]:
     return parts[1:] if parts[:1] in (["src"], ["lib"]) else parts
 
 
+def _annotation_names(node) -> list[str]:
+    names = []
+    for n in ast.walk(node) if node is not None else []:
+        if isinstance(n, ast.Name):
+            names.append(n.id)
+        elif isinstance(n, ast.Attribute):
+            names.append(_name(n))
+    return names
+
+
+def _facts(f: str, tree, text: str) -> list[dict]:
+    """Signatures of public functions (DEP-07), module-level mutable state (CLS-04),
+    branch count and SQL text (BND-01, BND-03, BND-04)."""
+    out = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith("_"):
+            types = []
+            for a in [*node.args.args, *node.args.kwonlyargs]:
+                types += _annotation_names(a.annotation)
+            types += _annotation_names(node.returns)
+            if types:
+                out.append({"file": f, "line": node.lineno, "kind": "signature",
+                            "detail": {"name": node.name, "types": sorted(set(types))}})
+        if isinstance(node, ast.Global):
+            out.append({"file": f, "line": node.lineno, "kind": "mutable_state", "detail": "global " + ", ".join(node.names)})
+    for node in tree.body:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            value = node.value
+            target = node.targets[0] if isinstance(node, ast.Assign) else node.target
+            name = target.id if isinstance(target, ast.Name) else ""
+            if name and not name.isupper() and not name.startswith("__") and isinstance(value, (ast.List, ast.Dict, ast.Set, ast.Call)) \
+                    and not (isinstance(value, ast.Call) and _name(value.func) in ("re.compile", "compile",
+                             "frozenset", "tuple", "namedtuple", "TypeVar", "Path", "dataclass", "field")):
+                out.append({"file": f, "line": node.lineno, "kind": "mutable_state", "detail": f"module variable {name}"})
+    out += C.generic_facts(f, _strip_py(text), text)
+    return out
+
+
+def _strip_py(text: str) -> str:
+    import io
+    import tokenize
+    keep = []
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            if tok.type not in (tokenize.COMMENT, tokenize.STRING):
+                keep.append(tok.string)
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        return text
+    return " ".join(keep)
+
+
 def _dynamic(node) -> tuple[str | None, bool]:
     """(module, is_dynamic_import) for importlib.import_module(...) / __import__(...)."""
     if not isinstance(node, ast.Call):
@@ -118,7 +169,11 @@ def extract(root: Path, files: list[str], _req: dict) -> dict:
                     refs.append((sub if _resolve(root, sub) else mod, node.lineno))
                     bound[a.asname or a.name] = sub
             elif isinstance(node, ast.ClassDef):
-                out["symbols"].append({"file": f, "name": node.name, "abstract": _abstract(node)})
+                methods = [n for n in node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+                out["symbols"].append({"file": f, "name": node.name, "abstract": _abstract(node),
+                                       "methods": len(methods), "line": node.lineno})
+        out.setdefault("facts", []).extend(_facts(f, tree, C.read_text(root / f)))
+
         def origin(expr) -> str | None:
             name = _name(expr)
             if not name:

@@ -16,7 +16,7 @@
 | 架构配置 | 目标项目的 `arch.yml` | 层、组件、禁止库、阈值和例外 |
 | 核心 | `core/` | 规则引擎、指标、基线、输出格式 |
 | 语言插件 | `plugins/languages/<语言>/` | 源码转依赖图，本语言特有规则 |
-| 入口 | `adapters/cli`、`adapters/mcp`、`adapters/githook` | 三个入口共用核心，结果一致 |
+| 入口 | `adapters/cli.py`、`integrations/mcp_server.py`、`integrations/setup.py`（pre-commit） | 三个入口共用 `core`，结果一致 |
 | 基线 | 目标项目的 `.cleararch/baseline.json` | 接入时已有的违规，只阻断新增问题 |
 | 指标历史 | 目标项目的 `.cleararch/metrics/<版本>.json` | 每次发布的 I、A、D 值 |
 

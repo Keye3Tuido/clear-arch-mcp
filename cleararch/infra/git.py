@@ -8,9 +8,10 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+from cleararch.domain.autoconfig import PROJECT_MARKERS
 
-class GitError(RuntimeError):
-    pass
+
+from cleararch.core.ports import VcsError as GitError  # noqa: E402  (the port's error type)
 
 
 def _git(root: Path, *args: str) -> str:
@@ -96,3 +97,63 @@ def submodules(root: Path) -> list[str]:
     except GitError:
         return []
     return sorted(e.split("\t", 1)[1] for e in out.split("\0") if e.startswith("160000 ") and "\t" in e)
+
+
+run = _git
+
+
+def is_project_root(root: Path) -> bool:
+    """Only write arch.yml at the top of a git work tree or a directory with a build file."""
+    if root == Path.home():
+        return False
+    if any((root / m).exists() for m in PROJECT_MARKERS):
+        return True
+    try:
+        top = _git(root, "rev-parse", "--show-toplevel").strip()
+    except GitError:
+        return False
+    return bool(top) and Path(top).resolve() == root.resolve()
+
+
+
+
+def commits(root: Path, days: int) -> list[list[str]]:
+    """Files changed by each non-merge commit in the last ``days`` days (paths relative to root)."""
+    try:
+        out = _git(root, "log", f"--since={int(days)}.days", "--no-merges", "--relative", "--name-only",
+                   "--format=@@%H", "--", ".")
+    except GitError:
+        return []
+    result, cur = [], None
+    for line in out.splitlines():
+        if line.startswith("@@"):
+            if cur:
+                result.append(cur)
+            cur = []
+        elif line.strip() and cur is not None:
+            cur.append(line.strip())
+    if cur:
+        result.append(cur)
+    return result
+
+
+def added_files(root: Path, base: str = "HEAD") -> list[str]:
+    """Files that are new relative to ``base`` (added or untracked)."""
+    try:
+        if has_commits(root):
+            added = _paths(_git(root, "diff", "--relative", "--name-only", "-z", "--diff-filter=A", base, "--"))
+        else:
+            added = []
+        untracked = _paths(_git(root, "ls-files", "--others", "--exclude-standard", "-z"))
+    except GitError:
+        return []
+    return sorted(set(added) | set(untracked))
+
+
+def tags(root: Path) -> list[tuple[str, str]]:
+    """(tag, commit) pairs, oldest first."""
+    try:
+        out = _git(root, "for-each-ref", "--sort=creatordate", "--format=%(refname:short) %(objectname)", "refs/tags")
+    except GitError:
+        return []
+    return [tuple(l.split()[:2]) for l in out.splitlines() if len(l.split()) >= 2]

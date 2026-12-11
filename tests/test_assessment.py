@@ -1,0 +1,183 @@
+"""Rule-by-rule assessment, review prompts, recorded decisions and the ADR."""
+from __future__ import annotations
+
+import os
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+from cleararch.core import service
+from cleararch.domain import assessment
+from tests.test_core import git
+
+
+def mk(files: dict[str, str]) -> Path:
+    root = Path(tempfile.mkdtemp()).resolve()
+    for rel, text in files.items():
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(textwrap.dedent(text).lstrip("\n"))
+    git(root, "init", "-q")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "c")
+    return root
+
+
+def rules_of(result: dict) -> dict:
+    return {r["id"]: r for r in result["standard"]["assessment"]["rules"]}
+
+
+class AssessmentTest(unittest.TestCase):
+    def setUp(self):
+        self._env = os.environ.pop("CLEARARCH_PLUGIN_PATH", None)
+
+    def tearDown(self):
+        if self._env is not None:
+            os.environ["CLEARARCH_PLUGIN_PATH"] = self._env
+
+    def test_every_rule_in_the_document_is_assessed(self):
+        root = mk({"src/domain/a.py": "x = 1\n", "src/web/b.py": "from domain import a\n"})
+        r = service.check(root, scope="full")
+        ids = {x["id"] for x in r["standard"]["assessment"]["rules"]}
+        documented = {x["id"] for x in service._rule_rows(service.rules_document())}
+        self.assertEqual(ids, documented)
+        for x in r["standard"]["assessment"]["rules"]:
+            self.assertIn(x["kind"], ("auto", "measure", "semantic"))
+            self.assertIn(x["status"], ("pass", "fail", "warn", "info", "review", "n/a"))
+
+    def test_structural_rules_are_decided(self):
+        root = mk({
+            "src/domain/__init__.py": "",
+            "src/domain/order.py": "class Order:\n    pass\n",
+            "src/domain/store.py": textwrap.dedent("""
+                from typing import Protocol
+                from web.page import Page
+                registry = []
+                class SqlOrderRepo(Protocol):
+                    def save(self) -> None: ...
+                def show(p: Page) -> None:
+                    q = "SELECT id FROM orders"
+            """),
+            "src/web/__init__.py": "",
+            "src/web/page.py": "class Page:\n    pass\n",
+            "src/domain/testing/fakes.py": "class FakeRepo:\n    pass\n",
+        })
+        rules = rules_of(service.check(root, scope="full"))
+        self.assertEqual(rules["DEP-07"]["status"], "fail")      # outer type in an inner signature
+        self.assertEqual(rules["BND-03"]["status"], "fail")      # SQL text in an inner layer
+        self.assertEqual(rules["CLS-03"]["status"], "fail")      # technology in an interface name
+        self.assertEqual(rules["CLS-04"]["status"], "warn")      # module-level mutable list
+        self.assertEqual(rules["TST-04"]["status"], "fail")      # test support inside production
+        self.assertEqual(rules["DEP-03"]["status"], "fail")      # outward dependency not inverted
+
+    def test_semantic_rules_ask_the_agent(self):
+        root = mk({"src/domain/a.py": "x = 1\n", "src/web/b.py": "x = 1\n"})
+        (root / "src/domain/a.py").write_text("x = 2\n")
+        r = service.check(root)
+        review = {x["rule"]: x["ask"] for x in r["standard"]["assessment"]["review"]}
+        self.assertIn("CMP-01", review)
+        self.assertIn("CMP-06", review)
+        self.assertIn("CLS-01", review)  # an existing inner file was modified
+        self.assertIn("review CMP-01", __import__("cleararch.adapters.output", fromlist=["x"]).check(r, "agent"))
+
+    def test_change_coupling_from_history(self):
+        root = mk({"src/domain/a.py": "x = 1\n", "src/web/b.py": "x = 1\n"})
+        for n in range(4):
+            (root / "src/domain/a.py").write_text(f"x = {n}\n")
+            (root / "src/web/b.py").write_text(f"y = {n}\n")
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", f"c{n}")
+        r = rules_of(service.check(root, scope="full"))["CMP-02"]
+        self.assertEqual(r["metrics"]["pairs_across_components"], 1)
+        self.assertTrue(any("src/domain/a.py + src/web/b.py" in e for e in r["evidence"]))
+
+    def test_build_links_are_checked(self):
+        root = mk({
+            "core/CMakeLists.txt": "add_library(core core.cpp)\ntarget_link_libraries(core PRIVATE ui)\n",
+            "core/core.cpp": "int a;\n",
+            "ui/CMakeLists.txt": "add_library(ui ui.cpp)\n",
+            "ui/ui.cpp": "int b;\n",
+        })
+        text = ("version: 1\nlayers: [entities, frameworks]\ncomponents:\n"
+                "  - { name: core, layer: entities, path: core }\n  - { name: ui, layer: frameworks, path: ui }\n")
+        (root / "arch.yml").write_text(text)
+        r = rules_of(service.check(root, scope="full"))["STR-03"]
+        self.assertEqual(r["status"], "fail")
+        self.assertIn("core/CMakeLists.txt:2", r["evidence"][0])
+
+    def test_release_metrics_saved_at_tag_and_compared(self):
+        root = mk({"src/domain/a.py": "x = 1\n", "src/web/b.py": "from domain import a\n"})
+        service.check(root, scope="full")
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "arch")
+        git(root, "tag", "v1")
+        service.check(root, scope="full")
+        self.assertTrue((root / ".cleararch/metrics/v1.json").is_file())
+        r = rules_of(service.check(root, scope="full"))["MET-07"]
+        self.assertEqual(r["metrics"]["saved"], ["v1"])
+
+    def test_adr_written_and_decisions_recorded(self):
+        root = mk({"src/domain/a.py": "x = 1\n", "src/web/b.py": "x = 1\n"})
+        service.check(root, scope="full")
+        adr = root / "docs/adr/architecture-assessment.md"
+        self.assertTrue(adr.is_file())
+        first = adr.read_text()
+        self.assertIn("| CMP-01 | semantic | review |", first)
+        service.check(root, scope="full")
+        self.assertEqual(adr.read_text(), first)  # deterministic: no churn between checks
+        service.record_decision(root, "CMP-01", "a.py serves one actor (ordering)", "single use case")
+        service.check(root, scope="full")
+        self.assertIn("**CMP-01**", adr.read_text())
+        self.assertIn("serves one actor", adr.read_text())
+        with self.assertRaises(service.ServiceError):
+            service.record_decision(root, "XYZ-99", "x")
+        with self.assertRaises(service.ServiceError):
+            service.record_decision(root, "CMP-01", "  ")
+
+    def test_embedded_rules(self):
+        root = mk({
+            "src/hal/gpio.c": "#include <stm32f4xx.h>\nvoid gpio(void) {}\n",
+            "src/domain/logic.c": "#include <stm32f4xx.h>\n#include <pthread.h>\n__attribute__((interrupt)) void isr(void) {}\n",
+        })
+        text = ("version: 1\nlayers: [entities, frameworks]\ncomponents:\n"
+                "  - { name: domain, layer: entities, path: src/domain }\n"
+                "  - { name: hal, layer: frameworks, path: src/hal }\n")
+        (root / "arch.yml").write_text(text)
+        rules = rules_of(service.check(root, scope="full"))
+        self.assertEqual([rules[k]["status"] for k in ("EMB-01", "EMB-02", "EMB-04")], ["fail", "fail", "fail"])
+        self.assertTrue(all("src/domain/logic.c" in rules[k]["evidence"][0] for k in ("EMB-01", "EMB-02", "EMB-04")))
+
+    def test_no_false_positives_on_prose_constants_and_domain_names(self):
+        root = mk({
+            "src/domain/a.py": textwrap.dedent('''
+                """Select the order from the list and update the set."""
+                from typing import Protocol
+                msg = "please select one from the menu"
+                __all__ = ["f"]
+                LIMITS = {"a": 1}
+                class FileNamePolicy(Protocol):
+                    def ok(self) -> bool: ...
+            '''),
+            "src/web/b.py": "x = 1\n",
+        })
+        rules = rules_of(service.check(root, scope="full"))
+        self.assertEqual(rules["BND-03"]["status"], "pass")
+        self.assertNotEqual(rules["CLS-03"]["status"], "fail")
+        self.assertEqual(rules["CLS-04"]["status"], "info")
+
+    def test_js_constants_are_not_mutable_state(self):
+        root = mk({"src/domain/a.ts": "export const COLORS = ['r'];\nexport const cfg = { a: 1 } as const;\n"
+                                      "let counter = 0;\n", "src/web/w.ts": "export const x = 1;\n"})
+        r = rules_of(service.check(root, scope="full"))["CLS-04"]
+        self.assertEqual(r["evidence"], ["src/domain/a.ts:3 module variable counter"])
+
+    def test_overview_counts(self):
+        res = [{"id": "A", "kind": "auto", "status": "fail", "summary": "x"},
+               {"id": "B", "kind": "semantic", "status": "review", "summary": "y", "ask": "q"}]
+        ov = assessment.overview(res)
+        self.assertEqual((ov["failed"], ov["review"]), (["A"], ["B"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

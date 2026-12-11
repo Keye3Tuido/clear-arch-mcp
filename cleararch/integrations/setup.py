@@ -12,7 +12,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from cleararch.core import config
+from cleararch.core import configstore
+from cleararch.domain import config
 
 MARKER = "# cleararch-managed-hook"
 BEGIN, END = "<!-- cleararch:begin -->", "<!-- cleararch:end -->"
@@ -91,7 +92,7 @@ def install_hook(root: Path) -> str:
 
 
 def agents_section(root: Path) -> str:
-    cfg = config.load(root)
+    cfg = configstore.load(root)
     return TEMPLATE.read_text(encoding="utf-8").replace("{layers}", " -> ".join(f"`{l}`" for l in cfg.layers))
 
 
@@ -121,7 +122,7 @@ def run(root: Path, hook: bool = True, agents_md: bool = True) -> list[str]:
     from cleararch.core import service
     try:
         root, notes = service.prepare(root)  # creates arch.yml when the project has none
-        config.load(root)
+        configstore.load(root)
     except (config.ConfigError, service.ServiceError) as e:
         raise SetupError(str(e)) from e
     out = list(notes)

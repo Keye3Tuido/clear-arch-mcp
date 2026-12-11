@@ -21,8 +21,8 @@ import json
 from pathlib import Path
 
 from . import baseline as _baseline
-from . import config as _config
-from . import gitchanges
+from cleararch.domain import config as _config
+from . import ports
 
 STATE = Path(".cleararch") / "state.json"
 
@@ -36,8 +36,8 @@ def digest(path: Path) -> str | None:
 
 def _git(root: Path, *args: str) -> str | None:
     try:
-        return gitchanges._git(root, *args)
-    except gitchanges.GitError:
+        return ports.vcs().run(root, *args)
+    except ports.VcsError:
         return None
 
 
@@ -81,13 +81,13 @@ def changed_since(root: Path, commit: str | None) -> set[str] | None:
     if not commit:
         return None
     try:
-        return set(gitchanges.changed(root, commit))
-    except gitchanges.GitError:
+        return set(ports.vcs().changed(root, commit))
+    except ports.VcsError:
         return None
 
 
 def _config_at(root: Path, commit: str) -> dict:
-    from .yamlsubset import YamlError, loads
+    from cleararch.domain.yamlsubset import YamlError, loads
     text = _git(root, "show", f"{commit}:{_config.CONFIG_NAME}")
     try:
         data = loads(text or "")
@@ -119,6 +119,18 @@ def logged_changes(root: Path) -> set[str]:
 
 def _as_list(v) -> list[str]:
     return [v] if isinstance(v, str) else [str(x) for x in v or []]
+
+
+def _subject(change: str) -> str:
+    """What a weakening change is about (a component name, or the setting), for matching
+    a change against what is still in effect in the final version."""
+    if change.startswith("component "):
+        return change.split()[1]
+    if " public -> " in change:
+        return change.split(" public -> ")[0]
+    if ": " in change and " -> " in change and not change.startswith(("layer order", "forbidden")):
+        return change.split(":")[0]
+    return change.split(":")[0]
 
 
 def weakening(old: dict, new: dict, still_has_sources) -> list[str]:
@@ -182,17 +194,23 @@ def unlogged_config_changes(root: Path, sources: list[str], inferred_ignore: lis
     def has_sources(path: str) -> bool:
         return any(d == path or d.startswith(path + "/") for d in src_dirs)
 
-    from .yamlsubset import YamlError, loads
+    from cleararch.domain.yamlsubset import YamlError, loads
     try:
         work = loads((root / _config.CONFIG_NAME).read_text(encoding="utf-8"))
     except (OSError, YamlError):
         work = None
-    versions = [(c[:12], _config_at(hist, c)) for c in commits]
+    versions = [(c[:12], v) for c in commits if (v := _config_at(hist, c))]  # skip unparseable versions
     if isinstance(work, dict):
         versions.append(("work tree", work))  # uncommitted edits count too
+    if not versions:
+        return []
+    final = versions[-1][1]
     found, prev = [], versions[0][1]
     for c, cur in versions[1:]:
+        still = set(weakening(prev, final, has_sources))  # only weakening that is still in effect
         for w in weakening(prev, cur, has_sources):
+            if w not in still and _subject(w) not in {_subject(s) for s in still}:
+                continue  # reverted later
             layoutish = (": " in w and " -> " in w and not w.startswith("layer order")) or " public -> " in w
             if layoutish and prev.get("confirmed") is False:
                 continue  # reviewing an inferred layout: correcting guesses is the point
@@ -210,7 +228,7 @@ def unapproved_exceptions(root: Path, cfg: _config.Config) -> list[dict]:
 
     Approval is the human step (`cleararch exception approve`); an exception written into
     arch.yml by hand or by an agent skips it."""
-    from .yamlsubset import YamlError, loads
+    from cleararch.domain.yamlsubset import YamlError, loads
     approved = set()
     d = root / ".cleararch" / "requests"
     for p in sorted(d.glob("*.yml")) if d.is_dir() else []:

@@ -25,7 +25,7 @@ import tempfile
 import venv
 from pathlib import Path
 
-import cleararch
+from cleararch.domain.version import __version__
 
 from . import clients, updates
 
@@ -62,7 +62,7 @@ if not _ok(version):  # fall back to the newest complete copy
         sys.exit("cleararch: no installed version found in " + str(versions) + "; run the installer again")
     version = found[-1]
 sys.path.insert(0, str(versions / version))
-from cleararch.adapters.cli import main  # noqa: E402
+from cleararch.commands import main  # noqa: E402
 
 sys.exit(main())
 '''
@@ -78,7 +78,7 @@ def _ignore(_dir: str, names: list[str]) -> set[str]:
 
 def copy_running(home: Path) -> str:
     """Copy the running package into ``versions/<version>`` (atomic). Returns the version."""
-    version = cleararch.__version__
+    version = __version__
     target = home / "versions" / version
     src = updates.running_package()
     if src.parent.resolve() == target.resolve():
@@ -207,7 +207,7 @@ def status(home: Path | None = None) -> dict:
         py = json.loads((home / "python.json").read_text(encoding="utf-8"))["python"]
     except (OSError, ValueError, KeyError):
         pass
-    return {"home": str(home), "running": cleararch.__version__, "current": updates.current_version(home),
+    return {"home": str(home), "running": __version__, "current": updates.current_version(home),
             "running_from_install": updates.installed_root(home) is not None, "python": py,
             "clients": {c.key: _registered(c) for c in clients.detected()}}
 

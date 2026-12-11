@@ -12,7 +12,7 @@ import tempfile
 from collections.abc import Iterable
 from pathlib import Path
 
-from .model import Violation
+from cleararch.domain.model import Violation
 
 BASELINE_PATH = Path(".cleararch") / "baseline.json"
 FORMAT = 1

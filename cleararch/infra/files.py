@@ -8,7 +8,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from . import gitchanges
+from . import git as gitchanges
+from .build import deploy_units, links as build_links  # noqa: F401  (Files port)
 
 SKIP_DIRS = {"node_modules", "venv", "__pycache__", "build", "dist", "target", "out"}
 

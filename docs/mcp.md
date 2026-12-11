@@ -19,7 +19,7 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
             ┌──────────── core（规则、指标、基线）────────────┐
             │                                                 │
    CLI  ────┤                                                 ├──── 语言插件
-   MCP  ────┤             plugin_host（插件协议）             │    plugins/languages/*
+   MCP  ────┤          infra/plugins.py（插件协议）           │    plugins/languages/*
  git hook ──┘                                                 │
             └─────────────────────────────────────────────────┘
 ```
@@ -135,7 +135,7 @@ args:    ["mcp"]
 ## 7. 实现选择
 
 - 核心和插件宿主用 Python 3.10+ 标准库实现，不引入第三方依赖，便于在各平台安装。
-- MCP 服务是一个薄适配层（`cleararch/adapters/mcp_server.py`），使用 MCP 官方 Python SDK，固定为 `mcp==2.3.0`（MIT 许可）。SDK 是可选依赖，用 `pip install 'cleararch[mcp]'` 安装，只在运行 `cleararch mcp` 时需要。新旧两代协议的兼容由 SDK 处理，尚未用真实客户端逐个验证。
+- MCP 服务是一个薄适配层（`cleararch/integrations/mcp_server.py`），使用 MCP 官方 Python SDK，固定为 `mcp==2.3.0`（MIT 许可）。SDK 是可选依赖，用 `pip install 'cleararch[mcp]'` 安装，只在运行 `cleararch mcp` 时需要。新旧两代协议的兼容由 SDK 处理，尚未用真实客户端逐个验证。
 - 语言插件通过子进程和 JSON 协议调用，可以用任何语言编写（见 [plugins.md](plugins.md)）。
 - 发布方式（计划）：以 `cleararch` 为名发布到 PyPI，命令名也是 `cleararch`。发布后可用 `uvx --from 'cleararch[mcp]' cleararch mcp` 直接启动。目前尚未发布，需从源码安装。
 

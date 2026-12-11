@@ -47,6 +47,10 @@ PLATFORM_MACRO = re.compile(
 MACRO_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]+([A-Za-z_]\w*)', re.M)
 NEW = re.compile(r"\bnew\s+(?:\(\s*\w+\s*\)\s*)?((?:\w+::)*\w+)")
 BASES = re.compile(r"(?<![\w:])(?:class|struct)\s+\w+\s*(?:final\s*)?:([^;{()]*)\{")
+CHIP_EXT = re.compile(r"\b(__attribute__\s*\(\(\s*(?:section|interrupt|isr|naked|packed)\b[^)]*\)\)|__interrupt\b|"
+                      r"__irq\b|__far\b|__near\b|__xdata\b|__code\b|__sfr\b|__asm\b|asm\s*volatile\b|__packed\b|"
+                      r"#\s*pragma\s+(?:vector|interrupt|location|section))")
+STATIC_MUTABLE = re.compile(r"^[ \t]*static\s+(?!const\b|constexpr\b|inline\b|void\b|\w+\s*\()(?:[\w:<>*& ]+?)\s+(\w+)\s*(?:\[[^\]]*\])?\s*(?:=[^;(]*)?;", re.M)
 IF0 = re.compile(r"^[ \t]*#[ \t]*if[ \t]+0\b.*?^[ \t]*#[ \t]*(?:else|elif|endif)\b", re.M | re.S)
 DYNAMIC_CAST = re.compile(r"\bdynamic_cast\s*<\s*([\w:]+)")
 
@@ -162,7 +166,9 @@ def symbols(rel: str, code: str) -> list[dict]:
             continue
         brace = m.end() - 1
         end = C.matching_brace(code, brace)
-        out.append({"file": rel, "name": m.group(2), "abstract": is_abstract(code[brace + 1:end - 1])})
+        body = code[brace + 1:end - 1]
+        out.append({"file": rel, "name": m.group(2), "abstract": is_abstract(body), "line": C.line_of(code, m.start()),
+                    "methods": sum(1 for s, _ in _members(ACCESS.sub(" ", body)) if "(" in s and not NEUTRAL.match(s))})
     for m in TYPEDEF_ANON.finditer(code):
         brace = m.end() - 1
         end = C.matching_brace(code, brace)
@@ -198,7 +204,7 @@ def _declared(root: Path, rel: str) -> set[str]:
 
 def extract(root: Path, files: list[str], _req: dict) -> dict:
     dirs = include_dirs(root)
-    out: dict = {"files": [], "deps": [], "symbols": [], "external": [], "uses": [], "notes": []}
+    out: dict = {"files": [], "deps": [], "symbols": [], "external": [], "uses": [], "notes": [], "facts": []}
     for f in files:
         text = C.read_text(root / f)
         out["files"].append({"path": f})
@@ -213,6 +219,13 @@ def extract(root: Path, files: list[str], _req: dict) -> dict:
                 out["external"].append({"from": f, "name": name.replace("\\", "/").lower(), "line": line})
         bare = _blank_if0(C.strip_c_like(text, keep_strings=False))
         out["symbols"].extend(symbols(f, bare))
+        out["facts"].extend(C.generic_facts(f, bare, with_strings))
+        for m in CHIP_EXT.finditer(bare):
+            out["facts"].append({"file": f, "line": C.line_of(bare, m.start()), "kind": "chip_extension",
+                                 "detail": m.group(1)[:40]})
+        for m in STATIC_MUTABLE.finditer(bare):
+            out["facts"].append({"file": f, "line": C.line_of(bare, m.start()), "kind": "mutable_state",
+                                 "detail": f"static or global variable {m.group(1)}"})
         for m in MACRO_INCLUDE.finditer(bare):
             out["notes"].append({"file": f, "line": C.line_of(bare, m.start()),
                                  "message": f"#include {m.group(1)} uses a macro; its target is not checked"})

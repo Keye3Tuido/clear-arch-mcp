@@ -1,1 +1,1 @@
-"""Language-neutral core: model, config, rules, metrics, baseline and plugin host."""
+"""Use cases: check, maintain arch.yml, baseline, exceptions. Git and plugins only through ports."""

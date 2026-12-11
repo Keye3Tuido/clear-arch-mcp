@@ -31,12 +31,12 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-import cleararch
+from cleararch.domain.version import __version__
 
 REPOSITORY = "Keye3Tuido/clear-arch-mcp"
 ASSET = "cleararch.zip"
 TOP = "cleararch"
-REQUIRED = ("VERSION", "cleararch/__init__.py", "cleararch/adapters/cli.py", "cleararch/core/service.py")
+REQUIRED = ("VERSION", "cleararch/__init__.py", "cleararch/commands.py", "cleararch/core/service.py")
 MAX_BYTES = 16 * 1024 * 1024
 MAX_ENTRIES = 2000
 THROTTLE_SECONDS = 600
@@ -62,7 +62,7 @@ def default_home() -> Path:
 
 
 def running_package() -> Path:
-    return Path(cleararch.__file__).resolve().parent
+    return Path(__file__).resolve().parent.parent  # the cleararch package directory
 
 
 def installed_root(home: Path) -> Path | None:
@@ -125,7 +125,7 @@ class _Redirect(HTTPRedirectHandler):
 
 
 def fetch(url: str, allowed: set, limit: int) -> bytes:
-    req = Request(url, headers={"User-Agent": f"cleararch/{cleararch.__version__}",
+    req = Request(url, headers={"User-Agent": f"cleararch/{__version__}",
                                 "Accept": "application/vnd.github+json"})
     with build_opener(_Redirect(allowed)).open(req, timeout=6) as resp:
         data = resp.read(limit + 1)
@@ -275,7 +275,7 @@ def check(home: Path | None = None, *, apply: bool | None = None, force: bool = 
     (installed; restart the MCP server to use it) or ``error``.
     """
     home = home or default_home()
-    running = cleararch.__version__
+    running = __version__
     base = {"current": running}
     if os.environ.get("CLEARARCH_NO_UPDATE"):
         return {**base, "status": "disabled"}

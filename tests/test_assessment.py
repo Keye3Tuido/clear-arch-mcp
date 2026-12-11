@@ -5,6 +5,7 @@ import os
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from cleararch.core import service
@@ -75,11 +76,15 @@ class AssessmentTest(unittest.TestCase):
         root = mk({"src/domain/a.py": "x = 1\n", "src/web/b.py": "x = 1\n"})
         (root / "src/domain/a.py").write_text("x = 2\n")
         r = service.check(root)
-        review = {x["rule"]: x["ask"] for x in r["standard"]["assessment"]["review"]}
-        self.assertIn("CMP-01", review)
-        self.assertIn("CMP-06", review)
-        self.assertIn("CLS-01", review)  # an existing inner file was modified
-        self.assertIn("review CMP-01", __import__("cleararch.adapters.output", fromlist=["x"]).check(r, "agent"))
+        a = r["standard"]["assessment"]
+        review = {x["rule"]: x["ask"] for x in a["review"]}
+        checklist = {x["rule"] for x in a["checklist"]}
+        self.assertIn("CLS-01", review)  # an existing inner file was modified: evidence names it
+        self.assertIn("CMP-06", checklist)  # no file evidence: answered in the summary, not recorded
+        self.assertIn("CMP-01", review.keys() | checklist)
+        text = __import__("cleararch.adapters.output", fromlist=["x"]).check(r, "agent")
+        self.assertIn("review CLS-01", text)
+        self.assertIn("checklist", text)
 
     def test_change_coupling_from_history(self):
         root = mk({"src/domain/a.py": "x = 1\n", "src/web/b.py": "x = 1\n"})
@@ -134,6 +139,76 @@ class AssessmentTest(unittest.TestCase):
             service.record_decision(root, "XYZ-99", "x")
         with self.assertRaises(service.ServiceError):
             service.record_decision(root, "CMP-01", "  ")
+
+    def test_recorded_decision_settles_review_until_evidence_changes(self):
+        root = mk({"src/domain/a.py": "x = 1\n", "src/web/b.py": "x = 1\n"})
+        service.check(root, scope="full")
+        (root / "src/domain/a.py").write_text("x = 2\n")  # CLS-01: an inner-layer file was modified
+        r = service.check(root)
+        a = r["standard"]["assessment"]
+        self.assertIn("CLS-01", r["self_review"])
+        self.assertTrue(all(c["rule"] not in r["self_review"] for c in a["checklist"]))
+        out = service.record_decisions(root, [{"rule": "CLS-01", "decision": "edit needed"},
+                                              {"rule": "DEP-11", "decision": "no new switches"}])
+        self.assertEqual([e["rule"] for e in out["recorded_all"]], ["CLS-01", "DEP-11"])
+        self.assertEqual(out["recorded"]["rule"], "CLS-01")  # single-entry shape kept for old clients
+        self.assertEqual(list(out["recorded"]["files"]), ["src/domain/a.py"])
+        self.assertEqual(out["recorded_all"][1]["files"], {})  # checklist rule: nothing to bind
+        self.assertNotIn("CLS-01", service.check(root)["self_review"])
+        again = service.record_decisions(root, [{"rule": "CLS-01", "decision": "still needed"}])
+        self.assertEqual(list(again["recorded"]["files"]), ["src/domain/a.py"])  # settled rule keeps its files
+        self.assertNotIn("CLS-01", service.check(root)["self_review"])
+        (root / "src/web/b.py").write_text("x = 3\n")  # not in CLS-01's evidence
+        self.assertNotIn("CLS-01", service.check(root)["self_review"])
+        (root / "src/domain/a.py").write_text("x = 4\n")
+        self.assertIn("CLS-01", service.check(root)["self_review"])
+        before = (root / ".cleararch/decisions.jsonl").read_text()
+        for bad in ([{"rule": "CLS-01", "decision": "ok"}, {"rule": "XYZ-99", "decision": "x"}],
+                    [{"rule": "CLS-01", "decision": "ok"}, {"rule": "CMP-01", "decision": "ok", "reason": None}]):
+            with self.assertRaises(service.ServiceError):
+                service.record_decisions(root, bad)
+        self.assertEqual((root / ".cleararch/decisions.jsonl").read_text(), before)  # nothing half-written
+
+    def test_coverage_uses_full_evidence_not_the_shown_list(self):
+        files = {f"src/usecases/u{n}.py": f"class C{n}:\n" + "".join(f"    def m{k}(self): pass\n" for k in range(12))
+                 for n in range(12)}
+        root = mk({"src/domain/e.py": "x = 1\n", **files})
+        for n in range(12):
+            (root / f"src/usecases/u{n}.py").write_text(files[f"src/usecases/u{n}.py"] + "X = 1\n")
+        r = service.check(root)
+        item = next((i for i in r["standard"]["assessment"]["review"] if len(i["files"]) > 10), None)
+        if item is None:
+            self.skipTest("no rule produced more than 10 evidence files here")
+        service.record_decisions(root, [{"rule": item["rule"], "decision": "ok"}])
+        self.assertNotIn(item["rule"], service.check(root)["self_review"])
+        last = item["files"][-1]
+        (root / last).write_text((root / last).read_text() + "Y = 2\n")
+        self.assertIn(item["rule"], service.check(root)["self_review"])
+
+    def test_self_review_falls_back_when_assessment_fails(self):
+        root = mk({"src/domain/a.py": "x = 1\n", "src/web/b.py": "x = 1\n"})
+        (root / "src/domain/a.py").write_text("x = 2\n")
+        with mock.patch.object(service._assess, "run", side_effect=RuntimeError("boom")):
+            r = service.check(root)
+        self.assertEqual(r["self_review"], service.SELF_REVIEW)
+
+    def test_staged_check_reads_decisions_from_the_work_tree(self):
+        root = mk({"src/domain/a.py": "x = 1\n", "src/web/b.py": "x = 1\n"})
+        service.check(root, scope="full")
+        (root / "src/domain/a.py").write_text("x = 2\n")
+        git(root, "add", "src/domain/a.py")
+        self.assertIn("CLS-01", service.check(root, scope="staged")["self_review"])
+        service.record_decisions(root, [{"rule": "CLS-01", "decision": "edit needed"}])  # not staged
+        self.assertNotIn("CLS-01", service.check(root, scope="staged")["self_review"])
+
+    def test_test_files_may_depend_on_production_code(self):
+        root = mk({"src/domain/a.py": "x = 1\n", "tests/test_a.py": "from src.domain import a\n"})
+        service.check(root, scope="full")
+        r = service.can_depend(root, "tests/test_a.py", ["src/domain/a.py", "sqlite3"])
+        self.assertTrue(all(x["allowed"] for x in r["results"]), r)
+        self.assertEqual(r["results"][0].get("resolved"), "src/domain/a.py")
+        bad = service.can_depend(root, "tests/test_a.py", ["../../outside/x.py"])["results"][0]
+        self.assertFalse(bad["allowed"], bad)
 
     def test_embedded_rules(self):
         root = mk({

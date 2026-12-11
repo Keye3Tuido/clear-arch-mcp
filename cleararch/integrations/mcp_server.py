@@ -46,7 +46,8 @@ INSTRUCTIONS = (
     "Call arch_context before creating a file or entering an unfamiliar directory. "
     "Call arch_can_depend before adding an import or include. "
     "Call arch_check before finishing a task and fix every blocking item. "
-    "Answer every 'review' item arch_check returns and record each conclusion with arch_record_decision; "
+    "Judge the 'review' items arch_check returns (they name files) and record the conclusions in one "
+    "arch_record_decision call; answer 'checklist' questions in your summary without recording them; "
     "report warnings in your summary. "
     "If arch_context says the layout is not confirmed, check the inferred layers and fix or confirm them "
     "with arch_layout. Do not edit arch.yml or the baseline by hand; ask for waivers with arch_request_exception."
@@ -168,8 +169,15 @@ class LayoutResult(BaseModel):
     notes: list[str] = []
 
 
+class DecisionIn(BaseModel):
+    rule: str = Field(description="Rule id, for example CMP-01.")
+    decision: str = Field(description="What you concluded, in one or two sentences.")
+    reason: str = Field("", description="Evidence or reasoning.")
+
+
 class DecisionResult(BaseModel):
     recorded: dict[str, Any]
+    recorded_all: list[dict[str, Any]] = []
     adr: str
     next_step: str
 
@@ -291,16 +299,20 @@ def build() -> MCPServer:
         return _result(data, f"Request {data['id']} recorded. {data['next_step']}")
 
     @srv.tool(annotations=REQUEST, description=(
-        "Record your conclusion for a rule that needs judgement (the 'review' items of arch_check, such as "
-        "CMP-01 or CMP-06). Decisions are appended to .cleararch/decisions.jsonl and written into the "
-        "project's ADR (docs/adr/architecture-assessment.md)."))
+        "Record your conclusions for the 'review' items of arch_check, all in one call via `decisions` "
+        "(or one via rule/decision). A decision stays valid until a file in its evidence changes, so "
+        "arch_check stops asking. Decisions go to .cleararch/decisions.jsonl and the project's ADR."))
     def arch_record_decision(project_root: ProjectRoot,
-                             rule: Annotated[str, Field(description="Rule id, for example CMP-01.")],
-                             decision: Annotated[str, Field(description="What you concluded, in one or two sentences.")],
+                             decisions: Annotated[list[DecisionIn], Field(description="Conclusions to record.")] = [],
+                             rule: Annotated[str, Field(description="Single rule id (when not using decisions).")] = "",
+                             decision: Annotated[str, Field(description="Single conclusion.")] = "",
                              reason: Annotated[str, Field(description="Evidence or reasoning.")] = "",
                              ) -> Annotated[CallToolResult, DecisionResult]:
-        data = _call(service.record_decision, project_root, rule, decision, reason, "agent")
-        return _result(data, f"recorded {data['recorded']['rule']}; {data['next_step']}")
+        items = [d.model_dump() for d in decisions] or [{"rule": rule, "decision": decision, "reason": reason}]
+        if not decisions and not rule.strip():
+            raise ToolError("pass decisions (a list of {rule, decision, reason}) or rule and decision")
+        data = _call(service.record_decisions, project_root, items, "agent")
+        return _result(data, f"recorded {', '.join(e['rule'] for e in data['recorded_all'])}; {data['next_step']}")
 
     @srv.resource("cleararch://rules", mime_type="text/markdown",
                   description="Full architecture rules document.")

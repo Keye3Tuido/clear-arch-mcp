@@ -132,7 +132,7 @@ agent 能自己修改分层，所以自动步骤都做了限制：
 | `measure` | 没有唯一答案 | 报告相关指标和特征。超过阈值时为 `warn`，否则为 `info`，并写入 ADR |
 | `semantic` | 需要理解代码含义 | `review`：给 agent 一个具体问题，附上能找到的结构证据 |
 
-`semantic` 类规则的问题会出现在 `arch_check` 的输出里（`review` 列表，以及文字摘要中的 `review <规则>: <问题>`）。agent 判断后，用 `arch_record_decision` 记录结论。结论写入 `.cleararch/decisions.jsonl`，并汇总到 ADR。
+`semantic` 类规则的问题会出现在 `arch_check` 的输出里（`review` 列表，以及文字摘要中的 `review <规则>: <问题>`）。agent 判断后，用 `arch_record_decision` 记录结论。结论写入 `.cleararch/decisions.jsonl`，并汇总到 ADR。只有证据里点名了具体文件的规则才列入 `review`，要求记录结论；没有文件证据的笼统问题列入 `checklist`，在交付总结里简短回答即可，不用记录。`arch_record_decision` 可以用 `decisions` 列表一次记录多条。记录时保存证据文件的摘要，之后只要这些文件没有变化，`arch_check` 就不再要求复核这条规则；任一证据文件改动后重新列出，改动其他文件不影响。测试文件（`arch.yml` 的 `tests`）可以依赖任何生产代码，`arch_can_depend` 对它们直接放行。
 
 ### 7.1 每条规则怎么评估
 

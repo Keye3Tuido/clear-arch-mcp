@@ -68,6 +68,7 @@ def _r(id_, kind, status, summary, evidence=None, ask=None, metrics=None):
         out["evidence"] = evidence[:10]
         if len(evidence) > 10:
             out["evidence_total"] = len(evidence)
+            out["_all"] = list(evidence)  # removed by the caller after use; never shown
     if ask:
         out["ask"] = ask
     if metrics is not None:

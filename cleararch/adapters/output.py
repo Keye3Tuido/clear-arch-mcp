@@ -33,10 +33,14 @@ def check(result: dict, fmt: str) -> str:
                 if r["status"] == "fail":
                     lines.append(f"rule {r['id']} failed: {r['summary']}")
             for item in a.get("review", [])[:12]:
-                lines.append(f"review {item['rule']}: {item['ask']}")
+                lines.append(f"review {item['rule']}: {item['ask']} Evidence: {'; '.join(item.get('evidence', [])[:3])}")
             if a.get("review"):
-                lines.append("record each review conclusion with arch_record_decision (it goes into the ADR"
+                lines.append("record the review conclusions in one arch_record_decision call (decisions list); "
+                             "each stays valid until a file in its evidence changes (ADR"
                              + (f" {a['adr']}" if a.get("adr") else "") + ")")
+            if a.get("checklist"):
+                lines.append("checklist (answer briefly in your summary, no need to record): "
+                             + " ".join(f"{c['rule']}: {c['ask']}" for c in a["checklist"]))
         return "\n".join(lines)
     for title, key in (("Blocking", "blocking"), ("Warnings", "warnings")):
         if result[key]:

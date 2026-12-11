@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as _dt
+import hashlib
 import json
+import re
 from pathlib import Path
 
 from cleararch.domain import assessment, config as _config, metrics as _metrics
@@ -17,6 +19,7 @@ from . import history, ports
 
 ADR_PATH = Path("docs") / "adr" / "architecture-assessment.md"
 DECISIONS = Path(".cleararch") / "decisions.jsonl"
+_PATH = re.compile(r"[\w@.-]+(?:/[\w@.-]+)*\.\w+")
 WINDOW_DAYS = 90
 MAX_FILES_PER_COMMIT = 30
 
@@ -57,16 +60,45 @@ def decisions(root: Path) -> list[dict]:
     return out
 
 
-def record_decision(root: Path, rule: str, decision: str, reason: str, by: str) -> dict:
+def _digests(root: Path, files) -> dict[str, str | None]:
+    out = {}
+    for f in sorted(set(files)):
+        try:
+            out[f] = hashlib.sha256((root / f).read_bytes()).hexdigest()
+        except OSError:
+            out[f] = None
+    return out
+
+
+def _evidence_files(root: Path, evidence: list[str]) -> list[str]:
+    return sorted({m for e in evidence for m in _PATH.findall(str(e)) if (root / m).is_file()})
+
+
+def _covered(root: Path, rule: str, files: list[str], decided: list[dict]) -> bool:
+    """A recorded decision for ``rule`` covers these files and none of them changed since."""
+    for d in reversed(decided):
+        if d.get("rule") != rule or not isinstance(d.get("files"), dict):
+            continue
+        now = _digests(root, files)
+        return all(f in d["files"] and d["files"][f] == h for f, h in now.items())
+    return False
+
+
+def decision_entry(root: Path, rule: str, decision: str, reason: str, by: str, files: list[str]) -> dict:
+    """A decision bound to the current content of ``files`` (the rule's evidence)."""
     if not decision.strip():
         raise ValueError("decision must not be empty")
-    entry = {"rule": rule.strip().upper(), "decision": decision.strip(), "reason": reason.strip(),
-             "by": by.strip() or "agent", "date": _dt.date.today().isoformat()}
+    return {"rule": rule.strip().upper(), "decision": decision.strip(), "reason": reason.strip(),
+            "by": by.strip() or "agent", "date": _dt.date.today().isoformat(),
+            "files": _digests(root, files)}
+
+
+def append_decisions(root: Path, entries: list[dict]) -> None:
+    """Append all entries in one write, so a batch is recorded whole."""
     path = root / DECISIONS
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    return entry
+        f.write("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries))
 
 
 def _release_history(root: Path, cfg, graph: Graph, current: dict) -> dict:
@@ -98,7 +130,9 @@ def _release_history(root: Path, cfg, graph: Graph, current: dict) -> dict:
 
 
 def run(root: Path, strict, graph: Graph, found: list, changed: set[str] | None, sources: list[str],
-        build_graph, debt: int, exceptions: int, expired: int, write: bool = True) -> dict:
+        build_graph, debt: int, exceptions: int, expired: int, write: bool = True,
+        decisions_root: Path | None = None) -> dict:
+    """``decisions_root`` is the real project when ``root`` is a snapshot of the index."""
     cfg = strict
     m = _metrics.compute(cfg, graph)
     tests = [f for f in sources if cfg.is_test(f)]
@@ -125,10 +159,11 @@ def run(root: Path, strict, graph: Graph, found: list, changed: set[str] | None,
         debt=debt, exceptions=exceptions, expired_exceptions=expired,
         deploy_units=ports.files().deploy_units(all_files))
     results = assessment.assess(inputs)
+    full_evidence = {r["id"]: r.pop("_all", r.get("evidence", [])) for r in results}
     overview = assessment.overview(results)
     adr_file = None
     if write:
-        text = assessment.adr(results, root.name, decisions(root))
+        text = assessment.adr(results, root.name, decisions(decisions_root or root))
         path = root / ADR_PATH
         try:
             old = path.read_text(encoding="utf-8") if path.is_file() else None
@@ -138,6 +173,16 @@ def run(root: Path, strict, graph: Graph, found: list, changed: set[str] | None,
             adr_file = str(path)
         except OSError:
             adr_file = None
-    return {"overview": overview, "rules": results, "adr": adr_file,
-            "review": [{"rule": r["id"], "ask": r["ask"], "evidence": r.get("evidence", [])[:5]}
-                       for r in results if r.get("ask")]}
+    # Rules whose evidence names files need a recorded decision; it stays valid until one of
+    # those files changes. Questions without file evidence are a checklist for the summary.
+    # Judged on the full evidence, not the truncated list that is shown.
+    asks = [r for r in results if r.get("ask")]
+    evidence = {r["id"]: _evidence_files(root, full_evidence[r["id"]]) for r in asks}
+    decided = decisions(decisions_root or root)
+    settled = sorted(rid for rid, files in evidence.items() if files and _covered(root, rid, files, decided))
+    return {"overview": overview, "rules": results, "adr": adr_file, "settled": settled,
+            "evidence_files": {rid: files for rid, files in evidence.items() if files},
+            "review": [{"rule": r["id"], "ask": r["ask"], "evidence": r.get("evidence", [])[:5],
+                        "files": evidence[r["id"]]}
+                       for r in asks if evidence[r["id"]] and r["id"] not in settled],
+            "checklist": [{"rule": r["id"], "ask": r["ask"]} for r in asks if not evidence[r["id"]]]}

@@ -399,7 +399,10 @@ def can_depend(project_root: str | Path, src: str, targets: Iterable[str]) -> di
     root, notes = prepare(project_root)
     cfg = _load(root)
     src = _rel(root, _inputs(project_root, root, [src])[0])
-    if cfg.component_of(src) is None:
+    # TST-01 only forbids production code depending on tests: test code may depend on
+    # anything inside the project, but targets are still resolved and validated.
+    test_src = cfg.component_of(src) is None and cfg.is_test(src)
+    if cfg.component_of(src) is None and not test_src:
         raise ServiceError(f"{src} is not inside any component; ask a person to register it in arch.yml (STR-04)")
     given = _root(project_root)
     raw = list(targets)
@@ -422,6 +425,9 @@ def can_depend(project_root: str | Path, src: str, targets: Iterable[str]) -> di
     for t, shown in zip(targets, raw):
         try:
             res = _judge(root, cfg, src, t, resolved.get(t), today)
+            if test_src:
+                res = {k: v for k, v in res.items() if k in ("target", "resolved", "exists")}
+                res.update(allowed=True, reason="test code may depend on any production component or library")
             res["target"] = shown
             results.append(res)
         except ServiceError as e:
@@ -613,11 +619,18 @@ def _check_tree(root: Path, tree: Path, scope: str, selected: list[str] | None, 
         "blocking": [_violation(v) for v in new if v.severity == "blocking"],
         "warnings": [_violation(v) for v in new if v.severity == "warning"],
         "baseline_hits": len(known),
-        "self_review": SELF_REVIEW if touched_source else [],
+        "self_review": _self_review(standard) if touched_source else [],
         "metrics": metrics_out,
         "notes": notes,
         "standard": standard,
     }
+
+
+def _self_review(standard: dict) -> list[str]:
+    a = standard.get("assessment") or {}
+    if "error" in a or "review" not in a:  # the assessment failed: fall back to the fixed list
+        return list(SELF_REVIEW)
+    return [r["rule"] for r in a["review"]]
 
 
 def _untrusted(root: Path) -> set[str] | None:
@@ -794,7 +807,7 @@ def _standard(root: Path, cfg: _config.Config, graph: Graph | None, extra: list 
             root, strict, graph, found, changed, sources, build_graph, debt=rep.get("debt", 0),
             exceptions=len(cfg.exceptions),
             expired=sum(1 for e in cfg.exceptions if e.expires and e.expires < (today or _dt.date.today())),
-            write=history is None or history == root)
+            write=history is None or history == root, decisions_root=history)
     except Exception as e:  # noqa: BLE001 - the assessment must never break a check
         rep["assessment"] = {"error": f"assessment failed: {e}"}
     return rep
@@ -962,14 +975,53 @@ _RULES_DOC_CANDIDATES = [_PKG / "data" / "architecture-rules.md"]
 
 def record_decision(project_root: str | Path, rule: str, decision: str, reason: str = "", by: str = "agent") -> dict:
     """Record the conclusion for a rule that needs judgement; it is written into the ADR."""
+    out = record_decisions(project_root, [{"rule": rule, "decision": decision, "reason": reason}], by)
+    return {"recorded": out["recorded"], "adr": out["adr"], "next_step": out["next_step"]}
+
+
+def _review_files(project_root: str | Path, rules_wanted: set[str]) -> dict[str, list[str]]:
+    """Evidence files per rule, computed now: the change first, then the whole project
+    (only when some wanted rule has no evidence in the change)."""
+    out: dict[str, list[str]] = {}
+    for scope in ("changed", "full"):
+        if scope == "full" and rules_wanted <= set(out):
+            break
+        try:
+            a = check(project_root, scope=scope)["standard"].get("assessment") or {}
+        except ServiceError:
+            continue
+        # Every rule with file evidence, including ones already settled, so re-recording a
+        # settled rule keeps it bound to its files.
+        for rule, files in (a.get("evidence_files") or {}).items():
+            out.setdefault(rule, files)
+    return out
+
+
+def record_decisions(project_root: str | Path, items: Iterable[dict], by: str = "agent") -> dict:
+    """Record several conclusions in one call. All are validated before any is written."""
     root, _ = prepare(project_root)
+    items = list(items)
+    if not items:
+        raise ServiceError("no decisions given")
     rows = {r["id"] for r in _rule_rows(rules_document())}
-    if rule.strip().upper() not in rows:
-        raise ServiceError(f"unknown rule {rule}; see arch_rule for valid ids")
+    clean = []
+    for it in items:
+        if not isinstance(it, dict) or not all(isinstance(it.get(k, ""), str) for k in ("rule", "decision", "reason")):
+            raise ServiceError("each decision needs text fields rule, decision and (optional) reason")
+        rule = it.get("rule", "").strip().upper()
+        if rule not in rows:
+            raise ServiceError(f"unknown rule {it.get('rule')}; see arch_rule for valid ids")
+        if not it.get("decision", "").strip():
+            raise ServiceError(f"decision for {rule} must not be empty")
+        clean.append((rule, it["decision"], it.get("reason", "")))
+    # Bind each decision to the rule's evidence as computed now, not to an earlier check.
+    files = _review_files(root, {r for r, _, _ in clean})
     try:
+        entries = [_assess.decision_entry(root, r, d, why, by, files.get(r, [])) for r, d, why in clean]
         with _ConfigLock(root):
-            entry = _assess.record_decision(root, rule, decision, reason, by)
-    except ValueError as e:
+            _assess.append_decisions(root, entries)
+    except (ValueError, OSError) as e:
         raise ServiceError(str(e)) from e
-    return {"recorded": entry, "adr": str(root / _assess.ADR_PATH),
-            "next_step": "the ADR is regenerated with this decision on the next arch_check"}
+    return {"recorded": entries[0], "recorded_all": entries, "adr": str(root / _assess.ADR_PATH),
+            "next_step": "each decision stays valid until a file in its evidence changes; "
+                         "the ADR is regenerated on the next arch_check"}

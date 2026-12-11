@@ -22,7 +22,7 @@ Status: maintained by cleararch. Sections 1-3 are regenerated from the code on e
 | DEP-10 | auto | pass | no framework base classes or annotations inside |
 | DEP-11 | semantic | review | judged per change; see section 4 |
 | CMP-01 | semantic | review | judged per change; see section 4 |
-| CMP-02 | measure | info | 2 of 7 frequently co-changing file pairs cross component boundaries |
+| CMP-02 | measure | info | 4 of 10 frequently co-changing file pairs cross component boundaries |
 | CMP-03 | measure | warn | 1 interfaces have 8 or more methods |
 | CMP-04 | measure | warn | release metadata: pyproject.toml |
 | CMP-05 | measure | info | 9 components; changes often span components: consider grouping by change (CCP) |
@@ -90,18 +90,20 @@ inner layers depend on abstractions or entities
 
 ### CMP-02
 
-2 of 7 frequently co-changing file pairs cross component boundaries
+4 of 10 frequently co-changing file pairs cross component boundaries
 
 ```json
 {
-  "co_changing_pairs": 7,
-  "pairs_across_components": 2,
-  "pairs_within_components": 5,
+  "co_changing_pairs": 10,
+  "pairs_across_components": 4,
+  "pairs_within_components": 6,
   "window_days": 90
 }
 ```
 - README.md + cleararch/__init__.py: 3 commits together (100%)
+- README.md + cleararch/domain/version.py: 3 commits together (100%)
 - cleararch/__init__.py + pyproject.toml: 3 commits together (100%)
+- cleararch/domain/version.py + pyproject.toml: 3 commits together (100%)
 
 ### CMP-03
 
@@ -138,9 +140,9 @@ release metadata: pyproject.toml
 
 ```json
 {
-  "co_changes": 7,
+  "co_changes": 10,
   "components": 9,
-  "cross_component_co_changes": 5,
+  "cross_component_co_changes": 7,
   "files_per_component": {
     "cleararch": 4,
     "cleararch-adapters": 3,
@@ -444,11 +446,11 @@ change rate per component (boundaries belong between different rates)
     "cleararch": 3,
     "cleararch-adapters": 3,
     "cleararch-core": 2,
-    "cleararch-domain": 1,
-    "cleararch-integrations": 1,
+    "cleararch-domain": 3,
+    "cleararch-integrations": 2,
     "cleararch-plugins": 1,
     "npm-bin": 1,
-    "root": 4
+    "root": 6
   },
   "window_days": 90
 }
@@ -494,3 +496,5 @@ decoupling mode: source-level (one deployable)
 ## 4. Recorded decisions
 
 - **CMP-03** (2026-12-11, agent): This change only extended integrations/updates.py with PyPI and npm sources; no new interface or module-level state was added, and the wide Vcs port and the global _ports registry are unchanged. Reason: The update sources live in the frameworks layer and talk to the network directly; they are not used by core, so they do not belong in a port.
+- **CLS-01** (2026-12-11, agent): Editing core/service.py and core/assess.py was necessary: the test-file allowance belongs in the existing can_depend use case, and review de-duplication belongs where review items are produced; neither is a new variant that a plugin or new implementation could supply. Reason: Both changes adjust existing use-case behaviour (TST-01 semantics and review scoping) rather than adding a new language or adapter.
+- **CLS-01** (2026-12-11, agent): Editing core/service.py and core/assess.py was necessary: the test-file allowance belongs in the existing can_depend use case, and review de-duplication belongs where review items are produced. Reason: Both adjust existing use-case behaviour.

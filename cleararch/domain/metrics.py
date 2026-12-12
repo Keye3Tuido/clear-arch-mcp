@@ -16,7 +16,7 @@ USELESS_MIN = 0.7   # zone of uselessness: A and I both above this
 
 
 def compute(cfg: Config, graph: Graph) -> dict[str, ComponentMetrics]:
-    comp_of = {f: cfg.component_of(f) for f in graph.files if not cfg.is_ignored(f)}
+    comp_of = {f: cfg.component_of(f) for f in graph.files if not cfg.is_ignored(f) and not cfg.is_test(f)}
     fan_in: dict[str, set[str]] = {c.name: set() for c in cfg.components}
     fan_out: dict[str, set[str]] = {c.name: set() for c in cfg.components}
     for d in graph.deps:

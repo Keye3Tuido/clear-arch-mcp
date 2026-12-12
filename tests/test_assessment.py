@@ -210,6 +210,98 @@ class AssessmentTest(unittest.TestCase):
         bad = service.can_depend(root, "tests/test_a.py", ["../../outside/x.py"])["results"][0]
         self.assertFalse(bad["allowed"], bad)
 
+    def test_tests_are_marked_by_the_agent_not_by_name(self):
+        root = mk({"src/domain/a.py": "x = 1\n", "src/web/b.py": "x = 1\n", "tests/test_a.py": "x = 1\n"})
+        service.check(root, scope="full")
+        comps = {c.path: c.layer for c in __import__("cleararch.core.configstore", fromlist=["x"]).load(root).components}
+        self.assertEqual(comps.get("tests"), "unclassified")  # an ordinary component until marked
+        out = service.layout(root, tests=["tests"], confirm=True)
+        self.assertIn("tests += tests/**", out["changed"])
+        cfg = __import__("cleararch.core.configstore", fromlist=["x"]).load(root)
+        self.assertTrue(cfg.is_test("tests/test_a.py"))
+        self.assertNotIn("tests", {c.path for c in cfg.components})
+        with self.assertRaises(service.ServiceError):
+            service.layout(root, tests=["nope"])
+
+    def test_marking_production_code_as_tests_is_refused(self):
+        root = mk({"src/domain/a.py": "x = 1\n", "src/web/b.py": "from src.domain import a\n"})
+        service.check(root, scope="full")
+        with self.assertRaises(service.ServiceError):
+            service.layout(root, tests=["src/domain"])
+
+    def test_broad_test_patterns_are_refused(self):
+        root = mk({"src/domain/a.py": "x = 1\n", "src/web/b.py": "x = 1\n"})
+        service.check(root, scope="full")
+        service.layout(root, confirm=True)
+        for pats in (["**"], ["src/domain"], ["src/**"], ["src/domain/*.py"]):
+            with self.assertRaises(service.ServiceError, msg=pats):
+                service.layout(root, tests=pats)
+        self.assertNotIn("tests:", (root / "arch.yml").read_text())
+
+    def test_nested_tests_in_a_layered_component_can_be_marked(self):
+        root = mk({"src/domain/a.py": "x = 1\n", "src/web/b.py": "x = 1\n",
+                   "src/domain/tests/test_a.py": "from src.web import b\n"})
+        service.check(root, scope="full")
+        service.layout(root, confirm=True)
+        git(root, "add", "-A"); git(root, "commit", "-q", "-m", "confirm")
+        service.layout(root, tests=["src/domain/tests"])
+        git(root, "add", "-A"); git(root, "commit", "-q", "-m", "mark")
+        r = service.check(root, scope="full")
+        self.assertTrue(r["standard"]["meets_standard"], r["standard"]["problems"])
+        self.assertEqual(r["blocking"], [])
+        from cleararch.core import configstore
+        from cleararch.domain import metrics
+        cfg = configstore.load(root)
+        graph, _ = service.build_graph(root, cfg, None)
+        self.assertEqual(metrics.compute(cfg, graph)["src-domain"].fan_out, 0)  # test deps do not count
+
+    def test_unclassified_dirs_are_not_a_way_around_can_depend(self):
+        root = mk({"src/domain/a.py": "x = 1\n", "src/web/b.py": "x = 1\n"})
+        service.check(root, scope="full")
+        service.layout(root, confirm=True)
+        (root / "src/extra").mkdir()
+        (root / "src/extra/x.py").write_text("x = 1\n")
+        service.check(root)
+        for src, dst in (("src/extra/x.py", "src/web/b.py"), ("src/domain/a.py", "src/extra/x.py")):
+            res = service.can_depend(root, src, [dst])["results"][0]
+            self.assertEqual((res["allowed"], res.get("rule")), (False, "STR-04"))
+
+    def test_hand_written_legacy_test_ignore_means_tests(self):
+        root = mk({"src/domain/a.py": "x = 1\n", "tests/t.py": "x = 1\n",
+                   "arch.yml": "version: 1\nlayers: [entities]\ncomponents:\n"
+                               "  - { name: d, layer: entities, path: src/domain }\nignore: [tests/**]\n"})
+        r = service.check(root, scope="full")
+        self.assertFalse(any("tests/**" in w for w in r["standard"]["weakened_settings"]))
+        self.assertEqual([v for v in r["blocking"] if v["file"].startswith("tests/")], [])
+
+    def test_code_in_a_component_without_layer_blocks_after_confirmation(self):
+        root = mk({"src/domain/a.py": "x = 1\n", "src/web/b.py": "x = 1\n"})
+        service.check(root, scope="full")
+        service.layout(root, confirm=True)
+        (root / "src/extra").mkdir()
+        (root / "src/extra/x.py").write_text("from src.web import b\n")
+        r = service.check(root)
+        self.assertIn(("STR-04", "src/extra/x.py"), {(v["rule"], v["file"]) for v in r["blocking"]})
+
+    def test_inner_layer_file_io_is_reported(self):
+        root = mk({"src/domain/a.py": "x = 1\n", "src/web/b.py": "x = 1\n"})
+        service.check(root, scope="full")
+        service.layout(root, confirm=True)
+        (root / "src/domain/a.py").write_text("def load(p):\n    with open(p) as f:\n        return f.read()\n")
+        (root / "src/web/b.py").write_text("def load(p):\n    return open(p).read()\n")  # outer layer: fine
+        r = service.check(root)
+        self.assertEqual({(v["rule"], v["file"]) for v in r["blocking"]}, {("DEP-05", "src/domain/a.py")})
+
+    def test_old_name_based_test_ignore_is_migrated(self):
+        root = mk({"src/domain/a.py": "x = 1\n", "tests/test_a.py": "x = 1\n"})
+        service.check(root, scope="full")
+        y = root / "arch.yml"
+        y.write_text(y.read_text() + "ignore: [tests/**]\n")
+        service.check(root)
+        text = y.read_text()
+        self.assertIn("tests: [tests/**]", text)
+        self.assertNotIn("ignore: [tests/**]", text)
+
     def test_embedded_rules(self):
         root = mk({
             "src/hal/gpio.c": "#include <stm32f4xx.h>\nvoid gpio(void) {}\n",

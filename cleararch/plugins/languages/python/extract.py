@@ -207,6 +207,9 @@ def extract(root: Path, files: list[str], _req: dict) -> dict:
                     add_use("annotation", d.func if isinstance(d, ast.Call) else d, d.lineno)
             if isinstance(node, ast.Call) and _name(node.func).split(".")[-1][:1].isupper():
                 add_use("new", node.func, node.lineno)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "open" \
+                    and "open" not in bound:
+                out["external"].append({"from": f, "name": "builtins.open", "line": node.lineno})
 
         seen = set()
         lines_seen = set()

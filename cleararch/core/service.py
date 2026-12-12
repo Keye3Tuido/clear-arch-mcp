@@ -257,16 +257,18 @@ def prepare(project_root: str | Path) -> tuple[Path, list[str]]:
     return root, notes
 
 
-def layout(project_root: str | Path, updates: Iterable[dict] = (), confirm: bool = False) -> dict:
-    """Change layers or public entries of components in an auto-maintained arch.yml, and
-    optionally mark the layout as confirmed (layer rules then block)."""
+def layout(project_root: str | Path, updates: Iterable[dict] = (), confirm: bool = False,
+           tests: Iterable[str] = ()) -> dict:
+    """Change layers or public entries of components in an auto-maintained arch.yml, mark
+    directories as test code, and optionally confirm the layout (layer rules then block)."""
     root, notes = prepare(project_root)
     updates = list(updates)
     with _ConfigLock(root):
-        return _layout_locked(root, notes, updates, confirm)
+        return _layout_locked(root, notes, updates, confirm, list(tests))
 
 
-def _layout_locked(root: Path, notes: list[str], updates: list[dict], confirm: bool) -> dict:
+def _layout_locked(root: Path, notes: list[str], updates: list[dict], confirm: bool,
+                   tests: list[str] = ()) -> dict:
     data = configstore.load_data(root)
     if not data.get("auto"):
         raise ServiceError("arch.yml is maintained by hand (auto is not true); a person edits it")
@@ -291,10 +293,43 @@ def _layout_locked(root: Path, notes: list[str], updates: list[dict], confirm: b
             if not pub:
                 comps[name].pop("public", None)
             changed.append(f"{name} public -> {pub or 'none'}")
+    for t in tests:
+        rel = _rel(root, t) if not any(ch in t for ch in "*?[") else t
+        if rel in (".", ""):
+            raise ServiceError("the project root cannot be marked as test code")
+        if not any(ch in rel for ch in "*?[") and not (root / rel).exists():
+            raise ServiceError(f"{t} does not exist; pass a test directory or file pattern")
+    if tests:
+        data["components"] = list(comps.values())
+        before = dict(comps)
+        for p in autoconfig.mark_tests(data, [(_rel(root, t) if not any(ch in t for ch in "*?[") else t)
+                                              for t in tests]):
+            changed.append(f"tests += {p}")
+        comps = {c.get("name"): c for c in data.get("components") or [] if isinstance(c, dict)}
+        swallowed = [n for n, c in before.items() if n not in comps and c.get("layer") != autoconfig.UNCLASSIFIED]
+        if swallowed:
+            raise ServiceError("these components have a layer, so they are production code, not tests: "
+                               + ", ".join(sorted(swallowed)) + ". Mark only the directories or files that hold tests.")
+        srcs = [f for f in _source_files(root) if not _config.matches_ignore(f, data.get("ignore") or [])]
+        cfg_now = _load(root)
+        emptied = sorted({c.name for f in srcs if (c := cfg_now.component_of(f)) and c.layer != autoconfig.UNCLASSIFIED
+                          and not cfg_now.is_test(f)}
+                         - {c.name for f in srcs if (c := cfg_now.component_of(f)) and not _config.matches_tests(f, data["tests"])})
+        if emptied:
+            raise ServiceError("this would mark every file of " + ", ".join(emptied) + " as test code, although "
+                               "it has a layer; mark only the files that hold tests")
+        if srcs and all(_config.matches_tests(f, data["tests"]) for f in srcs):
+            raise ServiceError("this would mark every source file as test code; mark only test directories or files")
+    data["components"] = list(comps.values())
     used = {c.get("layer") for c in comps.values()}
     data["layers"] = [l for l in layers if l in used or l == autoconfig.UNCLASSIFIED]
     autoconfig.add_forbidden(data)
-    if updates:
+    if tests:
+        used = _production_uses_tests(root, data)
+        if used:
+            raise ServiceError("production code depends on code you are marking as tests, so it is not test "
+                               "code: " + "; ".join(used[:5]) + ". Mark only directories that hold tests.")
+    if updates or tests:
         hidden = _hidden_by(root, data)
         if hidden:
             raise ServiceError("this layout change would hide problems in files that are not committed: "
@@ -317,6 +352,16 @@ def _layout_locked(root: Path, notes: list[str], updates: list[dict], confirm: b
             "notes": notes}
 
 
+def _production_uses_tests(root: Path, new_data: dict) -> list[str]:
+    """TST-01 findings the new layout would create (production importing newly marked tests)."""
+    new_cfg = _config.parse(loads_yaml(autoconfig.dump(new_data)), root)
+    graph, _ = build_graph(root, new_cfg, None)
+    old_cfg = _load(root)
+    return sorted(f"{d.src} -> {d.dst}" for d in graph.deps
+                  if new_cfg.is_test(d.dst) and not new_cfg.is_test(d.src) and not old_cfg.is_test(d.dst)
+                  and new_cfg.component_of(d.src) is not None and not new_cfg.is_ignored(d.src))
+
+
 def _hidden_by(root: Path, new_data: dict) -> list[str]:
     """Layer-rule findings in untrusted files that exist now but vanish under ``new_data``.
 
@@ -330,8 +375,9 @@ def _hidden_by(root: Path, new_data: dict) -> list[str]:
     def keys(cfg):
         graph, extra = build_graph(root, cfg, sorted(dirty))  # plugin checks see this layout
         found = rules.evaluate(cfg, graph, only_files=dirty, extra=extra)
-        return {(v.rule, v.file, v.subject) for v in found if v.rule in _config.LAYER_RULES}
-    return sorted(f"{r} {f} -> {s}" for r, f, s in keys(old_cfg) - keys(new_cfg))
+        return {(v.rule, v.file, v.subject) for v in found
+                if v.rule in _config.LAYER_RULES or (v.rule == "STR-04" and v.subject != "unclassified")}
+    return sorted(f"{r} {f} -> {s}" for r, f, s in keys(old_cfg) - keys(new_cfg) if not new_cfg.is_test(f))
 
 
 def _log_layout(root: Path, changed: list[str]) -> None:
@@ -428,12 +474,28 @@ def can_depend(project_root: str | Path, src: str, targets: Iterable[str]) -> di
             if test_src:
                 res = {k: v for k, v in res.items() if k in ("target", "resolved", "exists")}
                 res.update(allowed=True, reason="test code may depend on any production component or library")
+            elif res.get("allowed"):
+                res = _unclassified(cfg, src, res)
             res["target"] = shown
             results.append(res)
         except ServiceError as e:
             results.append({"target": shown, "allowed": False, "rule": None, "reason": str(e),
                             "fix": "Pass a path inside the project, an import specifier or a library name."})
     return {"from": src, "results": results, "notes": notes}
+
+
+def _unclassified(cfg: _config.Config, src: str, res: dict) -> dict:
+    """A component without a layer is not checked by layer rules, so it is not a way around them."""
+    dst = res.get("resolved")
+    for f, what in ((src, "the importing file"), (dst, "the target")):
+        c = cfg.component_of(f) if f else None
+        if c is not None and c.layer == _config.UNCLASSIFIED and not cfg.is_test(f):
+            msg = f"{what} {f} is in component {c.name}, which has no layer"
+            fix = f"Set the layer of {c.name} with arch_layout (or mark it as test code) first."
+            if cfg.confirmed:
+                return {**res, "allowed": False, "rule": "STR-04", "reason": msg, "fix": fix}
+            return {**res, "reason": msg + "; layer rules do not check it yet", "fix": fix}
+    return res
 
 
 def _judge(root: Path, cfg: _config.Config, src: str, t: str, res: dict | None, today: _dt.date) -> dict:
@@ -749,16 +811,22 @@ def _standard(root: Path, cfg: _config.Config, graph: Graph | None, extra: list 
     waived = [v for v in found if v.severity == "blocking" and v.key not in still]
     def hides(old: dict, new: dict) -> bool:
         """Does going from ``old`` to ``new`` layout hide any layer-rule problem in the current code?"""
-        def keys(data: dict):
+        def parsed(data: dict):
             try:
                 c = _config.parse(data, root)
             except _config.ConfigError:
                 return None
-            c = dataclasses.replace(c, confirmed=True, exceptions=[], ignore=sorted(allowed_ignore))
+            return dataclasses.replace(c, confirmed=True, exceptions=[], ignore=sorted(allowed_ignore))
+
+        def keys(c):
             return {(v.rule, v.file, v.subject) for v in rules.evaluate(c, graph, extra=extra, today=today)
                     if v.rule in _config.LAYER_RULES}  # old debt must not vanish by relabelling either
-        before, after = keys(old), keys(new)
-        return before is None or after is None or bool(before - after)
+        a, b = parsed(old), parsed(new)
+        if a is None or b is None:
+            return True
+        # Findings in files the new layout marks as test code are not hidden: TST-01 keeps
+        # production code from depending on them.
+        return any(not b.is_test(f) for _, f, _ in keys(a) - keys(b))
 
     rep = _compliance.report(root, cfg, found, _state(root), sources, inferred_ignore, hides, waived,
                              history or root)

@@ -46,7 +46,7 @@ metrics:
   volatility_days: 90       # MET-05
   stable_exempt: [string-utils]
 ignore: ["src/generated/**"]   # 不参与检查的路径
-tests: ["tests/**"]            # 测试代码（TST-01）；省略时用常见约定，如 tests/**、**/*_test.*、**/*Test.java
+tests: ["tests/**"]            # 测试代码（TST-01），由 agent 用 arch_layout(tests=[...]) 标记；不按名称推断，省略时没有测试代码
 rules:                         # 按规则编号覆盖严重程度：blocking / warning / off
   MET-01: warning
 exceptions:

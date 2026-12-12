@@ -159,6 +159,9 @@ def weakening(old: dict, new: dict, still_has_sources) -> list[str]:
         op, np_ = _as_list(c.get("public")), _as_list(n.get("public"))
         if op and (not np_ or set(np_) - set(op)):
             out.append(f"{name} public -> {np_ or 'none'}")
+    ot, nt = set(_as_list(old.get("tests"))), set(_as_list(new.get("tests")))
+    if nt - ot:
+        out.append(f"tests: {sorted(ot)} -> {sorted(nt)}")  # layout-like: excused when it hides nothing
     for key in ("ignore",):
         added = set(_as_list(new.get(key))) - set(_as_list(old.get(key)))
         if added:

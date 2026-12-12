@@ -18,4 +18,5 @@ components:
 forbidden:
   entities: [windows.h, sqlite3*, cocos2d*, qt*, sdl*, gl/*, vulkan/*, react*, vue, express, "@nestjs/*", typeorm, prisma, "@prisma/*", django*, flask*, fastapi*, sqlalchemy*, requests, java.sql.*, javax.*, jakarta.*, org.springframework*, android.*]
   usecases: [windows.h, sqlite3*, cocos2d*, qt*, sdl*, gl/*, vulkan/*, react*, vue, express, "@nestjs/*", typeorm, prisma, "@prisma/*", django*, flask*, fastapi*, sqlalchemy*, requests, java.sql.*, javax.*, jakarta.*, org.springframework*, android.*]
-ignore: [scripts/**, tests/**]
+ignore: [scripts/**]
+tests: [tests/**]

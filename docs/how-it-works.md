@@ -33,7 +33,7 @@ agent 按全局指引自己调用这些工具，不需要用户输入命令。�
 - **文件**：在 git 仓库中，取已跟踪文件和未被忽略的新文件；不在 git 中时，遍历目录并跳过隐藏目录和常见依赖、构建目录。只分析插件声明的源码类型。
 - **自动忽略**：顶层的 `tests`、`docs`、`tools`、`scripts`、`build`、`vendor`、`third_party` 等目录，以及任意层级的测试、第三方、`generated`、`node_modules` 目录。测试文件不参与分层检查，但会检查生产代码有没有依赖它们（TST-01）。
 - **组件**：按目录划分。每个含源码的顶层目录是一个源码根，跳过只有一个子目录的路径层级，把含源码的子目录作为组件；子目录名本身表示层时（如 `order/entities`、`order/web`）再细分一级。
-- **分层**：由内到外是 entities、usecases、adapters、frameworks、main，另有 unclassified。层按目录名中的关键词推断，例如 `domain`、`contracts` 归为 entities，`service` 归为 usecases，`controller` 归为 adapters，`platform`、`view`、`db` 归为 frameworks。推断不出的组件归为 unclassified，层规则不检查它们。
+- **分层**：由内到外是 entities、usecases、adapters、frameworks、main，另有 unclassified。层按目录名中的关键词推断，例如 `domain`、`contracts` 归为 entities，`service` 归为 usecases，`controller` 归为 adapters，`platform`、`view`、`db` 归为 frameworks。推断不出的组件归为 unclassified；其中的源文件报 STR-04（分层确认前为告警，确认后阻断），直到 agent 用 `arch_layout` 给它指定层。测试代码不按目录名或文件名识别：agent 用 `arch_layout(tests=[...])` 把测试目录写进 `arch.yml` 的 `tests`，标记前测试目录是普通组件。旧版按名称忽略的 `tests/**` 等模式会自动迁移到 `tests`。内层（entities、usecases）直接调用 `open()` 读写文件报 DEP-05。
 - **检查粒度**：
   - 增量检查（默认）只分析改动文件。
   - 全量检查分析全部文件。

@@ -33,8 +33,11 @@ UNCLASSIFIED = "unclassified"  # layer of components whose layer is unknown; no 
 # layout is unconfirmed they are reported as warnings.
 LAYER_RULES = {"DEP-01", "DEP-04", "DEP-05", "DEP-08", "DEP-10", "EMB-03"}
 
-DEFAULT_TESTS = ["tests/**", "test/**", "src/test/**", "**/__tests__/**", "**/test_*.py", "**/*_test.*",
-                 "**/*.test.*", "**/*.spec.*", "**/*Test.java", "**/*Tests.java"]
+# Test code is never recognised by name: the agent (or a person) marks it in arch.yml
+# with arch_layout(tests=[...]). Until then a test directory is an ordinary component.
+
+
+LEGACY_TEST_DIRS = {"tests", "test", "spec", "specs", "__tests__"}
 
 
 class ConfigError(ValueError):
@@ -76,7 +79,7 @@ class Config:
     stable_exempt: list[str] = field(default_factory=list)
     severity: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_SEVERITY))
     exceptions: list[Exception_] = field(default_factory=list)
-    tests: list[str] = field(default_factory=lambda: list(DEFAULT_TESTS))
+    tests: list[str] = field(default_factory=list)
     auto: bool = False        # maintained by cleararch (components follow the source tree)
     confirmed: bool = True    # false: layers are inferred, layer rules are warnings
 
@@ -84,8 +87,7 @@ class Config:
         return layer != UNCLASSIFIED
 
     def is_test(self, file: str) -> bool:
-        return any(fnmatch.fnmatchcase(file, p) or (p.startswith("**/") and fnmatch.fnmatchcase(file, p[3:]))
-                   or (p.endswith("/**") and _under(file, p[:-3])) for p in self.tests)
+        return matches_tests(file, self.tests)
 
     def layer_rank(self, layer: str) -> int:
         return self.layers.index(layer)
@@ -113,6 +115,12 @@ class Config:
             if e.matches(rule, file) and (e.expires is None or e.expires >= today):
                 return e
         return None
+
+
+def matches_tests(file: str, patterns) -> bool:
+    return any(fnmatch.fnmatchcase(file, p) or (p.startswith("**/") and fnmatch.fnmatchcase(file, p[3:]))
+               or (p.endswith("/**") and _under(file, p[:-3])) or _under(file, p.rstrip("/"))
+               for p in patterns)
 
 
 def matches_ignore(file: str, patterns) -> bool:
@@ -221,6 +229,12 @@ def parse(data: Any, root: Path) -> Config:
     cfg.stable_exempt = _str_list(m.get("stable_exempt"), "metrics.stable_exempt")
     if tests is not None:
         cfg.tests = _str_list(tests, "tests")
+    # Before 0.5, test directories were recognised by name and often listed in ignore.
+    # A pattern a person or cleararch wrote for such a directory now means test code.
+    legacy = [p for p in cfg.ignore if p.endswith("/**") and p[:-3].rsplit("/", 1)[-1].lower() in LEGACY_TEST_DIRS]
+    if legacy:
+        cfg.ignore = [p for p in cfg.ignore if p not in legacy]
+        cfg.tests = [*cfg.tests, *[p for p in legacy if p not in cfg.tests]]
     for key in ("auto", "confirmed"):
         if key in data:
             if not isinstance(data[key], bool):

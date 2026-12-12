@@ -44,7 +44,7 @@ pip install -e '.[mcp]'      # 不需要 MCP 服务时去掉 [mcp]
 
 1. agent 第一次在某个项目里调用 cleararch 工具时，cleararch 扫描源码，按目录名推断分层，生成 `arch.yml`，并把已有问题记入基线 `.cleararch/baseline.json`。
 2. 之后每次调用都会核对源码目录：新目录自动登记为组件，没有源码的目录自动移除。
-3. 推断出的分层在确认前只告警、不阻断。agent 用 `arch_context` 查看分层，用 `arch_layout` 修正某个组件的层或确认整个分层；确认后越层依赖开始阻断。
+3. 推断出的分层在确认前只告警、不阻断。agent 用 `arch_context` 查看分层，用 `arch_layout` 修正某个组件的层、标记测试目录（`tests`，cleararch 不按名称猜测试代码）或确认整个分层；确认后越层依赖开始阻断，没有层的组件里的代码也会阻断（STR-04）。
 4. 安装器把使用说明写进各 agent 的全局指引文件（如 `~/.claude/CLAUDE.md`、`~/.codex/AGENTS.md`），agent 在任何项目里都会按说明调用 cleararch。
 
 `arch.yml` 和 `.cleararch/` 目录（基线 `baseline.json`、创建时的提交 `state.json`、分层修改记录 `layout-log.jsonl`）需要随代码提交。为防止 agent 掩盖自己引入的问题，自动重建基线时只接受已提交且未改动的文件中的问题；确认分层时，只接受 `arch.yml` 创建前就存在的问题；会让未提交文件中的问题消失的分层或公开入口修改会被拒绝。
@@ -88,7 +88,7 @@ CI 中可用 `cleararch check --require-standard`，不达标即失败。
 | `arch_check` | 是 | 同 `cleararch check`，`blocking` 为空才算通过 |
 | `arch_metrics` | 是 | 同 `cleararch metrics`，不保存历史 |
 | `arch_rule` | 是 | 按编号或分组查规则 |
-| `arch_layout` | 否 | 修正推断出的组件分层或公开入口，确认分层 |
+| `arch_layout` | 否 | 修正推断出的组件分层或公开入口，标记测试目录，确认分层 |
 | `arch_record_decision` | 否 | 记录需要语义判断的规则的结论，写入 ADR |
 | `arch_request_exception` | 否 | 只写例外申请文件，人批准后才生效 |
 
@@ -103,7 +103,7 @@ CI 中可用 `cleararch check --require-standard`，不达标即失败。
 - DEP-02：组件之间、以及同一组件内不同目录之间不能有依赖环（默认检查，每个环报告一条，列出环上的依赖）。
 - DEP-05：内层不能引用禁止的库。
 - DEP-08：跨组件只能使用对方的公开入口。
-- TST-01：生产代码不能依赖测试代码（测试路径在 `arch.yml` 的 `tests` 中配置）。
+- TST-01：生产代码不能依赖测试代码（测试路径由 agent 用 `arch_layout` 写进 `arch.yml` 的 `tests`，不按名称推断）。
 - DEP-04：内层不能直接创建外层的类（`new X()`、Python 中调用导入的类）。
 - DEP-10：内层不能继承或使用禁止库中的框架基类、注解或装饰器。
 - MET-01、03、05、06：稳定依赖、主序列距离、痛苦区和无用区（`--include metrics`，默认告警）。

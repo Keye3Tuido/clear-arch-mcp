@@ -25,7 +25,8 @@ class InferTest(unittest.TestCase):
         self.assertEqual(got["src/Platform"], "frameworks")
         self.assertEqual(got["src/MetaGameView"], "frameworks")
         self.assertEqual(got["platform"], "frameworks")
-        self.assertEqual(ignore, ["tests/**", "third_party/**"])
+        self.assertEqual(ignore, ["third_party/**"])
+        self.assertIn("tests", got)  # test code is not guessed from names; the agent marks it
 
     def test_dump_round_trips(self):
         data = autoconfig.generate(["src/domain/a.py", "src/web/b.py"])
@@ -721,8 +722,8 @@ class AutoProjectTest(unittest.TestCase):
 
     def test_nested_tools_and_bin_are_real_code(self):
         comps, ignore = autoconfig.infer(["src/app/a.py", "src/tools/t.py", "src/bin/b.py", "src/tests/x.py"])
-        self.assertEqual(ignore, ["src/tests/**"])
-        self.assertEqual(sorted(c["path"] for c in comps), ["src/app", "src/bin", "src/tools"])
+        self.assertEqual(ignore, [])
+        self.assertEqual(sorted(c["path"] for c in comps), ["src/app", "src/bin", "src/tests", "src/tools"])
 
     def test_new_subpackages_of_existing_component_are_registered(self):
         (self.root / "app").mkdir()

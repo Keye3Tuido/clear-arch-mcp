@@ -11,7 +11,7 @@ import datetime as _dt
 import fnmatch
 from collections.abc import Iterable
 
-from .config import LAYER_RULES, Component, Config
+from .config import LAYER_RULES, UNCLASSIFIED, Component, Config
 from .model import Graph, Use, Violation
 
 
@@ -30,15 +30,24 @@ def evaluate(cfg: Config, graph: Graph, *, only_files: Iterable[str] | None = No
     in_scope = [f for f in files if scope is None or f in scope]
 
     for f in in_scope:
-        if cfg.component_of(f) is None and not cfg.is_test(f):
+        if cfg.is_test(f):
+            continue
+        c = cfg.component_of(f)
+        if c is None:
             found.append(Violation(
                 "STR-04", f, 0, "unregistered",
                 f"{f} is not inside any component in arch.yml",
-                "Register its directory as a component (with a layer) before adding code."))
+                "Register its directory as a component (with a layer) before adding code, "
+                "or list it under tests in arch.yml if it is test code."))
+        elif c.layer == UNCLASSIFIED:
+            found.append(Violation(
+                "STR-04", f, 0, "unclassified",
+                f"{f} is in component {c.name}, which has no layer, so no layer rule checks it",
+                f"Set the layer of {c.name} with arch_layout, or mark it as test code with arch_layout tests."))
 
     for d in graph.deps:
-        if (scope is not None and d.src not in scope) or cfg.is_ignored(d.src):
-            continue
+        if (scope is not None and d.src not in scope) or cfg.is_ignored(d.src) or cfg.is_test(d.src):
+            continue  # test code is the outermost layer: it may depend on anything
         if cfg.is_test(d.dst) and not cfg.is_test(d.src) and cfg.component_of(d.src):
             found.append(Violation(
                 "TST-01", d.src, d.line, d.dst, f"production code {d.src} depends on test code {d.dst}",
@@ -52,7 +61,7 @@ def evaluate(cfg: Config, graph: Graph, *, only_files: Iterable[str] | None = No
             found.append(Violation(rule, d.src, d.line, d.dst, msg, fix))
 
     for e in graph.external:
-        if (scope is not None and e.src not in scope) or cfg.is_ignored(e.src):
+        if (scope is not None and e.src not in scope) or cfg.is_ignored(e.src) or cfg.is_test(e.src):
             continue
         v = external_violation(cfg, e.src, e.name)
         if v:
@@ -60,7 +69,7 @@ def evaluate(cfg: Config, graph: Graph, *, only_files: Iterable[str] | None = No
             found.append(Violation(rule, e.src, e.line, e.name, msg, fix))
 
     for u in graph.uses:
-        if (scope is not None and u.src not in scope) or cfg.is_ignored(u.src):
+        if (scope is not None and u.src not in scope) or cfg.is_ignored(u.src) or cfg.is_test(u.src):
             continue
         v = use_violation(cfg, u)
         if v:
@@ -90,7 +99,8 @@ def finalize(cfg: Config, violations: Iterable[Violation], today: _dt.date) -> l
                 continue
             seen_lines.add((v.file, v.line))
         sev = cfg.severity.get(v.rule, v.severity)
-        if not cfg.confirmed and sev == "blocking" and v.rule in LAYER_RULES:
+        if not cfg.confirmed and sev == "blocking" and (v.rule in LAYER_RULES or
+                                                        (v.rule == "STR-04" and v.subject == "unclassified")):
             sev = "warning"  # inferred layers: report, do not block
         if sev == "off" or (v.rule != "EXC-01" and cfg.exception_for(v.rule, v.file, today)):
             continue
@@ -140,10 +150,18 @@ def use_violation(cfg: Config, u: Use) -> tuple[str, str, str] | None:
     return None
 
 
+# File access is an I/O detail: inner layers get data through an interface instead.
+FILE_IO = {"builtins.open"}
+INNER_LAYERS = {"entities", "usecases"}
+
+
 def external_violation(cfg: Config, src: str, name: str) -> tuple[str, str, str] | None:
     comp = cfg.component_of(src)
     if comp is None:
         return None
+    if name in FILE_IO and comp.layer in INNER_LAYERS:
+        return ("DEP-05", f"{src} opens files directly ({name}); file I/O does not belong in {comp.layer}",
+                "Declare an interface for the data in this layer and read the file in an adapter.")
     for pat in cfg.forbidden.get(comp.layer, []):
         if fnmatch.fnmatchcase(name, pat):
             return ("DEP-05",
@@ -169,7 +187,7 @@ def component_edges(cfg: Config, graph: Graph,
     edges: dict[str, dict[str, tuple[str, str, int]]] = {}
     prefer = prefer or set()
     for d in sorted(graph.deps, key=lambda d: (d.src not in prefer, d.src, d.line, d.dst)):
-        if cfg.is_ignored(d.src) or cfg.is_ignored(d.dst):
+        if cfg.is_ignored(d.src) or cfg.is_ignored(d.dst) or cfg.is_test(d.src) or cfg.is_test(d.dst):
             continue
         a, b = cfg.component_of(d.src), cfg.component_of(d.dst)
         if a and b and a.name != b.name:
@@ -244,7 +262,7 @@ def cycle_violations(cfg: Config, graph: Graph, touched: set[str] | None = None)
     pair_edges: dict[tuple[str, str], list[tuple[str, str, int]]] = {}
     dir_pairs: dict[tuple[str, str], list[tuple[str, str, int]]] = {}
     for d in sorted(graph.deps, key=lambda d: (d.src, d.line, d.dst)):
-        if cfg.is_ignored(d.src) or cfg.is_ignored(d.dst):
+        if cfg.is_ignored(d.src) or cfg.is_ignored(d.dst) or cfg.is_test(d.src) or cfg.is_test(d.dst):
             continue
         a, b = cfg.component_of(d.src), cfg.component_of(d.dst)
         if not (a and b):

@@ -320,7 +320,7 @@ main holds 1 types and 21 branches
 }
 ```
 - tests/test_core.py: depends on 8 production files
-- tests/test_autoconfig.py: depends on 9 production files
+- tests/test_autoconfig.py: depends on 10 production files
 
 ### TST-05
 
@@ -355,6 +355,29 @@ external libraries per layer; inner layers use 17
 
 ```json
 {
+  "?": [
+    "__future__",
+    "asyncio",
+    "base64",
+    "contextlib",
+    "datetime",
+    "hashlib",
+    "io",
+    "json",
+    "mcp",
+    "os",
+    "pathlib",
+    "socket",
+    "subprocess",
+    "sys",
+    "tarfile",
+    "tempfile",
+    "textwrap",
+    "threading",
+    "unittest",
+    "urllib",
+    "zipfile"
+  ],
   "adapters": [
     "__future__",
     "argparse",
@@ -443,11 +466,11 @@ change rate per component (boundaries belong between different rates)
 ```json
 {
   "commits_per_component": {
-    "cleararch": 3,
-    "cleararch-adapters": 3,
-    "cleararch-core": 2,
-    "cleararch-domain": 3,
-    "cleararch-integrations": 2,
+    "cleararch": 4,
+    "cleararch-adapters": 4,
+    "cleararch-core": 3,
+    "cleararch-domain": 4,
+    "cleararch-integrations": 3,
     "cleararch-plugins": 1,
     "npm-bin": 1,
     "root": 6

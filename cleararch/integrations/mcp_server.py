@@ -50,7 +50,8 @@ INSTRUCTIONS = (
     "arch_record_decision call; answer 'checklist' questions in your summary without recording them; "
     "report warnings in your summary. "
     "If arch_context says the layout is not confirmed, check the inferred layers and fix or confirm them "
-    "with arch_layout. Do not edit arch.yml or the baseline by hand; ask for waivers with arch_request_exception."
+    "with arch_layout; mark test directories with arch_layout tests (test code is never guessed from names) "
+    "and give every unclassified component a layer. Do not edit arch.yml or the baseline by hand; ask for waivers with arch_request_exception."
 )
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
@@ -278,12 +279,17 @@ def build() -> MCPServer:
 
     @srv.tool(annotations=REQUEST, description=(
         "Maintain the inferred layer layout of a project: set a component's layer (entities, usecases, "
-        "adapters, frameworks, main or unclassified) or public entry, and set confirm=true once the layers "
-        "match the real design. Until confirmed, layer rules only warn. Existing problems are re-baselined."))
+        "adapters, frameworks, main) or public entry, mark directories that hold test code with `tests` "
+        "(cleararch never guesses test code from names), and set confirm=true once the layers match the "
+        "real design. Code in a component without a layer is reported (STR-04) until you classify it. "
+        "Until confirmed, layer rules only warn. Existing problems are re-baselined."))
     def arch_layout(project_root: ProjectRoot,
                     updates: Annotated[list[LayoutUpdate], Field(description="Changes per component.")] = [],
-                    confirm: bool = False) -> Annotated[CallToolResult, LayoutResult]:
-        data = _call(service.layout, project_root, [u.model_dump(exclude_unset=True) for u in updates], confirm)
+                    confirm: bool = False,
+                    tests: Annotated[list[str], Field(description="Directories or patterns that hold test code.")] = [],
+                    ) -> Annotated[CallToolResult, LayoutResult]:
+        data = _call(service.layout, project_root, [u.model_dump(exclude_unset=True) for u in updates], confirm,
+                     tests)
         return _result(data, "\n".join(data["changed"] + data["notes"]) or "no change")
 
     @srv.tool(annotations=REQUEST, description=(

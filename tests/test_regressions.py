@@ -105,7 +105,8 @@ class PythonTest(Case):
             "src/shop/web/__init__.py": "",
             "tests/helpers.py": "fake = 1\n",
         }, core="src/shop/core", web="src/shop/web")
-        (root / "arch.yml").write_text((root / "arch.yml").read_text() + 'ignore: ["src/shop/__init__.py", "tests/**"]\n')
+        (root / "arch.yml").write_text((root / "arch.yml").read_text()
+                                       + 'ignore: ["src/shop/__init__.py"]\ntests: ["tests/**"]\n')
         self.assertEqual(self.blocking(root), {("TST-01", "src/shop/core/use.py", 2)})
         self.assertEqual(self.verdicts(root, "src/shop/core/use.py", ["shop.web", "..web", "requests"]),
                          [(False, "DEP-01"), (False, "DEP-01"), (True, None)])

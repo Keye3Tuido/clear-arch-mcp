@@ -10,7 +10,9 @@ that depend on inferred layers are reported as warnings (see ``LAYER_RULES``); r
 that do not depend on layers (cycles, tests, unregistered files) keep their severity.
 
 How components are found: every top-level directory that holds source files is a
-source root, except test, third-party and build directories. A root whose name is a
+source root, except third-party and build directories. Test code is not recognised by
+name: the agent marks it with ``arch_layout(tests=[...])``, which moves it out of the
+component list into ``tests``. A root whose name is a
 layer keyword (``platform``, ``domain``...) is one component. Otherwise single-child
 chains are skipped (``include/jelly`` -> ``include/jelly/*``) and each child directory
 holding source files becomes a component. A child whose own subdirectories are layer
@@ -39,7 +41,7 @@ KEYWORDS = {
                    "drivers", "driver", "rendering", "render", "network", "net", "http", "io"},
     "main": {"main", "cmd", "bootstrap", "startup", "entry", "launcher", "composition"},
 }
-SKIP_ROOTS = {"tests", "test", "spec", "specs", "__tests__", "third_party", "thirdparty", "3rdparty", "vendor",
+SKIP_ROOTS = {"third_party", "thirdparty", "3rdparty", "vendor",
               "vendors", "external", "externals", "deps", "dependencies", "node_modules", "build", "builds",
               "dist", "out", "target", "bin", "obj", "generated", "gen", "docs", "doc", "examples", "example",
               "samples", "sample", "tools", "scripts", "ref", "benchmarks", "bench"}
@@ -84,7 +86,7 @@ def layer_of(name: str) -> str | None:
 
 # Below the top level only names that are clearly not first-party code are skipped:
 # "tools", "bin", "docs" or "scripts" inside src/ are usually real modules.
-SKIP_NESTED = {"tests", "test", "spec", "specs", "__tests__", "third_party", "thirdparty", "3rdparty", "vendor",
+SKIP_NESTED = {"third_party", "thirdparty", "3rdparty", "vendor",
                "vendors", "external", "externals", "node_modules", "generated", "__pycache__"}
 
 
@@ -201,18 +203,44 @@ def generate(files: list[str]) -> dict:
     return data
 
 
+# Versions before 0.5 ignored these directories by name. Their ignore patterns are moved to
+# ``tests`` once, so code that was treated as test code stays test code.
+from .config import LEGACY_TEST_DIRS as _OLD_TEST_DIRS  # noqa: E402
+
+
+def mark_tests(data: dict, paths: list[str]) -> list[str]:
+    """Move ``paths`` (directories or patterns) into ``tests`` and drop components inside them."""
+    from .config import matches_tests
+    pats = sorted({p.rstrip("/") + ("/**" if "*" not in p else "") if p not in (".", "") else p for p in paths})
+    current = list(data.get("tests") or [])
+    added = [p for p in pats if p not in current]
+    data["tests"] = current + added
+    data["components"] = [c for c in data.get("components") or []
+                          if not (isinstance(c, dict) and matches_tests(str(c.get("path")) + "/x", data["tests"]))]
+    return added
+
+
 def refresh(data: dict, files: list[str]) -> tuple[dict, list[str]]:
     """Add components for new source directories and drop empty ones. Returns (data, changes)."""
     if not data.get("auto"):
         return data, []
-    from .config import matches_ignore
+    from .config import matches_ignore, matches_tests
+    migrated = [p for p in data.get("ignore") or []
+                if p.endswith("/**") and p[:-3].rsplit("/", 1)[-1].lower() in _OLD_TEST_DIRS]
+    if migrated:
+        data = dict(data)
+        data["ignore"] = [p for p in data.get("ignore") or [] if p not in migrated]
+        if not data["ignore"]:
+            data.pop("ignore")
+        mark_tests(data, migrated)
     user_ignore = list(data.get("ignore") or [])
-    files = [f for f in files if not matches_ignore(f, user_ignore)]
+    tests = list(data.get("tests") or [])
+    files = [f for f in files if not matches_ignore(f, user_ignore) and not matches_tests(f, tests)]
     inferred, ignore = infer(files)
     files = [f for f in files if not matches_ignore(f, ignore)]
     dirs = source_dirs(files)
     current = [c for c in data.get("components") or [] if isinstance(c, dict)]
-    changes = []
+    changes = [f"marked {p} as test code (it was ignored by name before)" for p in migrated]
 
     def live(path: str) -> bool:
         return path == "." and "" in dirs or any(x == path or x.startswith(path + "/") for x in dirs)
@@ -249,7 +277,7 @@ def refresh(data: dict, files: list[str]) -> tuple[dict, list[str]]:
             how = " (restored)"
         elif data.get("confirmed"):
             c["layer"] = UNCLASSIFIED  # never block on a guessed layer once the layout is reviewed
-            how = " (layout is confirmed: set its layer with arch_layout)"
+            how = " (layout is confirmed: set its layer, or mark it as test code, with arch_layout)"
         if c["name"] in names:
             c["name"] = unique_name(c["name"], c["path"], names)
         names.add(c["name"])

@@ -82,7 +82,7 @@ requires:                       # 用户自行安装，插件只调用不打包
 
 - 传入文件列表时只分析这些文件及其直接依赖，用于增量检查。
 - `symbols.abstract` 按规则文档第 6 节的统计口径判断，供核心计算 A 值。
-- `external` 是项目外的库引用，供核心匹配禁止库清单（DEP-05）。
+- `external` 是项目外的库引用，供核心匹配禁止库清单（DEP-05）。另有两类特殊名称由核心直接判为内层 DEP-05：`builtins.open`（直接打开文件）和 `os.environ`、`os.getenv` 等（读取环境变量）。目前只有 Python 插件输出它们，其他语言插件可以按同样的名称上报。
 
 **checks**：输出本语言特有的违规，格式与核心违规相同：
 
@@ -95,6 +95,7 @@ requires:                       # 用户自行安装，插件只调用不打包
 extract 还可以输出两个可选字段：
 
 - `uses`：`{"from", "line", "kind", "name", "to" | "external"}`，`kind` 为 `new`、`extends` 或 `annotation`。核心据此检查 DEP-04（内层创建外层类）和 DEP-10（内层继承或标注禁止库中的框架类型）。内置插件都会输出。
+- `facts`：`{"file", "line", "kind", "detail"}`，供规则评估使用的结构事实。`kind` 包括 `signature`、`mutable_state`、`branches`、`sql`、`type_switch` 和 `file_io`（内层的 `Path.read_text()` 等文件读写，DEP-05 告警）。
 - `notes`：`{"file", "line", "message"}`，说明插件看不到的内容，比如宏定义的 include 目标、名字在运行时才确定的动态导入。核心把它们放进检查结果的 `notes`，不阻断。
 
 **resolve**（可选）：`arch_can_depend` 用它把 agent 将要写进源码的说明符解析成项目文件或外部库名，这样别名、include 目录、相对路径和点分模块名都按插件的真实规则判断。请求为 `{"api": 1, "root": ..., "from": "<源文件>", "specs": [...]}`，输出为：

@@ -31,7 +31,7 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 3. **无状态**：每次调用显式传入 `project_root`，服务不保存会话。新版 MCP 规范已去掉协议层会话，并把 roots 标为弃用，所以不依赖它们获取项目目录。
 4. **结构化输出**：每个工具声明 `outputSchema`，同时返回结构化结果和一段简短文字摘要，兼容只读文字的客户端。
 5. **资源都有工具入口**：规则文本也通过 resources 提供，但部分客户端不支持 resources 和 prompts，所以同样的内容都能用工具取到。
-6. **本地**：默认 stdio 传输，不收集使用数据。唯一的联网行为是启动时后台查询 GitHub Releases 新版（见 [clients.md](clients.md)），可关闭。所有路径限制在 `project_root` 内，越界直接报错。
+6. **本地**：默认 stdio 传输，不收集使用数据。唯一的联网行为是启动时后台按 PyPI、npm、GitHub Releases 的顺序查询新版（见 [clients.md](clients.md)），可关闭。所有路径限制在 `project_root` 内，越界直接报错。
 7. **可预测**：相同输入得到相同输出，违规按文件和行号排序。错误以 `isError` 结果返回，附带下一步该做什么。
 8. **快**：默认只分析改动文件。依赖环和指标这类全量计算只在明确请求时执行，并设超时。
 
@@ -44,6 +44,8 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 | `arch_check` | 是 | 检查改动或全量，只报告新增问题 |
 | `arch_metrics` | 是 | 组件 I、A、D 和区域判断 |
 | `arch_rule` | 是 | 按编号查规则全文和修复建议 |
+| `arch_layout` | 否 | 修正组件的层或公开入口，标记测试代码，确认分层 |
+| `arch_record_decision` | 否 | 记录复核结论，写入 ADR |
 | `arch_request_exception` | 否（只写申请文件） | 提交例外申请，等人确认 |
 
 ### 3.1 `arch_context`
@@ -54,7 +56,7 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 { "project_root": "/abs/repo", "paths": ["src/order/usecases/place_order.ts"] }
 ```
 
-输出每个路径的组件、层、可依赖的层和组件、组件公开入口、禁止库清单，以及一段不超过 10 行的规则提示。路径未登记时返回 `unregistered: true`，并提示先在 `arch.yml` 登记（STR-04）。`paths` 为空时返回整个项目的分层概览，用于会话开始。
+输出每个路径的组件、层、可依赖的层和组件、组件公开入口、禁止库清单，以及一段不超过 10 行的规则提示。路径不属于任何组件时返回 `unregistered: true`；自动维护的项目会提示：建好文件后 cleararch 会登记它的目录，再用 `arch_layout` 指定层（STR-04）。`paths` 为空时返回整个项目的分层概览，用于会话开始。
 
 ### 3.2 `arch_can_depend`
 
@@ -63,12 +65,12 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 ```json
 {
   "project_root": "/abs/repo",
-  "from": "src/order/usecases/place_order.ts",
+  "source": "src/order/usecases/place_order.ts",
   "targets": ["src/order/web/dto.ts", "sqlite3", "src/order/entities/order.ts"]
 }
 ```
 
-目标可以按源码里的写法传入：`<x.h>`、`"../web/view.hpp"`、`@web/view`、`..db`、`com.acme.db.Repo`。核心交给语言插件的 `resolve` 解析后再判断。输出每个目标的 `allowed`、`rule`（拒绝时）、`fix` 和解析到的 `resolved` 路径。目标不在任何组件中时返回 STR-04。单个目标出错只影响该项，不让整次调用失败。
+目标可以按源码里的写法传入：`<x.h>`、`"../web/view.hpp"`、`@web/view`、`..db`、`com.acme.db.Repo`。核心交给语言插件的 `resolve` 解析后再判断。输出每个目标的 `allowed`、`rule`（拒绝时）、`fix` 和解析到的 `resolved` 路径。目标不在任何组件中，或源文件、目标所在组件没有层（分层确认后）时返回 STR-04。源文件不属于任何组件时，每个目标都返回 STR-04 和处理提示，不报错。`arch.yml` 的 `tests` 中的文件可以依赖项目内任何代码，目标仍会解析，项目外路径照常拒绝。单个目标出错只影响该项，不让整次调用失败。
 
 ### 3.3 `arch_check`
 
@@ -86,7 +88,8 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 
 - `scope`：`changed`（工作区相对 `base` 的改动，默认）、`staged`、`files`、`full`。
 - `include`：默认 `["deps", "cycles"]`，可加 `metrics`。`changed`、`staged` 范围下只报告从改动文件出发的环边。
-- 输出 `blocking`、`warnings`、`baseline_hits`（已在基线中、本次不报的数量）、`self_review`（与本次改动相关的自查条目编号）和 `report_id`。
+- 输出 `blocking`、`warnings`、`baseline_hits`（已在基线中、本次不报的数量）、`self_review`（需要记录结论的复核规则编号）和 `notes`。
+- `standard.assessment` 逐条评估 52 条规则。其中 `review` 是证据点名了具体文件、需要 agent 判断并用 `arch_record_decision` 记录结论的规则，每项带 `files`；`checklist` 是没有文件证据的笼统问题，在交付总结里回答即可。已记录的结论在证据文件不变时一直有效，`arch_check` 不再要求复核；评估失败时 `self_review` 退回固定的 5 条。
 - `blocking` 为空才算通过。工具本身只报告结果，是否允许提交由 git hook 决定。
 - `standard`：与增量检查无关的全量判断，不使用基线，未确认的分层按已确认处理。字段包括 `meets_standard`、`blocking_total`、`debt`（基线中的问题数）、`suspicious_debt`（创建后才加入基线、且对应文件也在创建后改过的条目）、`edited_outside_cleararch`、`unlogged_layer_changes` 和 `problems`。判断依据来自 git 历史，而不是只依赖 cleararch 自己写的状态文件，所以绕过 cleararch 的提交也能被识别。判断时不使用例外、降级规则和自定义忽略规则（见 `waived`、`weakened_settings`），`unclassified_components` 和 `unlogged_config_changes` 非空时也不算达标。
 
@@ -98,7 +101,15 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 
 输入规则编号，如 `DEP-07`，或分组前缀，如 `DEP`。返回规则说明、检查方式，自动检查的规则还附带一个违规示例和修复方式（`example`、`how_to_fix`）。内容来自本项目的规则文档和 `cleararch/data/rule-examples.json`，均为本项目自写。
 
-### 3.6 `arch_request_exception`
+### 3.6 `arch_layout`
+
+输入 `updates`（每项为 `component` 加 `layer` 或 `public`）、`tests`（测试目录或文件模式）和 `confirm`。只用于 `auto: true` 的 `arch.yml`。cleararch 不按名称识别测试代码，由 agent 用 `tests` 标记；被生产代码依赖的目录、有层的组件、覆盖某组件全部文件或全部源码的模式会被拒绝。会让未提交或创建后修改过的文件中的问题消失的修改也会被拒绝。每次修改记入 `.cleararch/layout-log.jsonl`。
+
+### 3.7 `arch_record_decision`
+
+输入 `decisions`（每项为 `rule`、`decision`、可选的 `reason`），也可以只传一条 `rule` 和 `decision`。全部校验通过后一次写入 `.cleararch/decisions.jsonl`，有一条不合法就都不写。每条结论绑定该规则证据文件的当前摘要，证据文件改动后才重新要求复核。返回 `recorded`（第一条）和 `recorded_all`。
+
+### 3.8 `arch_request_exception`
 
 输入规则编号、路径、原因和建议的到期日期。服务把申请写入 `.cleararch/requests/<编号>.yml`，不修改 `arch.yml`。人用 `cleararch exception list` 查看，用 `cleararch exception approve <编号> --owner <姓名>` 或 `reject` 处理。批准时先校验加入例外后的 `arch.yml`，校验不通过则不做任何修改（规则文档第 13 节）。审批命令只在 CLI 中提供，不通过 MCP 暴露。这个工具标注 `readOnlyHint: false`、`destructiveHint: false`，客户端可按自身策略要求审批。
 
@@ -113,13 +124,14 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 
 ## 5. 服务说明（instructions）
 
-服务在握手结果中附一段不超过 5 句的说明，内容是：
+服务在握手结果中附一段简短说明，内容是：
 
 1. 新建文件或进入陌生目录前调用 `arch_context`。
 2. 新增 import / include 前调用 `arch_can_depend`。
 3. 结束任务前调用 `arch_check`，修复全部 `blocking` 项。
-4. 告警和自查结论写进交付说明。
-5. 不要修改 `arch.yml`，需要例外时调用 `arch_request_exception`。
+4. 判断 `review` 项并用一次 `arch_record_decision` 记录；`checklist` 和告警写进交付说明。
+5. 分层未确认时用 `arch_layout` 修正和确认，标记测试目录，给每个 unclassified 组件指定层。
+6. 不要手改 `arch.yml`，需要例外时调用 `arch_request_exception`。
 
 ## 6. 接入方式
 

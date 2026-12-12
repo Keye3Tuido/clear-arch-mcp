@@ -10,12 +10,12 @@ cleararch 把“只允许外层依赖内层”这类架构规则变成可以自�
 
 | 时机 | 触发方式 | 做什么 |
 |---|---|---|
-| 安装一次 | 运行 `python3 install.py` | 复制到用户目录，把 MCP 服务登记到本机已装的 agent，把使用说明写入各 agent 的全局指引文件 |
-| agent 会话开始 | agent 启动 MCP 服务 | 后台查询 GitHub Releases，有新版就校验并安装，下次启动生效 |
+| 安装一次 | `pip install 'cleararch[mcp]' && cleararch install`、`npx cleararch install` 或解压发布包后运行 `python3 install.py` | 复制到用户目录，把 MCP 服务登记到本机已装的 agent，把使用说明写入各 agent 的全局指引文件 |
+| agent 会话开始 | agent 启动 MCP 服务 | 后台按 PyPI、npm、GitHub Releases 的顺序查询新版，取最新版本，校验摘要后安装，下次启动生效 |
 | agent 第一次在某项目里调用工具 | 任一工具调用 | 项目没有 `arch.yml` 时自动扫描源码、推断分层、生成 `arch.yml` 和基线 |
 | agent 每次调用工具 | 任一工具调用 | 按源码目录刷新 `arch.yml`：新目录登记为组件，没有源码的目录移出 |
 | agent 写代码前 | `arch_context`、`arch_can_depend` | 查询所在层和允许的依赖，新增导入前预检 |
-| agent 结束任务前 | `arch_check` | 检查本次改动，给出阻断项和告警，判断项目整体是否达标，逐条评估 52 条规则并更新 ADR；需要语义判断的规则会列出问题，请 agent 回答 |
+| agent 结束任务前 | `arch_check` | 检查本次改动，给出阻断项和告警，判断项目整体是否达标，逐条评估 52 条规则并更新 ADR；需要语义判断的规则分两类：证据点名了文件的列入 `review`，agent 判断后用一次 `arch_record_decision` 记录；笼统问题列入 `checklist`，在交付总结里回答 |
 | 提交时（可选） | 在项目里运行一次 `cleararch setup` 后的 pre-commit | 检查暂存区内容，有阻断项就拒绝提交 |
 | CI（可选） | `cleararch check --require-standard` | 不达标即失败 |
 
@@ -31,9 +31,11 @@ agent 按全局指引自己调用这些工具，不需要用户输入命令。�
 ## 4. 检查什么范围
 
 - **文件**：在 git 仓库中，取已跟踪文件和未被忽略的新文件；不在 git 中时，遍历目录并跳过隐藏目录和常见依赖、构建目录。只分析插件声明的源码类型。
-- **自动忽略**：顶层的 `tests`、`docs`、`tools`、`scripts`、`build`、`vendor`、`third_party` 等目录，以及任意层级的测试、第三方、`generated`、`node_modules` 目录。测试文件不参与分层检查，但会检查生产代码有没有依赖它们（TST-01）。
+- **自动忽略**：顶层的 `docs`、`tools`、`scripts`、`build`、`vendor`、`third_party` 等目录，以及任意层级的第三方、`generated`、`node_modules` 目录。
+- **测试代码**：不按目录名或文件名识别。agent 用 `arch_layout(tests=[...])` 把测试目录或文件模式写进 `arch.yml` 的 `tests`；标记前，测试目录是一个普通组件。测试代码不按层检查，也不计入组件指标和依赖环，但生产代码不能依赖它（TST-01）。被生产代码依赖的目录、有层的组件、覆盖某个组件全部文件或全部源码的模式，都不能标记为测试。0.4.x 按名称写进 `ignore` 的 `tests/**` 等模式会自动迁移到 `tests`。
 - **组件**：按目录划分。每个含源码的顶层目录是一个源码根，跳过只有一个子目录的路径层级，把含源码的子目录作为组件；子目录名本身表示层时（如 `order/entities`、`order/web`）再细分一级。
-- **分层**：由内到外是 entities、usecases、adapters、frameworks、main，另有 unclassified。层按目录名中的关键词推断，例如 `domain`、`contracts` 归为 entities，`service` 归为 usecases，`controller` 归为 adapters，`platform`、`view`、`db` 归为 frameworks。推断不出的组件归为 unclassified；其中的源文件报 STR-04（分层确认前为告警，确认后阻断），直到 agent 用 `arch_layout` 给它指定层。测试代码不按目录名或文件名识别：agent 用 `arch_layout(tests=[...])` 把测试目录写进 `arch.yml` 的 `tests`，标记前测试目录是普通组件。旧版按名称忽略的 `tests/**` 等模式会自动迁移到 `tests`。内层（entities、usecases）直接调用 `open()` 读写文件、读取环境变量（`os.environ`、`os.getenv`）报 DEP-05 并阻断；用 `Path.read_text()` 等方法读写文件在评估里列为 DEP-05 告警，请 agent 判断是否移到适配器。不属于任何组件的文件做依赖预检时返回 STR-04，提示先建文件、再给 cleararch 登记的组件指定层，不再报错。
+- **分层**：由内到外是 entities、usecases、adapters、frameworks、main，另有 unclassified。层按目录名中的关键词推断，例如 `domain`、`contracts` 归为 entities，`service` 归为 usecases，`controller` 归为 adapters，`platform`、`view`、`db` 归为 frameworks。推断不出的组件归为 unclassified，其中的源文件报 STR-04（分层确认前为告警，确认后阻断），直到 agent 用 `arch_layout` 给它指定层或标记为测试。分层确认后新出现的目录也登记为 unclassified，所以新建目录不能绕开层规则；`arch_can_depend` 对涉及这类组件的依赖同样返回 STR-04。
+- **内层的 I/O**（Python）：entities、usecases 直接调用 `open()`、读取环境变量（`os.environ`、`os.getenv`）报 DEP-05 并阻断；用 `Path.read_text()` 等方法读写文件在评估里列为 DEP-05 告警，请 agent 判断是否移到适配器。
 - **检查粒度**：
   - 增量检查（默认）只分析改动文件。
   - 全量检查分析全部文件。
@@ -65,14 +67,14 @@ agent 按全局指引自己调用这些工具，不需要用户输入命令。�
 
 | 规则 | 检查什么 | 怎么判断 |
 |---|---|---|
-| STR-04 | 源码都属于已登记的组件 | 文件找不到所属组件，且不是测试文件 |
+| STR-04 | 源码都属于有层的组件 | 文件不属于任何组件，或所属组件是 unclassified，且不是测试代码；分层确认前为告警 |
 | DEP-01 | 只允许外层依赖内层 | 依赖的源组件层次比目标组件更靠内 |
 | DEP-02 | 没有依赖环 | 在组件依赖图和同一组件内部的目录依赖图上找强连通分量，每个环报告一条，列出环上的所有依赖 |
 | DEP-04 | 内层不创建外层的类 | `new X`，或 Python 中调用导入的类，且 X 声明在更外层的组件中 |
-| DEP-05 | 内层不引用禁止的库 | 外部引用与该层禁止库清单中的通配模式匹配；C/C++ 头文件名不区分大小写 |
+| DEP-05 | 内层不引用禁止的库，不直接做 I/O | 外部引用与该层禁止库清单中的通配模式匹配（C/C++ 头文件名不区分大小写）；Python 内层直接调用 `open()` 或读取环境变量 |
 | DEP-08 | 只通过公开入口访问其他组件 | 目标组件设置了 `public`，但被引用的文件不在公开入口内 |
 | DEP-10 | 内层不继承、不标注框架类型 | 继承的基类或使用的注解来自内层禁止的库 |
-| TST-01 | 生产代码不依赖测试代码 | 非测试文件依赖了测试文件 |
+| TST-01 | 生产代码不依赖测试代码 | 非测试文件依赖了 `arch.yml` 的 `tests` 中的文件 |
 | EMB-03 | 内层不出现平台条件编译（C/C++） | 内层文件的 `#if`/`#ifdef` 中出现 `_WIN32`、`ARDUINO` 等平台宏 |
 | EXC-01 | 过期的例外重新生效 | 例外的到期日期已过 |
 
@@ -119,7 +121,7 @@ agent 按全局指引自己调用这些工具，不需要用户输入命令。�
 agent 能自己修改分层，所以自动步骤都做了限制：
 
 - **重建基线**：只接受 `arch.yml` 创建之前就已提交、且之后没改过的文件里的问题。agent 正在改的文件，以及创建之后提交的文件，里面的问题都不会进入基线。依赖环只要有一个文件属于这两类，就不进入基线。
-- **改分层和公开入口**：如果某次修改会让这两类文件中的问题消失，`arch_layout` 拒绝执行，提示 agent 修改代码或申请例外。
+- **改分层、公开入口和测试标记**：如果某次修改会让这两类文件中的问题消失，`arch_layout` 拒绝执行，提示 agent 修改代码或申请例外。把生产代码标记为测试也会被拒绝（规则见第 4 节）。
 - **例外**：agent 只能通过 `arch_request_exception` 提交申请，由人用 CLI 批准。即使批准了，例外覆盖的问题仍然计入 `standard`。
 
 ## 7. 52 条规则逐条评估
@@ -192,6 +194,7 @@ ADR 内容只由代码和已记录的决定决定，不含时间戳，所以代�
 
 - **源码级解析**：不展开 C/C++ 预处理（只跳过 `#if 0`），看不到运行时才确定的动态导入和反射。
 - **层只按目录名推断**：`FeatModule`、`Mediator` 这类名字推断不出层，需要 agent 用 `arch_layout` 归类，再确认分层。
+- **内层 I/O 检测只支持 Python**：C/C++、Java、JS、TS 只按禁止库清单检查，`process.env`、`System.getenv`、`fs` 这类调用还不会单独报告。
 - **Python 和 JavaScript 的接口常常不显式声明**，所以 A 值只能作参考。
 - **例外一律不算达标**，因为仅凭仓库内容无法证明某个例外确实经过人工审批。
 

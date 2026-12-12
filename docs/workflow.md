@@ -100,7 +100,7 @@ exceptions:
 
 ### 4.5 交付前：自查
 
-按 `arch_check` 返回的 `self_review` 条目写出结论，至少回答：
+`arch_check` 的 `review` 项（证据点名了文件）判断后用一次 `arch_record_decision` 记录，证据文件不变时不用再记；`checklist` 项在交付总结里简短回答。常见的问题有：
 
 1. 是否把不同行为者的逻辑放进了同一模块（CMP-01）？
 2. 是否修改了 `entities`/`usecases` 的已有逻辑，能否改为扩展（CLS-01）？
@@ -153,8 +153,9 @@ exec <安装时的 Python> -m cleararch check --root <项目相对仓库根的�
 1. 不需要手动生成：agent 第一次调用 cleararch 工具时自动生成 `arch.yml`（`auto: true`、`confirmed: false`）并写入基线；agent 用 `arch_layout` 修正和确认分层。
 2. 基线随 `arch.yml` 自动生成；分层改动或确认后自动重建，只把之后新增的问题报告出来。
 3. `cleararch setup`：写入 `AGENTS.md` 片段，安装 pre-commit hook。
-4. 运行 `python3 install.py`（或 `cleararch install`）登记 MCP 服务，见 [clients.md](clients.md)。
-5. 先只开启 DEP-01、DEP-02、DEP-05 三条阻断规则，其余规则以告警运行两到四周，再逐步改为阻断。调整记入 `docs/adr/`。
+4. 安装并登记 MCP 服务：`pip install 'cleararch[mcp]' && cleararch install`、`npx cleararch install` 或发布包中的 `python3 install.py`，见 [clients.md](clients.md)。
+5. 用 `arch_layout(tests=[...])` 标记测试目录（cleararch 不按名称识别），给每个 unclassified 组件指定层，再确认分层。
+6. 先只开启 DEP-01、DEP-02、DEP-05 三条阻断规则，其余规则以告警运行两到四周，再逐步改为阻断。调整记入 `docs/adr/`。
 
 ## 8. 输出格式
 

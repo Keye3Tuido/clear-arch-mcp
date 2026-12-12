@@ -92,16 +92,16 @@ CI 中可用 `cleararch check --require-standard`，不达标即失败。
 | `arch_record_decision` | 否 | 记录需要语义判断的规则的结论，写入 ADR |
 | `arch_request_exception` | 否 | 只写例外申请文件，人批准后才生效 |
 
-另有资源 `cleararch://rules`、`cleararch://rules/{编号}` 和提示 `arch_self_review`。每个工具都要求传入绝对路径 `project_root`，服务不保存状态、不收集使用数据。唯一的联网行为是启动时查询 GitHub Releases 的新版本，可用 `CLEARARCH_NO_UPDATE=1` 关闭。设计说明见 [docs/mcp.md](docs/mcp.md)。
+另有资源 `cleararch://rules`、`cleararch://rules/{编号}` 和提示 `arch_self_review`。每个工具都要求传入绝对路径 `project_root`，服务不保存状态、不收集使用数据。唯一的联网行为是启动时按 PyPI、npm、GitHub Releases 的顺序查询新版本，可用 `CLEARARCH_NO_UPDATE=1` 关闭。设计说明见 [docs/mcp.md](docs/mcp.md)。
 
 ## 规则
 
 [docs/architecture-rules.md](docs/architecture-rules.md) 列出全部规则，每条规则都有编号和检查方式（阻断、告警、指标、自查、评审）。目前由核心自动检查的规则：
 
-- STR-04：源码文件必须属于某个已登记的组件。
+- STR-04：源码文件必须属于某个有层的组件（unclassified 组件里的代码在确认分层后阻断）。
 - DEP-01：依赖只能从外层指向内层。
 - DEP-02：组件之间、以及同一组件内不同目录之间不能有依赖环（默认检查，每个环报告一条，列出环上的依赖）。
-- DEP-05：内层不能引用禁止的库。
+- DEP-05：内层不能引用禁止的库；Python 内层不能直接调用 `open()` 或读取环境变量。
 - DEP-08：跨组件只能使用对方的公开入口。
 - TST-01：生产代码不能依赖测试代码（测试路径由 agent 用 `arch_layout` 写进 `arch.yml` 的 `tests`，不按名称推断）。
 - DEP-04：内层不能直接创建外层的类（`new X()`、Python 中调用导入的类）。

@@ -3,13 +3,15 @@
 ## 安装
 
 ```bash
-python3 install.py          # 在源码目录或解压后的发布包中运行
+pip install 'cleararch[mcp]' && cleararch install   # PyPI
+npx cleararch install                               # npm（需要 Python 3.10+）
+python3 install.py                                  # 源码目录或解压后的发布包
 ```
 
 安装器做这些事：
 
 1. 把当前版本复制到用户目录（macOS/Linux：`~/.local/share/cleararch`，Windows：`%LOCALAPPDATA%\cleararch`，可用 `CLEARARCH_HOME` 改）。
-2. 建一个私有虚拟环境并安装 `mcp==2.3.0`；已有装好 SDK 的 Python 时可用 `--python` 指定。
+2. 运行安装器的 Python 已有 MCP SDK 时直接用它（如 `pip install 'cleararch[mcp]'`）；否则建一个私有虚拟环境并安装 `mcp==2.3.0`，首次需要联网，会先提示。也可用 `--python` 指定。
 3. 写入固定的启动器 `cleararch-launcher.py` 和命令 `bin/cleararch`。
 4. 检测本机已安装的客户端，把 MCP 服务登记到它们的用户级配置中。修改前备份为 `<文件>.cleararch-backup-<时间>`，只替换 cleararch 自己写的条目，遇到别人写的同名条目或无法解析的文件时跳过并提示。
 
@@ -39,9 +41,9 @@ python3 install.py          # 在源码目录或解压后的发布包中运行
 - MCP 服务每次启动（即 agent 开启会话）时，在后台按 **PyPI → npm → GitHub Releases** 的顺序查询最新版本，不阻塞工具调用。10 分钟内重复启动不再查询。
 - 取各渠道中最新的版本；同一版本优先从 PyPI 下载，失败（网络、校验）时依次换 npm、GitHub。
 - 每个渠道都校验官方公布的摘要：PyPI wheel 的 SHA-256、npm 的 `integrity`（SHA-512）、GitHub 资产的 SHA-256；再检查包内路径、必需文件和版本号，拒绝链接和越界路径。
-- 校验通过后解压到 `versions/<版本>/`，原子切换 `current.json`。当前会话继续用旧版，下次启动生效，客户端配置不用改。
+- 校验通过后解压到 `versions/<版本>/`，原子切换 `current.json`，只保留当前版本和最近一个版本。当前会话继续用旧版，下次启动生效，客户端配置不用改。
 - 从源码目录或 pip 安装的副本运行时不改动代码，只提示有新版。
-- `cleararch update` 立即检查并安装，`cleararch update --check-only` 只检查。
+- `cleararch update` 立即检查并安装，`cleararch update --check-only` 只检查。结果列出各渠道的版本，查询失败的渠道和原因列在 `errors` 里。
 - 关闭：环境变量 `CLEARARCH_NO_UPDATE=1`；或在 `<home>/updates.json` 中写 `{"auto": false}`（只提示）、`{"sources": ["github"]}`（只用指定渠道）。
 
 ## 发布新版（维护者）

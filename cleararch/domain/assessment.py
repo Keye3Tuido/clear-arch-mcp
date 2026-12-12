@@ -121,6 +121,20 @@ def _from_found(ctx: _Ctx, rule: str, kind: str, ok: str, bad: str, warn: bool =
 
 # ---------------------------------------------------------------- dependency and boundary rules
 
+def _dep05(ctx: _Ctx) -> dict:
+    """Forbidden libraries, open() and environment reads block; other file access is reported."""
+    r = _from_found(ctx, "DEP-05", "auto", "inner layers use no forbidden libraries", "{n} forbidden library uses")
+    if r["status"] != "pass":
+        return r
+    ev = [f"{f['file']}:{f['line']} file access {f['detail']}" for f in ctx.i.graph.facts
+          if f["kind"] == "file_io" and ctx.inner(f["file"]) and not ctx.cfg.is_test(f["file"])]
+    if ev:
+        return _r("DEP-05", "auto", "warn", f"{len(ev)} file reads or writes in inner layers", ev,
+                  ask="For each listed call: should this file access move behind an interface implemented in an "
+                      "adapter? Keep it only if the file is part of what this layer is for.")
+    return r
+
+
 def _dep03(ctx: _Ctx) -> dict:
     outward = len(ctx.found.get("DEP-01", []))
     inner_abs = [s for s in ctx.i.graph.symbols if s.abstract and ctx.inner(s.file)]
@@ -608,7 +622,7 @@ def assess(i: Inputs) -> list[dict]:
         _from_found(c, "DEP-02", "auto", "no dependency cycles", "{n} dependency cycles"),
         _dep03(c),
         _from_found(c, "DEP-04", "auto", "inner layers do not construct outer types", "{n} outer types constructed"),
-        _from_found(c, "DEP-05", "auto", "inner layers use no forbidden libraries", "{n} forbidden library uses"),
+        _dep05(c),
         _dep06(c), _dep07(c),
         _from_found(c, "DEP-08", "auto", "public entries are respected", "{n} references to component internals"),
         _dep09(c),

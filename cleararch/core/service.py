@@ -273,6 +273,7 @@ def _layout_locked(root: Path, notes: list[str], updates: list[dict], confirm: b
     if not data.get("auto"):
         raise ServiceError("arch.yml is maintained by hand (auto is not true); a person edits it")
     comps = {c.get("name"): c for c in data.get("components") or [] if isinstance(c, dict)}
+    original_layer = {n: c.get("layer") for n, c in comps.items()}
     layers = list(data.get("layers") or [])
     changed = []
     for u in updates:
@@ -306,7 +307,9 @@ def _layout_locked(root: Path, notes: list[str], updates: list[dict], confirm: b
                                               for t in tests]):
             changed.append(f"tests += {p}")
         comps = {c.get("name"): c for c in data.get("components") or [] if isinstance(c, dict)}
-        swallowed = [n for n, c in before.items() if n not in comps and c.get("layer") != autoconfig.UNCLASSIFIED]
+        swallowed = [n for n in before if n not in comps and original_layer.get(n) != autoconfig.UNCLASSIFIED]
+        gone = {n for n in before if n not in comps}
+        changed = [c for c in changed if c.split(":")[0].split(" public")[0] not in gone]
         if swallowed:
             raise ServiceError("these components have a layer, so they are production code, not tests: "
                                + ", ".join(sorted(swallowed)) + ". Mark only the directories or files that hold tests.")
@@ -420,8 +423,11 @@ def context(project_root: str | Path, paths: Iterable[str] = ()) -> dict:
             out.append({"path": p, "unregistered": True,
                         "ignored": cfg.is_ignored(p),
                         "hint": ("This path is ignored by arch.yml; no rules apply to it." if cfg.is_ignored(p) else
-                                 "Not inside any component. Ask a person to register it in arch.yml (STR-04), "
-                                 "or use a registered component.")})
+                                 ("Not inside any component yet. Once it holds a source file, cleararch registers "
+                                  "its directory; set that component's layer with arch_layout (STR-04)."
+                                  if cfg.auto else
+                                  "Not inside any component. Ask a person to register it in arch.yml (STR-04), "
+                                  "or use a registered component."))})
             continue
         rank = cfg.layer_rank(c.layer)
         allowed_layers = cfg.layers[: rank + 1]
@@ -449,7 +455,12 @@ def can_depend(project_root: str | Path, src: str, targets: Iterable[str]) -> di
     # anything inside the project, but targets are still resolved and validated.
     test_src = cfg.component_of(src) is None and cfg.is_test(src)
     if cfg.component_of(src) is None and not test_src:
-        raise ServiceError(f"{src} is not inside any component; ask a person to register it in arch.yml (STR-04)")
+        how = ("create the file, then set the layer of the component cleararch registers for its directory "
+               "with arch_layout (or mark it as test code)") if cfg.auto else "ask a person to register it in arch.yml"
+        return {"from": src, "notes": notes, "results": [
+            {"target": t, "allowed": False, "rule": "STR-04",
+             "reason": f"{src} is not inside any component yet, so its dependencies cannot be judged",
+             "fix": how[0].upper() + how[1:] + "."} for t in targets]}
     given = _root(project_root)
     raw = list(targets)
     targets = [str(given / t) if (not Path(t).is_absolute() and given != root and "/" in t

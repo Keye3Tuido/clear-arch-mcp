@@ -119,6 +119,11 @@ def _strip_py(text: str) -> str:
     return " ".join(keep)
 
 
+# Reading process configuration and touching files are I/O details (DEP-05).
+ENV_READS = {"os.environ", "os.getenv", "os.environb", "os.getenvb"}
+PATH_IO = {"read_text", "write_text", "read_bytes", "write_bytes"}
+
+
 def _dynamic(node) -> tuple[str | None, bool]:
     """(module, is_dynamic_import) for importlib.import_module(...) / __import__(...)."""
     if not isinstance(node, ast.Call):
@@ -210,6 +215,12 @@ def extract(root: Path, files: list[str], _req: dict) -> dict:
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "open" \
                     and "open" not in bound:
                 out["external"].append({"from": f, "name": "builtins.open", "line": node.lineno})
+            if isinstance(node, (ast.Attribute, ast.Name)) and origin(node) in ENV_READS \
+                    and not isinstance(getattr(node, "ctx", None), ast.Store):
+                out["external"].append({"from": f, "name": origin(node), "line": node.lineno})
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in PATH_IO:
+                out.setdefault("facts", []).append({"file": f, "line": node.lineno, "kind": "file_io",
+                                                    "detail": f".{node.func.attr}()"})
 
         seen = set()
         lines_seen = set()

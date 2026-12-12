@@ -152,6 +152,7 @@ def use_violation(cfg: Config, u: Use) -> tuple[str, str, str] | None:
 
 # File access is an I/O detail: inner layers get data through an interface instead.
 FILE_IO = {"builtins.open"}
+ENV_READS = {"os.environ", "os.getenv", "os.environb", "os.getenvb"}
 INNER_LAYERS = {"entities", "usecases"}
 
 
@@ -162,6 +163,10 @@ def external_violation(cfg: Config, src: str, name: str) -> tuple[str, str, str]
     if name in FILE_IO and comp.layer in INNER_LAYERS:
         return ("DEP-05", f"{src} opens files directly ({name}); file I/O does not belong in {comp.layer}",
                 "Declare an interface for the data in this layer and read the file in an adapter.")
+    if name in ENV_READS and comp.layer in INNER_LAYERS:
+        return ("DEP-05", f"{src} reads the process environment ({name}); configuration does not belong in "
+                          f"{comp.layer}",
+                "Read the setting in main or an adapter and pass the value (or an interface) in.")
     for pat in cfg.forbidden.get(comp.layer, []):
         if fnmatch.fnmatchcase(name, pat):
             return ("DEP-05",

@@ -229,6 +229,34 @@ class AssessmentTest(unittest.TestCase):
         with self.assertRaises(service.ServiceError):
             service.layout(root, tests=["src/domain"])
 
+    def test_mark_tests_in_the_same_call_as_a_layer_update(self):
+        root = mk({"src/domain/a.py": "x = 1\n", "tests/t.py": "x = 1\n"})
+        service.check(root, scope="full")
+        out = service.layout(root, [{"component": "tests", "layer": "main"}], tests=["tests"], confirm=True)
+        self.assertIn("tests += tests/**", out["changed"])
+        self.assertFalse(any(c.startswith("tests:") for c in out["changed"]))
+
+    def test_precheck_of_a_file_outside_every_component_does_not_fail(self):
+        root = mk({"src/domain/a.py": "x = 1\n", "src/web/b.py": "x = 1\n"})
+        service.check(root, scope="full")
+        res = service.can_depend(root, "src/__init__.py", ["src/web/b.py"])["results"][0]
+        self.assertEqual((res["allowed"], res["rule"]), (False, "STR-04"))
+        self.assertIn("arch_layout", res["fix"])
+
+    def test_inner_layer_environment_reads_block_and_file_access_is_reported(self):
+        root = mk({"src/domain/a.py": "x = 1\n", "src/web/b.py": "x = 1\n"})
+        service.check(root, scope="full")
+        service.layout(root, confirm=True)
+        (root / "src/domain/a.py").write_text("import os\nfrom pathlib import Path\nA = os.environ.get('X')\n"
+                                              "B = os.getenv('Y')\nC = Path('f').read_text()\n")
+        (root / "src/web/b.py").write_text("import os\nX = os.environ.get('X')\n")  # outer layer: fine
+        r = service.check(root)
+        self.assertEqual(sorted((v["rule"], v["line"]) for v in r["blocking"]), [("DEP-05", 3), ("DEP-05", 4)])
+        (root / "src/domain/a.py").write_text("from pathlib import Path\nC = Path('f').read_text()\n")
+        dep05 = next(x for x in service.check(root, scope="full")["standard"]["assessment"]["rules"] if x["id"] == "DEP-05")
+        self.assertEqual(dep05["status"], "warn")
+        self.assertIn("read_text", dep05["evidence"][0])
+
     def test_broad_test_patterns_are_refused(self):
         root = mk({"src/domain/a.py": "x = 1\n", "src/web/b.py": "x = 1\n"})
         service.check(root, scope="full")

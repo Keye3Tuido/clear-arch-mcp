@@ -4,7 +4,7 @@ Status: maintained by cleararch. Sections 1-3 are regenerated from the code on e
 
 ## 1. Context
 
-52 rules assessed: info 18, n/a 3, pass 20, review 6, warn 5.
+52 rules assessed: info 18, n/a 3, pass 19, review 6, warn 6.
 
 ## 2. Results
 
@@ -14,7 +14,7 @@ Status: maintained by cleararch. Sections 1-3 are regenerated from the code on e
 | DEP-02 | auto | pass | no dependency cycles |
 | DEP-03 | auto | pass | no outward dependency; control flow outward goes through inner interfaces |
 | DEP-04 | auto | pass | inner layers do not construct outer types |
-| DEP-05 | auto | pass | inner layers use no forbidden libraries |
+| DEP-05 | auto | warn | 24 file reads or writes in inner layers |
 | DEP-06 | measure | info | inner layers depend on abstractions or entities |
 | DEP-07 | semantic | review | judged per change; see section 4 |
 | DEP-08 | auto | pass | public entries are respected |
@@ -22,7 +22,7 @@ Status: maintained by cleararch. Sections 1-3 are regenerated from the code on e
 | DEP-10 | auto | pass | no framework base classes or annotations inside |
 | DEP-11 | semantic | review | judged per change; see section 4 |
 | CMP-01 | semantic | review | judged per change; see section 4 |
-| CMP-02 | measure | info | 4 of 10 frequently co-changing file pairs cross component boundaries |
+| CMP-02 | measure | info | 6 of 18 frequently co-changing file pairs cross component boundaries |
 | CMP-03 | measure | warn | 1 interfaces have 8 or more methods |
 | CMP-04 | measure | warn | release metadata: pyproject.toml |
 | CMP-05 | measure | info | 9 components; changes often span components: consider grouping by change (CCP) |
@@ -90,19 +90,21 @@ inner layers depend on abstractions or entities
 
 ### CMP-02
 
-4 of 10 frequently co-changing file pairs cross component boundaries
+6 of 18 frequently co-changing file pairs cross component boundaries
 
 ```json
 {
-  "co_changing_pairs": 10,
-  "pairs_across_components": 4,
-  "pairs_within_components": 6,
+  "co_changing_pairs": 18,
+  "pairs_across_components": 6,
+  "pairs_within_components": 12,
   "window_days": 90
 }
 ```
 - README.md + cleararch/__init__.py: 3 commits together (100%)
+- README.md + cleararch/core/service.py: 3 commits together (75%)
 - README.md + cleararch/domain/version.py: 3 commits together (100%)
 - cleararch/__init__.py + pyproject.toml: 3 commits together (100%)
+- cleararch/core/service.py + cleararch/templates/global-guidance.md: 3 commits together (100%)
 - cleararch/domain/version.py + pyproject.toml: 3 commits together (100%)
 
 ### CMP-03
@@ -140,9 +142,9 @@ release metadata: pyproject.toml
 
 ```json
 {
-  "co_changes": 10,
+  "co_changes": 18,
   "components": 9,
-  "cross_component_co_changes": 7,
+  "cross_component_co_changes": 14,
   "files_per_component": {
     "cleararch": 4,
     "cleararch-adapters": 3,
@@ -466,14 +468,14 @@ change rate per component (boundaries belong between different rates)
 ```json
 {
   "commits_per_component": {
-    "cleararch": 4,
+    "cleararch": 5,
     "cleararch-adapters": 4,
-    "cleararch-core": 3,
-    "cleararch-domain": 4,
-    "cleararch-integrations": 3,
-    "cleararch-plugins": 1,
+    "cleararch-core": 4,
+    "cleararch-domain": 5,
+    "cleararch-integrations": 4,
+    "cleararch-plugins": 2,
     "npm-bin": 1,
-    "root": 6
+    "root": 7
   },
   "window_days": 90
 }

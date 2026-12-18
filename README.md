@@ -8,7 +8,7 @@
 - **语言插件化**：核心不认识任何语言，各语言通过子进程和 JSON 协议提供依赖图。
 - **核心零依赖**：只用 Python 3.10+ 标准库。MCP 服务是可选功能。
 
-> 当前状态：0.5.1 预览版，通过 GitHub Releases、PyPI 和 npm 发布。核心、CLI、pre-commit hook、MCP 服务以及 C、C++、Python、Java、JavaScript、TypeScript 六个内置语言插件已实现并有测试。其他语言可按[插件协议](docs/plugins.md)自行编写。项目里没有 `arch.yml` 时，cleararch 在第一次被调用时自动扫描并生成，之后随源码目录自动维护，不需要手动执行任何命令。
+> 当前状态：0.6.0 预览版，通过 GitHub Releases、PyPI 和 npm 发布。核心、CLI、pre-commit hook、MCP 服务以及 C、C++、Python、Java、JavaScript、TypeScript 六个内置语言插件已实现并有测试。其他语言可按[插件协议](docs/plugins.md)自行编写。项目里没有 `arch.yml` 时，cleararch 在第一次被调用时自动扫描并生成，之后随源码目录自动维护，不需要手动执行任何命令。
 
 ## 安装
 
@@ -47,7 +47,9 @@ pip install -e '.[mcp]'      # 不需要 MCP 服务时去掉 [mcp]
 3. 推断出的分层在确认前只告警、不阻断。agent 用 `arch_context` 查看分层，用 `arch_layout` 修正某个组件的层、标记测试目录（`tests`，cleararch 不按名称猜测试代码）或确认整个分层；确认后越层依赖开始阻断，没有层的组件里的代码也会阻断（STR-04）。
 4. 安装器把使用说明写进各 agent 的全局指引文件（如 `~/.claude/CLAUDE.md`、`~/.codex/AGENTS.md`），agent 在任何项目里都会按说明调用 cleararch。
 
-`arch.yml` 和 `.cleararch/` 目录（基线 `baseline.json`、创建时的提交 `state.json`、分层修改记录 `layout-log.jsonl`）需要随代码提交。为防止 agent 掩盖自己引入的问题，自动重建基线时只接受已提交且未改动的文件中的问题；确认分层时，只接受 `arch.yml` 创建前就存在的问题；会让未提交文件中的问题消失的分层或公开入口修改会被拒绝。
+`arch.yml` 和 `.cleararch/` 目录（基线 `baseline.json`、创建时的提交 `state.json`、分层修改记录 `layout-log.jsonl`）需要随代码提交。架构评估文档 `docs/adr/architecture-assessment.md` 最多 16 KiB。决策和分层日志每卷最多 64 KiB，分卷后请将 `.cleararch/archive/` 随日志一起提交。MCP 检查默认返回精简评估，可用 `full_assessment: true` 查看完整规则明细。详见[记录与复核](docs/mcp.md#33-arch_check)。
+
+为防止 agent 掩盖自己引入的问题，自动重建基线时只接受已提交且未改动的文件中的问题；确认分层时，只接受 `arch.yml` 创建前就存在的问题；会让未提交文件中的问题消失的分层或公开入口修改会被拒绝。
 
 **是否达标不依赖动态维护的状态。** 每次 `arch_check` 的结果里都有一个 `standard` 字段：它对整个项目做全量检查，不使用基线，把未确认的分层也按已确认处理，回答"项目现在是否满足全部规则"。即使有人绕过 MCP 和 pre-commit 直接提交，它也能发现：
 

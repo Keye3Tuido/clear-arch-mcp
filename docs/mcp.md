@@ -82,16 +82,22 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
   "scope": "changed",
   "base": "HEAD",
   "files": [],
-  "include": ["deps"]
+  "include": ["deps"],
+  "full_assessment": false
 }
 ```
 
 - `scope`：`changed`（工作区相对 `base` 的改动，默认）、`staged`、`files`、`full`。
 - `include`：默认 `["deps", "cycles"]`，可加 `metrics`。`changed`、`staged` 范围下只报告从改动文件出发的环边。
 - 输出 `blocking`、`warnings`、`baseline_hits`（已在基线中、本次不报的数量）、`self_review`（需要记录结论的复核规则编号）和 `notes`。
+- 默认只在 `standard.assessment.rules` 返回警告和失败摘要，保留所有阻断项、复核文件、检查清单和总计。需要完整规则明细、指标与 `evidence_files` 的客户端请传 `full_assessment: true`。
 - `standard.assessment` 逐条评估 52 条规则。其中 `review` 是证据点名了具体文件、需要 agent 判断并用 `arch_record_decision` 记录结论的规则，每项带 `files`；`checklist` 是没有文件证据的笼统问题，在交付总结里回答即可。已记录的结论在证据文件不变时一直有效，`arch_check` 不再要求复核；评估失败时 `self_review` 退回固定的 5 条。
 - `blocking` 为空才算通过。工具本身只报告结果，是否允许提交由 git hook 决定。
 - `standard`：与增量检查无关的全量判断，不使用基线，未确认的分层按已确认处理。字段包括 `meets_standard`、`blocking_total`、`debt`（基线中的问题数）、`suspicious_debt`（创建后才加入基线、且对应文件也在创建后改过的条目）、`edited_outside_cleararch`、`unlogged_layer_changes` 和 `problems`。判断依据来自 git 历史，而不是只依赖 cleararch 自己写的状态文件，所以绕过 cleararch 的提交也能被识别。判断时不使用例外、降级规则和自定义忽略规则（见 `waived`、`weakened_settings`），`unclassified_components` 和 `unlogged_config_changes` 非空时也不算达标。
+
+常规检查重建 `docs/adr/architecture-assessment.md`，上限 16 KiB。决策区从最近 100 条记录中选取最多 12 条不同规则的最新结论，长文本会缩略。版本指标只列出窗口内的 10 个版本和总数，仍可通过 `arch_metrics` 的 `compare_to` 指定更早版本。
+
+决策和分层日志在下一次写入时按 64 KiB 分卷。当前卷仍使用 `.cleararch/decisions.jsonl` 和 `.cleararch/layout-log.jsonl`，旧卷保存在 `.cleararch/archive/<日志名>/` 下，请一并提交。首行的 `previous` 指向上一卷的 SHA-256，超长记录通过 `fragment` 和 `first` 分片。读取完整历史可用 `cleararch.core.history.newest(path)`，按时间倒序返回原记录。旧版工具只读取当前卷，请统一升级后使用分卷功能。复核仍匹配归档中的证据，展示上限不改变判断。
 
 ### 3.4 `arch_metrics`
 
@@ -149,7 +155,7 @@ args:    ["mcp"]
 - 核心和插件宿主用 Python 3.10+ 标准库实现，不引入第三方依赖，便于在各平台安装。
 - MCP 服务是一个薄适配层（`cleararch/integrations/mcp_server.py`），使用 MCP 官方 Python SDK，固定为 `mcp==2.3.0`（MIT 许可）。SDK 是可选依赖，用 `pip install 'cleararch[mcp]'` 安装，只在运行 `cleararch mcp` 时需要。新旧两代协议的兼容由 SDK 处理，尚未用真实客户端逐个验证。
 - 语言插件通过子进程和 JSON 协议调用，可以用任何语言编写（见 [plugins.md](plugins.md)）。
-- 发布方式（计划）：以 `cleararch` 为名发布到 PyPI，命令名也是 `cleararch`。发布后可用 `uvx --from 'cleararch[mcp]' cleararch mcp` 直接启动。目前尚未发布，需从源码安装。
+- 项目通过 GitHub Releases、PyPI 和 npm 发布。可用 `uvx --from 'cleararch[mcp]' cleararch mcp` 直接启动。
 
 ## 8. 测试
 

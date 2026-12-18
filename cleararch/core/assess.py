@@ -8,7 +8,6 @@ from __future__ import annotations
 import dataclasses
 import datetime as _dt
 import hashlib
-import json
 import re
 from pathlib import Path
 
@@ -44,22 +43,6 @@ def _co_change(root: Path, days: int) -> tuple[list, dict[str, int], list[list[s
     return out[:200], count, commits
 
 
-def decisions(root: Path) -> list[dict]:
-    out = []
-    try:
-        lines = (root / DECISIONS).read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return out
-    for line in lines:
-        try:
-            d = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(d, dict) and d.get("rule") and d.get("decision"):
-            out.append(d)
-    return out
-
-
 def _digests(root: Path, files) -> dict[str, str | None]:
     out = {}
     for f in sorted(set(files)):
@@ -74,14 +57,24 @@ def _evidence_files(root: Path, evidence: list[str]) -> list[str]:
     return sorted({m for e in evidence for m in _PATH.findall(str(e)) if (root / m).is_file()})
 
 
-def _covered(root: Path, rule: str, files: list[str], decided: list[dict]) -> bool:
-    """A recorded decision for ``rule`` covers these files and none of them changed since."""
-    for d in reversed(decided):
-        if d.get("rule") != rule or not isinstance(d.get("files"), dict):
+def _decision_summary(root: Path, journal_root: Path, evidence: dict) -> tuple[list, list]:
+    """Keep a small display window. Earlier decisions can still cover current evidence."""
+    latest = {}
+    pending = {rid: _digests(root, files) for rid, files in evidence.items() if files}
+    settled = []
+    for index, d in enumerate(history.newest(journal_root / DECISIONS), 1):
+        rid = d.get("rule")
+        if not isinstance(rid, str) or not rid or not d.get("decision"):
             continue
-        now = _digests(root, files)
-        return all(f in d["files"] and d["files"][f] == h for f, h in now.items())
-    return False
+        if index <= assessment.ADR_WINDOW and len(latest) < assessment.ADR_DECISIONS and rid not in latest:
+            latest[rid] = {k: v for k, v in d.items() if k != "files"}
+        saved = d.get("files")
+        if rid in pending and isinstance(saved, dict) and pending[rid].items() <= saved.items():
+            settled.append(rid)
+            del pending[rid]
+        if not pending and (index >= assessment.ADR_WINDOW or len(latest) == assessment.ADR_DECISIONS):
+            break
+    return list(latest.values()), sorted(settled)
 
 
 def decision_entry(root: Path, rule: str, decision: str, reason: str, by: str, files: list[str]) -> dict:
@@ -95,10 +88,7 @@ def decision_entry(root: Path, rule: str, decision: str, reason: str, by: str, f
 
 def append_decisions(root: Path, entries: list[dict]) -> None:
     """Append all entries in one write, so a batch is recorded whole."""
-    path = root / DECISIONS
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as f:
-        f.write("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries))
+    history.append(root / DECISIONS, entries)
 
 
 def _release_history(root: Path, cfg, graph: Graph, current: dict) -> dict:
@@ -118,9 +108,12 @@ def _release_history(root: Path, cfg, graph: Graph, current: dict) -> dict:
                 saved.append(tag)
             except (OSError, ValueError):
                 pass
-    order = [t for t, _ in tags if t in saved] + [s for s in saved if s not in {t for t, _ in tags}]
-    out: dict = {"saved": order}
-    prev = [t for t in order if not any(c == head and t == tg for tg, c in tags)]
+    tagged = {t for t, _ in tags}
+    current_tags = {t for t, c in tags if c == head}
+    saved_names = set(saved)
+    order = [t for t, _ in tags if t in saved_names] + [s for s in saved if s not in tagged]
+    out: dict = history.version_window(order)
+    prev = [t for t in order if t not in current_tags]
     if prev:
         try:
             out["changes"] = _metrics.compare(cfg, current, history.load(root, prev[-1]), prev[-1])
@@ -161,25 +154,23 @@ def run(root: Path, strict, graph: Graph, found: list, changed: set[str] | None,
     results = assessment.assess(inputs)
     full_evidence = {r["id"]: r.pop("_all", r.get("evidence", [])) for r in results}
     overview = assessment.overview(results)
-    adr_file = None
-    if write:
-        text = assessment.adr(results, root.name, decisions(decisions_root or root))
-        path = root / ADR_PATH
-        try:
-            old = path.read_text(encoding="utf-8") if path.is_file() else None
-            if old != text:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(text, encoding="utf-8")
-            adr_file = str(path)
-        except OSError:
-            adr_file = None
     # Rules whose evidence names files need a recorded decision; it stays valid until one of
     # those files changes. Questions without file evidence are a checklist for the summary.
     # Judged on the full evidence, not the truncated list that is shown.
     asks = [r for r in results if r.get("ask")]
     evidence = {r["id"]: _evidence_files(root, full_evidence[r["id"]]) for r in asks}
-    decided = decisions(decisions_root or root)
-    settled = sorted(rid for rid, files in evidence.items() if files and _covered(root, rid, files, decided))
+    recent, settled = _decision_summary(root, decisions_root or root, evidence)
+    adr_file = None
+    if write:
+        text = assessment.adr(results, root.name, recent)
+        path = root / ADR_PATH
+        try:
+            old = path.read_text(encoding="utf-8") if path.is_file() else None
+            if old != text:
+                history.atomic_write(path, text.encode())
+            adr_file = str(path)
+        except OSError:
+            adr_file = None
     return {"overview": overview, "rules": results, "adr": adr_file, "settled": settled,
             "evidence_files": {rid: files for rid, files in evidence.items() if files},
             "review": [{"rule": r["id"], "ask": r["ask"], "evidence": r.get("evidence", [])[:5],

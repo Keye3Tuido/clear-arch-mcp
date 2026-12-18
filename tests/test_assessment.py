@@ -1,6 +1,7 @@
 """Rule-by-rule assessment, review prompts, recorded decisions and the ADR."""
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import textwrap
@@ -8,7 +9,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from cleararch.core import service
+from cleararch.core import compliance, history, service
 from cleararch.domain import assessment
 from tests.test_core import git
 
@@ -139,6 +140,63 @@ class AssessmentTest(unittest.TestCase):
             service.record_decision(root, "XYZ-99", "x")
         with self.assertRaises(service.ServiceError):
             service.record_decision(root, "CMP-01", "  ")
+
+    def test_journal_rotation_preserves_legacy_decisions_and_coverage(self):
+        root = mk({"src/domain/a.py": "x = 1", "src/web/b.py": "y = 2"})
+        service.check(root)
+        source = root / "src/domain/a.py"
+        source.write_text("x = 2")
+        service.record_decision(root, "CLS-01", "first review")
+        log = root / ".cleararch/decisions.jsonl"
+        old = json.loads(log.read_text())
+        legacy = [{"rule": "CMP-01", "decision": f"old {n}" + "x" * 512} for n in range(200)]
+        with log.open("a") as f:
+            for d in legacy:
+                f.write(json.dumps(d) + "\n")
+        large = {"rule": "CMP-01", "decision": "最新" * 30000}
+        history.append(log, [large])
+        history.append(log, [{"rule": "DEP-11", "decision": "new"}])
+        entries = list(history.newest(log))
+        self.assertEqual(entries[1:], [large, *reversed(legacy), old])
+        self.assertTrue(all(p.stat().st_size <= history.PAGE_BYTES for p in log.parent.rglob("*.jsonl")))
+        self.assertNotIn("CLS-01", service.check(root)["self_review"])
+        adr = (root / "docs/adr/architecture-assessment.md").read_text()
+        self.assertIn("最新", adr)
+        self.assertNotIn("old 199", adr)
+        self.assertLessEqual(len(adr.encode()), assessment.ADR_BYTES)
+        source.write_text("x = 3")
+        self.assertIn("CLS-01", service.check(root)["self_review"])
+
+    def test_layout_rotation_and_interrupted_batch(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            log = root / ".cleararch/layout-log.jsonl"
+            service._log_layout(root, ["old"])
+            original = history.atomic_write
+
+            def fail_head(path, data):
+                if path == log:
+                    raise OSError("interrupted")
+                original(path, data)
+
+            changes = ["界" * history.PAGE_BYTES]
+            with mock.patch.object(history, "atomic_write", fail_head), self.assertRaises(OSError):
+                service._log_layout(root, changes)
+            self.assertEqual(compliance.logged_changes(root), {"old"})
+            service._log_layout(root, changes)
+            self.assertEqual(compliance.logged_changes(root), {"old", *changes})
+            self.assertTrue(all(p.stat().st_size <= history.PAGE_BYTES for p in root.rglob("*.jsonl")))
+
+    def test_bounded_adr_and_version_list(self):
+        results = [{"id": f"MET-{n:02}", "kind": "measure", "status": "info",
+                    "summary": "大" * 1000, "metrics": {"components": ["web"] * 1000}}
+                   for n in range(100)]
+        decisions = [{"rule": f"MET-{n:02}", "decision": "评估" * 1000} for n in range(100)]
+        text = assessment.adr(results, "project", decisions)
+        self.assertLessEqual(len(text.encode()), assessment.ADR_BYTES)
+        self.assertEqual(text.split("## 4.")[1].count("- **MET-"), assessment.ADR_DECISIONS)
+        versions = [f"v{i}" for i in range(500)]
+        self.assertEqual(history.version_window(versions), {"saved": versions[-10:], "saved_total": 500})
 
     def test_recorded_decision_settles_review_until_evidence_changes(self):
         root = mk({"src/domain/a.py": "x = 1\n", "src/web/b.py": "x = 1\n"})

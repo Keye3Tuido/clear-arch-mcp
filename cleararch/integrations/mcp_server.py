@@ -1,8 +1,7 @@
 """Local stdio MCP server. A thin adapter over core.service; agent-neutral.
 
 Requires the optional ``mcp`` extra. Every tool takes an explicit absolute
-``project_root`` and keeps no state between calls. Only ``arch_request_exception``
-writes anything, and only a request file under ``.cleararch/requests/``.
+``project_root`` and keeps project records on disk.
 """
 from __future__ import annotations
 
@@ -240,15 +239,26 @@ def build() -> MCPServer:
     @srv.tool(annotations=MAINTAIN, description=(
         "Check architecture rules and report only problems that are not in the baseline. The task "
         "is done only when `blocking` is empty. `standard` independently checks the whole project, ignoring "
-        "the baseline, and says whether it meets every rule now (also after commits that skipped cleararch). Dependency rules and cycles are checked by default; "
+        "the baseline, and says whether it meets every rule now (also after commits that skipped cleararch). Dependency rules and cycles are checked by default. "
+        "Set full_assessment=true for detailed rule metrics and evidence. "
         "`metrics` analyses the whole project and is slower."))
     def arch_check(project_root: ProjectRoot,
                    scope: Literal["changed", "staged", "files", "full"] = "changed",
                    base: Annotated[str, Field(description="Revision compared with for scope 'changed'.")] = "HEAD",
                    files: Annotated[list[str], Field(description="Files for scope 'files'.")] = [],
                    include: list[Literal["deps", "cycles", "metrics"]] = ["deps", "cycles"],
+                   full_assessment: bool = False,
                    ) -> Annotated[CallToolResult, CheckResult]:
         data = _call(service.check, project_root, scope=scope, base=base, files=files, include=include)
+        assessment = (data.get("standard") or {}).get("assessment") or {}
+        if not full_assessment and "rules" in assessment:
+            # Keep actionable findings and every review file. The evidence index
+            # duplicates the review list and is only needed for recording decisions.
+            assessment.pop("evidence_files", None)
+            assessment["rules"] = [
+                {k: r[k] for k in ("id", "kind", "status", "summary")}
+                for r in assessment["rules"] if r["status"] in ("warn", "fail")]
+            assessment["detail"] = "Warnings and failures only. Use full_assessment=true for all rules."
         data["passed"] = not data["blocking"]
         data["notes"] = [*data.get("notes", []), *_update_note()]
         text = output.check(data, "agent") or (

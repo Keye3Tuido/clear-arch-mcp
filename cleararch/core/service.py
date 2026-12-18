@@ -384,12 +384,8 @@ def _hidden_by(root: Path, new_data: dict) -> list[str]:
 
 
 def _log_layout(root: Path, changed: list[str]) -> None:
-    import json
-    path = root / ".cleararch" / "layout-log.jsonl"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps({"at": _dt.datetime.now().isoformat(timespec="seconds"), "changes": changed},
-                           ensure_ascii=False) + "\n")
+    history.append(root / ".cleararch" / "layout-log.jsonl",
+                   [{"at": _dt.datetime.now().isoformat(timespec="seconds"), "changes": changed}])
 
 
 def _load(root: Path) -> _config.Config:
@@ -931,7 +927,7 @@ def metrics(project_root: str | Path, components: Iterable[str] = (), compare_to
             saved = sorted(p.stem for p in (root / history.HISTORY_DIR).glob("*.json"))
             if compare_to not in saved:
                 raise ServiceError(f"no saved metrics for version {compare_to!r}; saved versions: "
-                                   f"{', '.join(saved) or 'none'}. A person saves one with: cleararch metrics --save <version>")
+                                   f"{history.version_summary(saved)}. A person saves one with: cleararch metrics --save <version>")
             out["changes"] = _metrics.compare(cfg, m, history.load(root, compare_to), compare_to)
         if save_as:
             out["saved"] = str(history.save(root, save_as, m))

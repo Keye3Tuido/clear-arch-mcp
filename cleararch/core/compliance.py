@@ -22,7 +22,7 @@ from pathlib import Path
 
 from . import baseline as _baseline
 from cleararch.domain import config as _config
-from . import ports
+from . import history, ports
 
 STATE = Path(".cleararch") / "state.json"
 
@@ -104,17 +104,8 @@ def first_config(root: Path) -> dict | None:
 
 def logged_changes(root: Path) -> set[str]:
     """Change lines arch_layout recorded in layout-log.jsonl ("name: old -> new", "name public -> ...")."""
-    out = set()
-    try:
-        lines = (root / ".cleararch" / "layout-log.jsonl").read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return out
-    for line in lines:
-        try:
-            out |= {str(c) for c in json.loads(line).get("changes", [])}
-        except (ValueError, AttributeError):
-            continue
-    return out
+    return {str(c) for entry in history.newest(root / ".cleararch" / "layout-log.jsonl")
+            for c in entry.get("changes", [])}
 
 
 def _as_list(v) -> list[str]:

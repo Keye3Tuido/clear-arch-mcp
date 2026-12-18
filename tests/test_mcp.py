@@ -127,6 +127,22 @@ class McpProtocolTest(ProjectCase):
         self.assertTrue(lines[0].startswith("FAILED: 1 blocking"))
         self.assertTrue(lines[1].startswith("DEP-01 src/core/entities/order.toy:2"))
 
+    def test_check_summary_retains_review_and_offers_full_detail(self):
+        write(self.root, "src/core/entities/order.toy", "class Order\n")
+        def check(full):
+            r = self.call(lambda c: c.call_tool("arch_check", {"project_root": str(self.root),
+                                                              "full_assessment": full}))
+            return r.structured_content["standard"]["assessment"]
+
+        compact, full = check(False), check(True)
+        for key in ("overview", "review", "settled", "checklist"):
+            self.assertEqual(compact[key], full[key])
+        self.assertNotIn("evidence_files", compact)
+        self.assertIn("evidence_files", full)
+        self.assertLess(len(compact["rules"]), len(full["rules"]))
+        self.assertEqual([r["id"] for r in compact["rules"]],
+                         [r["id"] for r in full["rules"] if r["status"] in ("fail", "warn")])
+
     def test_same_result_as_cli_service(self):
         write(self.root, "src/core/entities/order.toy", "lib sqlite3\nuse src/main/main.toy\n")
         direct = service.check(self.root)

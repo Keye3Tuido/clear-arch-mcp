@@ -12,8 +12,11 @@ import os
 import shlex
 import subprocess
 import sys
+from collections import OrderedDict
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path, PurePosixPath
+from threading import Lock
 from typing import Any
 
 from cleararch.domain.model import Dep, External, Graph, Symbol, Use, Violation
@@ -208,11 +211,80 @@ def parse_checks(root: Path, data: Any) -> list[Violation]:
     return out
 
 
+BUNDLED_PYTHON = Path(__file__).resolve().parent.parent / "plugins" / "languages" / "python"
+PYTHON_CACHE_MAX_FILES = 8192
+PYTHON_CACHE_MAX_BYTES = 16 * 1024 * 1024
+
+
+class _PythonCache:
+    """Process-local LRU of encoded fragments, bounded by entries and payload bytes."""
+
+    def __init__(self):
+        self._lock = Lock()
+        self._entries = OrderedDict()
+        self._size = 0
+
+    def snapshot(self, namespace: tuple, files: list[str]) -> dict:
+        with self._lock:
+            result = {}
+            for f in dict.fromkeys(files):
+                key = (*namespace, f)
+                if key in self._entries:
+                    self._entries.move_to_end(key)
+                    result[f] = self._entries[key]
+        return {f: json.loads(entry) for f, entry in result.items()}
+
+    def update(self, namespace: tuple, fragments: dict) -> None:
+        encoded = {f: json.dumps(entry, separators=(",", ":")).encode()
+                   for f, entry in fragments.items()}
+        with self._lock:
+            for f, entry in encoded.items():
+                key = (*namespace, f)
+                self._size -= len(self._entries.pop(key, b""))
+                if len(entry) <= PYTHON_CACHE_MAX_BYTES:
+                    self._entries[key] = entry
+                    self._size += len(entry)
+                while self._size > PYTHON_CACHE_MAX_BYTES or len(self._entries) > PYTHON_CACHE_MAX_FILES:
+                    _, evicted = self._entries.popitem(last=False)
+                    self._size -= len(evicted)
+
+
+_PYTHON_CACHE = _PythonCache()
+
+
+def _python_cache_namespace(plugin: Plugin, root: str) -> tuple | None:
+    script = BUNDLED_PYTHON / "extract.py"
+    if plugin.directory != BUNDLED_PYTHON or plugin.extract != (sys.executable, "-I", str(script)):
+        return None
+    try:
+        sources = tuple(sha256(p.read_bytes()).digest() for p in (script, script.parent.parent / "_common.py"))
+        interpreter = Path(sys.executable).stat()
+    except OSError:
+        return None
+    return root, plugin, sources, interpreter.st_mtime_ns, interpreter.st_ctime_ns
+
+
 def extract(plugin: Plugin, root: Path, files: list[str], timeout: int = DEFAULT_TIMEOUT) -> Graph:
     if not files:
         return Graph()
     request = {"api": API_VERSION, "root": str(root.resolve()), "files": files}
-    return parse_graph(root, _run(plugin.extract, request, timeout))
+    namespace = _python_cache_namespace(plugin, request["root"])
+    if namespace is None:
+        return parse_graph(root, _run(plugin.extract, request, timeout))
+
+    cached = _PYTHON_CACHE.snapshot(namespace, files)
+    # Send just the signatures needed to decide which files need parsing.
+    request["python_cache"] = {f: entry[:2] for f, entry in cached.items()}
+    data = _run(plugin.extract, request, timeout)
+    if not isinstance(data, dict) or "python_cache_updates" not in data:
+        return parse_graph(root, data)
+    updates = data["python_cache_updates"]
+    graph = Graph()
+    for f in files:
+        entry = updates[f] if f in updates else cached[f]
+        graph.merge(parse_graph(root, {"api": API_VERSION, **entry[2]}))
+    _PYTHON_CACHE.update(namespace, updates)
+    return graph
 
 
 def checks(plugin: Plugin, root: Path, files: list[str], config: dict,

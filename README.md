@@ -8,7 +8,7 @@
 - **语言插件化**：核心不认识任何语言，各语言通过子进程和 JSON 协议提供依赖图。
 - **核心零依赖**：只用 Python 3.10+ 标准库。MCP 服务是可选功能。
 
-> 当前状态：0.6.0 预览版，通过 GitHub Releases、PyPI 和 npm 发布。核心、CLI、pre-commit hook、MCP 服务以及 C、C++、Python、Java、JavaScript、TypeScript 六个内置语言插件已实现并有测试。其他语言可按[插件协议](docs/plugins.md)自行编写。项目里没有 `arch.yml` 时，cleararch 在第一次被调用时自动扫描并生成，之后随源码目录自动维护，不需要手动执行任何命令。
+> 当前状态：0.7.0 预览版，通过 GitHub Releases、PyPI 和 npm 发布。核心、CLI、pre-commit hook、MCP 服务以及 C、C++、Python、Java、JavaScript、TypeScript 六个内置语言插件已实现并有测试。其他语言可按[插件协议](docs/plugins.md)自行编写。项目里没有 `arch.yml` 时，cleararch 在第一次被调用时自动扫描并生成，之后随源码目录自动维护，不需要手动执行任何命令。
 
 ## 安装
 
@@ -47,7 +47,7 @@ pip install -e '.[mcp]'      # 不需要 MCP 服务时去掉 [mcp]
 3. 推断出的分层在确认前只告警、不阻断。agent 用 `arch_context` 查看分层，用 `arch_layout` 修正某个组件的层、标记测试目录（`tests`，cleararch 不按名称猜测试代码）或确认整个分层；确认后越层依赖开始阻断，没有层的组件里的代码也会阻断（STR-04）。
 4. 安装器把使用说明写进各 agent 的全局指引文件（如 `~/.claude/CLAUDE.md`、`~/.codex/AGENTS.md`），agent 在任何项目里都会按说明调用 cleararch。
 
-`arch.yml` 和 `.cleararch/` 目录（基线 `baseline.json`、创建时的提交 `state.json`、分层修改记录 `layout-log.jsonl`）需要随代码提交。架构评估文档 `docs/adr/architecture-assessment.md` 最多 16 KiB。决策和分层日志每卷最多 64 KiB，分卷后请将 `.cleararch/archive/` 随日志一起提交。MCP 检查默认返回精简评估，可用 `full_assessment: true` 查看完整规则明细。详见[记录与复核](docs/mcp.md#33-arch_check)。
+`arch.yml` 和 `.cleararch/` 目录（基线 `baseline.json`、创建时的提交 `state.json`、分层修改记录 `layout-log.jsonl`）需要随代码提交。架构评估文档 `docs/adr/architecture-assessment.md` 最多 16 KiB。决策和分层日志每卷最多 64 KiB，分卷后请将 `.cleararch/archive/` 随日志一起提交。日常 MCP 检查折叠未变化的风险，默认不改写 ADR。用 `refresh_adr: true` 更新快照，或用 `full_assessment: true` 查看完整规则明细。查找相关代码时可给 `arch_context` 传入 `query` 标识符。详见[记录与复核](docs/mcp.md#33-arch_check)。
 
 为防止 agent 掩盖自己引入的问题，自动重建基线时只接受已提交且未改动的文件中的问题；确认分层时，只接受 `arch.yml` 创建前就存在的问题；会让未提交文件中的问题消失的分层或公开入口修改会被拒绝。
 
@@ -94,7 +94,7 @@ CI 中可用 `cleararch check --require-standard`，不达标即失败。
 | `arch_record_decision` | 否 | 记录需要语义判断的规则的结论，写入 ADR |
 | `arch_request_exception` | 否 | 只写例外申请文件，人批准后才生效 |
 
-另有资源 `cleararch://rules`、`cleararch://rules/{编号}` 和提示 `arch_self_review`。每个工具都要求传入绝对路径 `project_root`，服务不保存状态、不收集使用数据。唯一的联网行为是启动时按 PyPI、npm、GitHub Releases 的顺序查询新版本，可用 `CLEARARCH_NO_UPDATE=1` 关闭。设计说明见 [docs/mcp.md](docs/mcp.md)。
+另有资源 `cleararch://rules`、`cleararch://rules/{编号}` 和提示 `arch_self_review`。每个工具都要求传入绝对路径 `project_root`，服务使用本地缓存，不收集使用数据。唯一的联网行为是启动时按 PyPI、npm、GitHub Releases 的顺序查询新版本，可用 `CLEARARCH_NO_UPDATE=1` 关闭。设计说明见 [docs/mcp.md](docs/mcp.md)。
 
 ## 规则
 
@@ -108,7 +108,7 @@ CI 中可用 `cleararch check --require-standard`，不达标即失败。
 - TST-01：生产代码不能依赖测试代码（测试路径由 agent 用 `arch_layout` 写进 `arch.yml` 的 `tests`，不按名称推断）。
 - DEP-04：内层不能直接创建外层的类（`new X()`、Python 中调用导入的类）。
 - DEP-10：内层不能继承或使用禁止库中的框架基类、注解或装饰器。
-- MET-01、03、05、06：稳定依赖、主序列距离、痛苦区和无用区（`--include metrics`，默认告警）。
+- MET-01、03、05、06：稳定依赖、主序列距离、痛苦区和无用区。默认评估会提示风险，`--include deps,cycles,metrics` 另外显示组件表并按配置执行指标规则。
 - EXC-01：例外过期后重新阻断。
 
 其余规则由语言插件的 `checks` 实现，或由 agent 在交付前自查。规则的严重程度可在 `arch.yml` 的 `rules` 中按编号调整。

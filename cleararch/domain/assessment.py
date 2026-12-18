@@ -53,6 +53,7 @@ class Inputs:
     co_change: list[tuple[str, str, int, float]] = field(default_factory=list)  # file a, file b, commits, ratio
     change_rate: dict[str, int] = field(default_factory=dict)  # component -> commits in the window
     window_days: int = 90
+    history_available: bool = True
     build_links: list[dict] = field(default_factory=list)  # {"from", "to", "file", "line"} (source dirs)
     build_targets: int = 0
     root_files: set[str] = field(default_factory=set)
@@ -116,7 +117,7 @@ def _from_found(ctx: _Ctx, rule: str, kind: str, ok: str, bad: str, warn: bool =
     vs = ctx.found.get(rule, [])
     if not vs:
         return _r(rule, kind, "pass", ok)
-    ev = [f"{v.file}:{v.line} {v.message}" for v in vs]
+    ev = [f"{v.file}:{v.line} {v.message}. {v.fix}" for v in vs]
     return _r(rule, kind, "warn" if warn else "fail", bad.format(n=len(vs)), ev)
 
 
@@ -323,13 +324,17 @@ def _met04(ctx: _Ctx) -> dict:
 
 def _met07(ctx: _Ctx) -> dict:
     h = ctx.i.history
+    if h.get("error"):
+        return _r("MET-07", "measure", "warn", h["error"], metrics=h)
     if not h.get("saved"):
         return _r("MET-07", "measure", "info", "no saved release metrics yet (saved automatically at tagged commits)",
                   metrics=h)
+    if not h.get("compared_to"):
+        return _r("MET-07", "measure", "info", "no earlier release for comparison", metrics=h)
     ch = h.get("changes") or []
     ev = [f"{c['component']}: D {c['previous']:.2f} -> {c['current']:.2f} since {c['since']}" for c in ch]
     return _r("MET-07", "measure", "warn" if ch else "info",
-              f"compared with {h['saved'][-1]}: {len(ch)} components rose by more than {ctx.cfg.d_jump}", ev, metrics=h)
+              f"compared with {h['compared_to']}: {len(ch)} components rose by more than {ctx.cfg.d_jump}", ev, metrics=h)
 
 
 # ---------------------------------------------------------------- class rules
@@ -581,9 +586,49 @@ def _dec02(ctx: _Ctx) -> dict:
 
 
 def _dec03(ctx: _Ctx) -> dict:
-    m = {"commits_per_component": dict(sorted(ctx.i.change_rate.items())), "window_days": ctx.i.window_days}
-    return _r("DEC-03", "measure", "info", "change rate per component (boundaries belong between different rates)",
-              metrics=m)
+    rates = ctx.i.change_rate
+    m = {"commits_per_component": dict(sorted(rates.items())), "window_days": ctx.i.window_days,
+         "history_available": ctx.i.history_available}
+    if not ctx.i.history_available:
+        return _r("DEC-03", "measure", "info", "change history unavailable", metrics=m)
+    # Activity alone is not a design defect. Prioritise components that also
+    # expose many callers or change in lockstep across a boundary.
+    cross = set()
+    for a, b, *_ in ctx.i.co_change:
+        left, right = ctx.comp_name(a), ctx.comp_name(b)
+        if left and right and left != right:
+            cross.update((left, right))
+    pain = {v.component for v in ctx.found.get("MET-05", [])}
+    # Keep every dependency in the structural metrics. For prioritisation
+    # distinguish packaging and tooling from evidence of runtime coupling.
+    callers = {}
+    supporting = {"ci", "docs", "examples", "samples", "scripts", "tools"}
+    for dep in ctx.i.graph.deps:
+        source, target = ctx.comp_name(dep.src), ctx.comp_name(dep.dst)
+        if source and target and source != target:
+            parts = PurePosixPath(dep.src.lower()).parts
+            if not any(p in supporting or p.endswith(".app") for p in parts):
+                callers.setdefault(target, set()).add(dep.src)
+    ranked = []
+    for name, count in rates.items():
+        metric = ctx.i.metrics.get(name)
+        if not metric or count < 3 or name in ctx.cfg.stable_exempt:
+            continue
+        clients = len(callers.get(name, ()))
+        if metric.fan_in and not clients:
+            m.setdefault("support_only", []).append(name)
+            continue
+        if name in pain or clients >= 3 or name in cross:
+            action = ("isolate the changing contract behind a caller-owned interface" if name in pain else
+                      "review jointly changing responsibilities across components" if name in cross else
+                      "separate frequently changed behaviour from the stable API")
+            ranked.append((name not in pain, -count * max(clients, 1), name,
+                           f"{name}: {count} commits, {clients} non-tooling callers. {action}"))
+    ranked.sort()
+    ev = [r[-1] for r in ranked]
+    summary = (f"{len(ev)} refactoring candidates over {ctx.i.window_days} days" if ev else
+               f"change rates over {ctx.i.window_days} days")
+    return _r("DEC-03", "measure", "warn" if ev else "info", summary, ev, metrics=m)
 
 
 def _dec04(ctx: _Ctx) -> dict:
@@ -615,6 +660,27 @@ def _dec06(ctx: _Ctx) -> dict:
 
 
 # ---------------------------------------------------------------- all rules
+
+def relevant_questions(i: Inputs) -> set[str]:
+    """Gate prompts without named evidence. Full reviews keep all questions."""
+    changed = i.changed or set()
+    files = changed.intersection(i.graph.files)
+    active = set()
+    if files:
+        active.add("CMP-01")
+    if len(files) >= 2:
+        active.add("CMP-06")
+    if any(s.abstract and s.file in files for s in i.graph.symbols):
+        active.add("CLS-03")
+    if any(f["file"] in files and f["kind"] == "branches" and int(f.get("detail") or 0) >= 2
+           for f in i.graph.facts):
+        active.add("DEP-11")
+    if any(set(re.split(r"[/_.-]", f.lower())) & VIEWISH for f in files):
+        active.add("BND-02")
+    if any(c.layer in INNER for c in i.cfg.components) and any(i.cfg.is_test(f) for f in changed):
+        active.add("TST-02")
+    return active
+
 
 def assess(i: Inputs) -> list[dict]:
     c = _Ctx(i)

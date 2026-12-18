@@ -16,6 +16,7 @@ and ``__import__`` with a string literal count as imports; with any other argume
 file gets a note, because the target cannot be known from the source.
 """
 import ast
+from hashlib import sha256
 import sys
 from pathlib import Path
 
@@ -137,12 +138,12 @@ def _dynamic(node) -> tuple[str | None, bool]:
     return None, True
 
 
-def extract(root: Path, files: list[str], _req: dict) -> dict:
+def _extract(sources, resolve) -> dict:
     out = {"files": [], "deps": [], "symbols": [], "external": [], "uses": [], "notes": []}
-    for f in files:
+    for f, text in sources:
         out["files"].append({"path": f})
         try:
-            tree = ast.parse(C.read_text(root / f), filename=f)
+            tree = ast.parse(text, filename=f)
         except SyntaxError as e:
             out["notes"].append({"file": f, "line": e.lineno or 0,
                                  "message": f"could not parse this file ({e.msg}); its imports were not checked"})
@@ -171,13 +172,13 @@ def extract(root: Path, files: list[str], _req: dict) -> dict:
                 # "from pkg import mod" may name a submodule; prefer it when it exists.
                 for a in node.names:
                     sub = f"{mod}.{a.name}" if mod else a.name
-                    refs.append((sub if _resolve(root, sub) else mod, node.lineno))
+                    refs.append((sub if resolve(sub) else mod, node.lineno))
                     bound[a.asname or a.name] = sub
             elif isinstance(node, ast.ClassDef):
                 methods = [n for n in node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
                 out["symbols"].append({"file": f, "name": node.name, "abstract": _abstract(node),
                                        "methods": len(methods), "line": node.lineno})
-        out.setdefault("facts", []).extend(_facts(f, tree, C.read_text(root / f)))
+        out.setdefault("facts", []).extend(_facts(f, tree, text))
 
         def origin(expr) -> str | None:
             name = _name(expr)
@@ -193,7 +194,7 @@ def extract(root: Path, files: list[str], _req: dict) -> dict:
             if not dotted:
                 return
             parts = dotted.split(".")
-            hit = next((h for i in range(len(parts), 0, -1) if (h := _resolve(root, ".".join(parts[:i])))), None)
+            hit = next((h for i in range(len(parts), 0, -1) if (h := resolve(".".join(parts[:i])))), None)
             item = {"from": f, "line": line, "kind": kind, "name": parts[-1]}
             if hit:
                 if hit == f:
@@ -228,7 +229,7 @@ def extract(root: Path, files: list[str], _req: dict) -> dict:
             if not mod or (mod, line) in seen:
                 continue
             seen.add((mod, line))
-            target = _resolve(root, mod)
+            target = resolve(mod)
             if target and target != f:
                 out["deps"].append({"from": f, "to": target, "line": line, "kind": "import"})
             elif not target:
@@ -238,6 +239,40 @@ def extract(root: Path, files: list[str], _req: dict) -> dict:
                     out["external"].append({"from": f, "name": mod, "line": line})
                 lines_seen.add(line)
     return out
+
+
+def extract(root: Path, files: list[str], request: dict) -> dict:
+    cached = request.get("python_cache")
+    # Memoize probe results within this invocation as import names often recur.
+    resolved = {}
+
+    def resolve(name):
+        if name not in resolved:
+            resolved[name] = _resolve(root, name)
+        return resolved[name]
+
+    if cached is None:
+        return _extract(((f, C.read_text(root / f)) for f in files), resolve)
+
+    result = {}
+    for f in dict.fromkeys(files):
+        source = C.read_text(root / f)
+        digest = sha256(source.encode("utf-8")).hexdigest()
+        previous = cached.get(f)
+        if previous and digest == previous[0] and all(
+            resolve(name) == target for name, target in previous[1].items()
+        ):
+            continue
+
+        probes = {}
+
+        def record(name):
+            probes[name] = resolve(name)
+            return probes[name]
+
+        graph = _extract([(f, source)], record)
+        result[f] = [digest, probes, graph]
+    return {"python_cache_updates": result}
 
 
 def resolve_specs(root: Path, src: str, specs: list[str]) -> list[dict]:

@@ -225,6 +225,8 @@ def parse(data: Any, root: Path) -> Config:
         if key in m:
             if not isinstance(m[key], (int, float)) or isinstance(m[key], bool):
                 raise ConfigError(f"metrics.{key} must be a number")
+            if key == "volatility_days" and (not isinstance(m[key], int) or m[key] < 1):
+                raise ConfigError("metrics.volatility_days must be a positive integer")
             setattr(cfg, key, typ(m[key]))
     cfg.stable_exempt = _str_list(m.get("stable_exempt"), "metrics.stable_exempt")
     if tests is not None:

@@ -1,14 +1,17 @@
 """Release metrics and bounded project journals."""
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import os
 import re
 import tempfile
+import zlib
 from pathlib import Path
 
 from cleararch.domain.model import ComponentMetrics
+from . import ports
 
 HISTORY_DIR = Path(".cleararch") / "metrics"
 _VERSION = re.compile(r"[A-Za-z0-9._-]+$")
@@ -24,7 +27,7 @@ def save(root: Path, version: str, metrics: dict[str, ComponentMetrics]) -> Path
     path = _history_path(root, version)
     body = json.dumps({"format": 1, "version": version,
                        "components": {n: m.__dict__ for n, m in sorted(metrics.items())}},
-                      indent=2, ensure_ascii=False) + "\n"
+                      separators=(",", ":"), ensure_ascii=False) + "\n"
     atomic_write(path, body.encode())
     return path
 
@@ -49,10 +52,11 @@ def load(root: Path, version: str) -> dict[str, float | None]:
 # Each journal is a chain of immutable pages with a single mutable head.
 # Publish the head last so a failed batch never becomes partially visible.
 PAGE_BYTES = 64 * 1024
+_DECISION_INDEX_CACHE: dict[Path, tuple[str, str, dict]] = {}
 
 
 def _line(record: dict) -> bytes:
-    return (json.dumps(record, ensure_ascii=False) + "\n").encode()
+    return (json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
 
 
 def _archive(path: Path, digest: str) -> Path:
@@ -73,7 +77,7 @@ def _rows(line: bytes):
         yield _line({"fragment": text[i:i + width], "first": i == 0})
 
 
-def append(path: Path, entries: list[dict]) -> None:
+def append(path: Path, entries: list[dict]) -> bytes:
     """Caller holds the project lock. Re-page legacy logs on their next write."""
     page = bytearray()
 
@@ -92,14 +96,21 @@ def append(path: Path, entries: list[dict]) -> None:
     for entry in entries:
         for row in _rows(_line(entry)):
             add(row)
-    atomic_write(path, bytes(page))
+    head = bytes(page)
+    atomic_write(path, head)
+    return head
 
 
-def newest(path: Path):
+def journal_head(path: Path) -> bytes:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return b""
+
+
+def newest(path: Path, head: bytes | None = None):
     """Read only as far back as needed, including pre-rotation JSONL files."""
-    if not path.exists():
-        return
-    page = path.read_bytes()
+    page = journal_head(path) if head is None else head
     fragments = []
     while True:
         previous = None
@@ -127,6 +138,93 @@ def newest(path: Path):
         page = _archive(path, previous).read_bytes().replace(b"\r\n", b"\n")
         if hashlib.sha256(page).hexdigest() != previous:
             raise ValueError("journal page checksum mismatch")
+
+
+def add_evidence(index: dict, entries) -> None:
+    for entry in entries:
+        rule = entry.get("rule")
+        files = entry.get("files")
+        if isinstance(rule, str) and rule and entry.get("decision") and isinstance(files, dict) and files:
+            encoded = json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
+            key = hashlib.sha256(encoded).hexdigest()
+            index.setdefault(rule, {})[key] = files
+
+
+def decision_index(path: Path, head: bytes, *, write: bool) -> dict:
+    """Load a derived index for exactly this head, or rebuild it from the journal."""
+    key = hashlib.sha256(head).hexdigest()
+    try:
+        pages = _page_stamp(path)
+        cache = _index_path(path)
+    except (OSError, RuntimeError):
+        index = {}
+        add_evidence(index, newest(path, head))
+        return index
+    cached = _DECISION_INDEX_CACHE.get(cache)
+    if cached is not None and cached[:2] == (key, pages):
+        return cached[2]
+    try:
+        record = json.loads(gzip.decompress(cache.read_bytes()))
+        if record["format"] == 1 and record["head"] == key and record["pages"] == pages:
+            index = record["rules"]
+            if isinstance(index, dict) and all(
+                isinstance(rows, dict) and all(isinstance(files, dict) for files in rows.values())
+                for rows in index.values()
+            ):
+                _remember_index(cache, key, pages, index)
+                return index
+    except (OSError, EOFError, ValueError, TypeError, KeyError, zlib.error):
+        pass
+    index = {}
+    add_evidence(index, newest(path, head))
+    if head:
+        _remember_index(cache, key, pages, index)
+        if write:
+            _write_index(cache, key, pages, index)
+    return index
+
+
+def _page_stamp(path: Path) -> str:
+    """Detect edits to immutable pages without opening their contents."""
+    archive = path.parent / "archive" / path.stem
+    digest = hashlib.sha256()
+    for page in sorted(archive.glob("*.jsonl")):
+        stat = page.stat()
+        digest.update(repr((page.name, stat.st_ino, stat.st_size,
+                            stat.st_mtime_ns, stat.st_ctime_ns)).encode())
+    return digest.hexdigest()
+
+
+def _index_path(path: Path) -> Path:
+    cache = ports.files().cache_dir()
+    key = hashlib.sha256(os.fsencode(path.resolve())).hexdigest()
+    return cache / "cleararch" / "decisions" / (key + ".json.gz")
+
+
+def _remember_index(cache: Path, key: str, pages: str, index: dict) -> None:
+    if len(_DECISION_INDEX_CACHE) >= 8 and cache not in _DECISION_INDEX_CACHE:
+        _DECISION_INDEX_CACHE.pop(next(iter(_DECISION_INDEX_CACHE)), None)
+    _DECISION_INDEX_CACHE[cache] = key, pages, index
+
+
+def save_decision_index(path: Path, head: bytes, index: dict) -> None:
+    try:
+        cache = _index_path(path)
+        pages = _page_stamp(path)
+    except (OSError, RuntimeError):
+        return
+    key = hashlib.sha256(head).hexdigest()
+    _remember_index(cache, key, pages, index)
+    _write_index(cache, key, pages, index)
+
+
+def _write_index(cache: Path, key: str, pages: str, index: dict) -> None:
+    record = {"format": 1, "head": key, "pages": pages, "rules": index}
+    body = json.dumps(record, separators=(",", ":")).encode()
+    try:
+        atomic_write(cache, gzip.compress(body, mtime=0))
+    except OSError:
+        pass  # optional; the authoritative journal can always rebuild it
 
 
 def version_window(versions: list[str]) -> dict:

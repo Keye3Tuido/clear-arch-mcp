@@ -14,6 +14,10 @@ from .build import deploy_units, links as build_links  # noqa: F401  (Files port
 SKIP_DIRS = {"node_modules", "venv", "__pycache__", "build", "dist", "target", "out"}
 
 
+def cache_dir() -> Path:
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+
+
 def list_files(root: Path) -> list[str]:
     try:
         return sorted(p for p in gitchanges.all_files(root) if (root / p).is_file())

@@ -14,6 +14,26 @@ def violation_line(v: dict) -> str:
     return f"{v['rule']} {_loc(v)} {v['message']}.{fix}"
 
 
+def _alerts(result: dict) -> list[str]:
+    """Surface every triggered rule once, with a short example for triage."""
+    assessment = (result.get("standard") or {}).get("assessment") or {}
+    if assessment.get("error"):
+        return ["warning: " + assessment["error"]]
+    lines = []
+    shown = {v["rule"] for v in result["blocking"] + result["warnings"]}
+    repeated = set(assessment.get("unchanged", [])) - shown
+    if repeated:
+        lines.append("unchanged warnings: " + ", ".join(sorted(repeated)))
+    for rule in assessment.get("rules", []):
+        rid = rule["id"]
+        if rule["status"] == "fail":
+            lines.append(f"rule {rid} failed: {rule['summary']}")
+        elif rule["status"] == "warn" and rid not in shown and rid not in repeated:
+            example = next(iter(rule.get("evidence", [])), "")
+            lines.append(f"warning: {rid} {rule['summary']}" + (f" — {example[:250]}" if example else ""))
+    return lines
+
+
 def check(result: dict, fmt: str) -> str:
     if fmt == "json":
         return json.dumps(result, indent=2, ensure_ascii=False)
@@ -25,13 +45,11 @@ def check(result: dict, fmt: str) -> str:
         lines += ["warning: " + violation_line(v) for v in result["warnings"]]
         lines += [f"note: {n}" for n in result.get("notes", [])]
         a = (result.get("standard") or {}).get("assessment") or {}
+        lines += _alerts(result)
         if a.get("overview"):
             ov = a["overview"]
             lines.append("rules: " + ", ".join(f"{k} {v}" for k, v in ov["by_status"].items())
                          + (f"; failed: {', '.join(ov['failed'])}" if ov["failed"] else ""))
-            for r in a.get("rules", []):
-                if r["status"] == "fail":
-                    lines.append(f"rule {r['id']} failed: {r['summary']}")
             for item in a.get("review", [])[:12]:
                 lines.append(f"review {item['rule']}: {item['ask']} Evidence: {'; '.join(item.get('evidence', [])[:3])}")
             if a.get("review"):
@@ -46,6 +64,7 @@ def check(result: dict, fmt: str) -> str:
         if result[key]:
             lines.append(f"{title} ({len(result[key])}):")
             lines += ["  " + violation_line(v) for v in result[key]]
+    lines += _alerts(result)
     for n in result.get("notes", []):
         lines.append(f"Note: {n}")
     m = result.get("metrics")
@@ -55,7 +74,7 @@ def check(result: dict, fmt: str) -> str:
         lines.append(result["standard"]["summary"])
     status = "FAILED" if result["blocking"] else "passed"
     lines.append(f"cleararch {status}: {result['files_checked']} files checked, "
-                 f"{len(result['blocking'])} blocking, {len(result['warnings'])} warnings, "
+                 f"{len(result['blocking'])} blocking, {len(result['warnings'])} scoped warnings, "
                  f"{result['baseline_hits']} known (baseline).")
     return "\n".join(lines)
 

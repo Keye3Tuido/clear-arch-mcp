@@ -5,6 +5,7 @@ All paths are relative to ``root``, which may be a subdirectory of the repositor
 """
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -117,23 +118,21 @@ def is_project_root(root: Path) -> bool:
 
 
 
-def commits(root: Path, days: int) -> list[list[str]]:
-    """Files changed by each non-merge commit in the last ``days`` days (paths relative to root)."""
+def commits(root: Path, days: int) -> list[list[str]] | None:
+    """Return [] for a quiet window and None when history cannot be established."""
     try:
-        out = _git(root, "log", f"--since={int(days)}.days", "--no-merges", "--relative", "--name-only",
-                   "--format=@@%H", "--", ".")
-    except GitError:
-        return []
-    result, cur = [], None
-    for line in out.splitlines():
-        if line.startswith("@@"):
-            if cur:
-                result.append(cur)
-            cur = []
-        elif line.strip() and cur is not None:
-            cur.append(line.strip())
-    if cur:
-        result.append(cur)
+        proc = subprocess.run(["git", "-C", str(root), "log", f"--since={int(days)}.days",
+                               "--no-merges", "--relative", "--name-only", "-z", "--format=%x00%H", "--", "."],
+                              capture_output=True, timeout=30, check=True)
+        out = os.fsdecode(proc.stdout)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    result = []
+    for record in out.split("\0\0"):
+        _, _, paths = record.lstrip("\0").partition("\0")
+        files = paths.removeprefix("\n").rstrip("\0")
+        if files:
+            result.append(files.split("\0"))
     return result
 
 

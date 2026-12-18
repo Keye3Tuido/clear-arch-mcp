@@ -601,7 +601,8 @@ DEFAULT_INCLUDE = ("deps", "cycles")
 
 def check(project_root: str | Path, scope: Scope = "changed", base: str = "HEAD",
           files: Iterable[str] = (), include: Iterable[str] = DEFAULT_INCLUDE,
-          use_baseline: bool = True, today: _dt.date | None = None) -> dict:
+          use_baseline: bool = True, today: _dt.date | None = None,
+          *, routine: bool = False, refresh_adr: bool = True) -> dict:
     root, prep_notes = prepare(project_root)
     include = set(include) or set(DEFAULT_INCLUDE)
     unknown = include - {"deps", "cycles", "metrics"}
@@ -617,9 +618,12 @@ def check(project_root: str | Path, scope: Scope = "changed", base: str = "HEAD"
         cfg0 = _load(root)
         return {"scope": scope, "files_checked": 0, "blocking": [], "warnings": [],
                 "baseline_hits": 0, "self_review": [], "metrics": None, "notes": prep_notes,
-                "standard": _standard(root, cfg0, None, None, today)}
+                "standard": _standard(root, cfg0, None, None, today, changed=set(),
+                                       commits=ports.vcs().commits(root, cfg0.volatility_days),
+                                       routine=routine, refresh_adr=refresh_adr)}
     if scope != "staged":
-        return _check_tree(root, root, scope, selected, include, use_baseline, today, prep_notes)
+        return _check_tree(root, root, scope, selected, include, use_baseline, today, prep_notes,
+                           routine=routine, refresh_adr=refresh_adr)
     # Check exactly what would be committed: the index, not the work tree.
     tmp = Path(tempfile.mkdtemp(prefix="cleararch-index-"))
     try:
@@ -647,8 +651,16 @@ def check(project_root: str | Path, scope: Scope = "changed", base: str = "HEAD"
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _dirty(root):
+    try:
+        return ports.vcs().changed(root)
+    except ports.VcsError:
+        return []
+
+
 def _check_tree(root: Path, tree: Path, scope: str, selected: list[str] | None, include: set[str],
-                use_baseline: bool, today: _dt.date | None, notes: list[str]) -> dict:
+                use_baseline: bool, today: _dt.date | None, notes: list[str],
+                *, routine=False, refresh_adr=True) -> dict:
     """Run the check on ``tree`` (the project, or a snapshot of its index)."""
     cfg = _load(tree)
     # Hand edits to arch.yml can change any result, so they need a full check. Edits that
@@ -658,24 +670,30 @@ def _check_tree(root: Path, tree: Path, scope: str, selected: list[str] | None, 
     needs_full = config_changed or bool(include & {"cycles", "metrics"})
     graph, extra = build_graph(tree, cfg, None if needs_full else selected)
     only = None if config_changed or selected is None else selected
+    all_extra = extra
     if only is not None:
-        extra = [v for v in extra if v.file in set(only)]
+        selected_set = set(only)
+        extra = [v for v in extra if v.file in selected_set]
     plugin_notes = [n for n in graph.notes if only is None or n["file"] in only]
     notes = notes + [f"{n['file']}:{n['line']}: {n['message']}" for n in plugin_notes[:20]]
     if len(plugin_notes) > 20:
         notes.append(f"... and {len(plugin_notes) - 20} more plugin notes")
     found = rules.evaluate(cfg, graph, only_files=only, cycles="cycles" in include,
                            today=today, extra=extra)
+    commits = ports.vcs().commits(root, cfg.volatility_days)
+    dirty = selected if scope in ("changed", "staged") else _dirty(root)
     metrics_out = None
     if "metrics" in include:
         m = _metrics.compute(cfg, graph)
-        found = rules.finalize(cfg, [*found, *_metrics.violations(cfg, graph, m)],
+        alerts, _ = _assess.metric_findings(cfg, graph, m, commits, dirty)
+        found = rules.finalize(cfg, [*found, *alerts],
                                today or _dt.date.today())
         metrics_out = {"components": {n: asdict(v) for n, v in m.items()}, "summary": _metrics.summary(m)}
 
     standard = _standard(tree, cfg, graph if needs_full or only is None else None,
-                         extra if only is None else None, today, history=root,
-                         changed=None if only is None else set(only))
+                         all_extra if needs_full or only is None else None, today, history=root,
+                         changed=None if only is None else set(only), commits=commits, dirty=dirty,
+                         routine=routine, refresh_adr=refresh_adr)
     try:
         known_keys = _baseline.load(tree) if use_baseline else set()
     except ValueError as e:
@@ -765,7 +783,8 @@ def rebaseline_safely(root: Path, initial: bool = False, since: str | None = Non
 
 
 def _standard(root: Path, cfg: _config.Config, graph: Graph | None, extra: list | None,
-              today: _dt.date | None, history: Path | None = None, changed: set[str] | None = None) -> dict:
+              today: _dt.date | None, history: Path | None = None, changed: set[str] | None = None,
+              commits=None, dirty=(), routine=False, refresh_adr=True) -> dict:
     """Does the whole project meet every rule right now?
 
     Independent of maintained state: no baseline, the layout counts as confirmed, rules
@@ -882,7 +901,8 @@ def _standard(root: Path, cfg: _config.Config, graph: Graph | None, extra: list 
             root, strict, graph, found, changed, sources, build_graph, debt=rep.get("debt", 0),
             exceptions=len(cfg.exceptions),
             expired=sum(1 for e in cfg.exceptions if e.expires and e.expires < (today or _dt.date.today())),
-            write=history is None or history == root, decisions_root=history)
+            write=refresh_adr and (history is None or history == root), decisions_root=history,
+            commits=commits, dirty=dirty, routine=routine)
     except Exception as e:  # noqa: BLE001 - the assessment must never break a check
         rep["assessment"] = {"error": f"assessment failed: {e}"}
     return rep
@@ -915,13 +935,14 @@ def metrics(project_root: str | Path, components: Iterable[str] = (), compare_to
     cfg = _load(root)
     graph, _ = build_graph(root, cfg, None)
     m = _metrics.compute(cfg, graph)
+    alerts, _ = _assess.metric_findings(cfg, graph, m, ports.vcs().commits(root, cfg.volatility_days), _dirty(root))
     wanted = set(components)
     unknown = wanted - set(m)
     if unknown:
         raise ServiceError(f"unknown components: {', '.join(sorted(unknown))}")
     out: dict = {"components": {n: asdict(v) for n, v in m.items() if not wanted or n in wanted},
                  "summary": _metrics.summary(m),
-                 "warnings": [_violation(v) for v in _metrics.violations(cfg, graph, m)], "notes": notes}
+                 "warnings": [_violation(v) for v in alerts if not wanted or v.component in wanted], "notes": notes}
     try:
         if compare_to:
             saved = sorted(p.stem for p in (root / history.HISTORY_DIR).glob("*.json"))
@@ -1062,7 +1083,7 @@ def _review_files(project_root: str | Path, rules_wanted: set[str]) -> dict[str,
         if scope == "full" and rules_wanted <= set(out):
             break
         try:
-            a = check(project_root, scope=scope)["standard"].get("assessment") or {}
+            a = check(project_root, scope=scope, refresh_adr=False)["standard"].get("assessment") or {}
         except ServiceError:
             continue
         # Every rule with file evidence, including ones already settled, so re-recording a

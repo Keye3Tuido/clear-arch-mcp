@@ -132,10 +132,17 @@ class McpProtocolTest(ProjectCase):
         def check(full):
             r = self.call(lambda c: c.call_tool("arch_check", {"project_root": str(self.root),
                                                               "full_assessment": full}))
-            return r.structured_content["standard"]["assessment"]
+            assessment = r.structured_content["standard"]["assessment"]
+            if not full:
+                self.assertIsNone(assessment["adr"])
+                for rule in assessment["rules"]:
+                    self.assertIn(rule["id"], r.content[0].text)
+            return assessment
 
         compact, full = check(False), check(True)
-        for key in ("overview", "review", "settled", "checklist"):
+        self.assertTrue(full["adr"])
+        self.assertTrue(all(item in full["checklist"] for item in compact["checklist"]))
+        for key in ("overview", "review", "settled"):
             self.assertEqual(compact[key], full[key])
         self.assertNotIn("evidence_files", compact)
         self.assertIn("evidence_files", full)

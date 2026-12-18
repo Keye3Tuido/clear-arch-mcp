@@ -58,6 +58,8 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 
 输出每个路径的组件、层、可依赖的层和组件、组件公开入口、禁止库清单，以及一段不超过 10 行的规则提示。路径不属于任何组件时返回 `unregistered: true`；自动维护的项目会提示：建好文件后 cleararch 会登记它的目录，再用 `arch_layout` 指定层（STR-04）。`paths` 为空时返回整个项目的分层概览，用于会话开始。
 
+可选 `query` 接受以空格分隔的标识符或命令名，如 `check_report check-report`。返回的 `matches` 包含定义、调用、测试和文档位置，最多 1200 个字符。按文本匹配，横线和下划线等价。跳过软链接、常见敏感文件和大文件，单文件上限 256 KiB，合计 16 MiB。没有命中时仍可按路径查询。
+
 ### 3.2 `arch_can_depend`
 
 输入：
@@ -90,12 +92,22 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 - `scope`：`changed`（工作区相对 `base` 的改动，默认）、`staged`、`files`、`full`。
 - `include`：默认 `["deps", "cycles"]`，可加 `metrics`。`changed`、`staged` 范围下只报告从改动文件出发的环边。
 - 输出 `blocking`、`warnings`、`baseline_hits`（已在基线中、本次不报的数量）、`self_review`（需要记录结论的复核规则编号）和 `notes`。
-- 默认只在 `standard.assessment.rules` 返回警告和失败摘要，保留所有阻断项、复核文件、检查清单和总计。需要完整规则明细、指标与 `evidence_files` 的客户端请传 `full_assessment: true`。
+- 默认只在 `standard.assessment.rules` 返回警告、失败摘要和简短证据，保留所有阻断项、复核文件、检查清单和总计。需要完整规则明细、指标与 `evidence_files` 的客户端请传 `full_assessment: true`。
 - `standard.assessment` 逐条评估 52 条规则。其中 `review` 是证据点名了具体文件、需要 agent 判断并用 `arch_record_decision` 记录结论的规则，每项带 `files`；`checklist` 是没有文件证据的笼统问题，在交付总结里回答即可。已记录的结论在证据文件不变时一直有效，`arch_check` 不再要求复核；评估失败时 `self_review` 退回固定的 5 条。
 - `blocking` 为空才算通过。工具本身只报告结果，是否允许提交由 git hook 决定。
 - `standard`：与增量检查无关的全量判断，不使用基线，未确认的分层按已确认处理。字段包括 `meets_standard`、`blocking_total`、`debt`（基线中的问题数）、`suspicious_debt`（创建后才加入基线、且对应文件也在创建后改过的条目）、`edited_outside_cleararch`、`unlogged_layer_changes` 和 `problems`。判断依据来自 git 历史，而不是只依赖 cleararch 自己写的状态文件，所以绕过 cleararch 的提交也能被识别。判断时不使用例外、降级规则和自定义忽略规则（见 `waived`、`weakened_settings`），`unclassified_components` 和 `unlogged_config_changes` 非空时也不算达标。
 
-常规检查重建 `docs/adr/architecture-assessment.md`，上限 16 KiB。决策区从最近 100 条记录中选取最多 12 条不同规则的最新结论，长文本会缩略。版本指标只列出窗口内的 10 个版本和总数，仍可通过 `arch_metrics` 的 `compare_to` 指定更早版本。
+默认评估始终检查稳定依赖、主序列距离、痛苦区及无用区。命令行和 MCP 文本均展示触发的规则。机器客户端需同时读取本次范围的 `blocking`、`warnings` 和全项目的 `standard.assessment.rules`。语义判断仍由复核和清单承担。评估异常会明确显示警告。
+
+`metrics.volatility_days` 控制历史窗口，默认 90 天。只统计当前生产源码的非合并提交，每次提交每个组件记一次。超过 30 个文件的提交只计频率。MET-05 结合窗口内变更和本次改动判断，无法读取历史时明确标记不确定性，`stable_exempt` 可豁免。DEC-03 对至少 3 次提交并且落入痛苦区、有至少 3 个外部文件依赖或存在跨组件频繁共同变更的组件提示重构，优先列出痛苦区，再按提交数乘以依赖文件数排序。数字是工程启发式阈值。评估在调用检查时触发。
+
+内置 Python 提取器在 MCP 进程内缓存最多 8192 个文件、16 MiB 编码数据。每次核对源内容与导入解析结果。决策索引保存在用户缓存目录的 `cleararch/decisions` 中，可以删除并自动重建。完整历史仍保留，查询需要核对归档文件元数据。
+
+MCP 日常检查（`changed` 和 `files`）默认不改写 ADR。要保持此前的每次刷新行为，请传 `refresh_adr: true`。全量检查和 `full_assessment: true` 默认刷新，`refresh_adr: false` 可关闭。暂存区快照不写 ADR。CLI 保留原有刷新行为。
+
+日常检查每天首次展示告警，同一项目后续检查折叠未变化的告警，仍列出其编号（`unchanged`）。证据变化、风险复现和涉及相关文件时重新展开。缓存只影响展示，不能代替复核，也不会改变阻断。无文件证据的清单按本次改动筛选，完整评估保留全部问题。重构优先级排除仅有工具或打包路径依赖的组件，列在 DEC-03 的 `support_only` 中。结构指标仍统计所有依赖。
+
+评估文档 `docs/adr/architecture-assessment.md`，上限 16 KiB。决策区从最近 100 条记录中选取最多 12 条不同规则的最新结论，长文本会缩略。版本指标只列出窗口内的 10 个版本和总数，仍可通过 `arch_metrics` 的 `compare_to` 指定更早版本。
 
 决策和分层日志在下一次写入时按 64 KiB 分卷。当前卷仍使用 `.cleararch/decisions.jsonl` 和 `.cleararch/layout-log.jsonl`，旧卷保存在 `.cleararch/archive/<日志名>/` 下，请一并提交。首行的 `previous` 指向上一卷的 SHA-256，超长记录通过 `fragment` 和 `first` 分片。读取完整历史可用 `cleararch.core.history.newest(path)`，按时间倒序返回原记录。旧版工具只读取当前卷，请统一升级后使用分卷功能。复核仍匹配归档中的证据，展示上限不改变判断。
 

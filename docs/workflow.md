@@ -43,7 +43,7 @@ forbidden:                  # DEP-05，与插件 defaults.yml 合并
 metrics:
   d_max: 0.3                # MET-03
   d_jump: 0.1               # MET-07
-  volatility_days: 90       # MET-05
+  volatility_days: 90       # MET-05、CMP-02、DEC-03
   stable_exempt: [string-utils]
 ignore: ["src/generated/**"]   # 不参与检查的路径
 tests: ["tests/**"]            # 测试代码（TST-01），由 agent 用 arch_layout(tests=[...]) 标记；不按名称推断，省略时没有测试代码
@@ -146,7 +146,7 @@ exec <安装时的 Python> -m cleararch check --root <项目相对仓库根的�
 | 合并请求 | `cleararch check --scope full --base origin/main --include deps,cycles,metrics` | 阻断新增违规，告警写进评论 |
 | 合规门禁 | `cleararch check --require-standard` | 全量判断项目是否满足全部规则，不依赖基线；识别绕过 cleararch 的提交 |
 | 发布 | `cleararch metrics --save <版本>` | 保存指标历史，D 上升超过 0.1 的组件列出新增依赖（MET-07） |
-| 定时 | `cleararch churn --days 90` | 多变程度和变更耦合（CMP-02、MET-05） |
+| 定时 | `cleararch check --scope full --format json` | 多变程度和变更耦合（CMP-02、MET-05、DEC-03） |
 
 ## 7. 接入已有项目
 

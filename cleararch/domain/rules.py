@@ -58,6 +58,8 @@ def evaluate(cfg: Config, graph: Graph, *, only_files: Iterable[str] | None = No
         v = dependency_violation(cfg, d.src, d.dst)
         if v:
             rule, msg, fix = v
+            if d.kind == "inferred_include":
+                msg += " (inferred header path, verify against build settings)"
             found.append(Violation(rule, d.src, d.line, d.dst, msg, fix))
 
     for e in graph.external:

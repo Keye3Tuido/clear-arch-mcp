@@ -4,7 +4,9 @@ Dependencies come from ``#include`` lines. Quoted includes are looked up next to
 including file, then in the include directories; angle includes only in the include
 directories. Include directories are taken from ``compile_commands.json`` when present
 (``-I``, ``-iquote``, ``-isystem``), otherwise every directory named ``include`` plus the
-project root and ``src``. Directories outside the project are ignored, so system and
+project root and ``src``. Without configured search paths, unmatched quoted headers are
+also matched by unique path suffix. Ambiguous matches are reported without guessing.
+Directories outside the project are ignored, so system and
 third-party headers become external references, matched against forbidden lists.
 
 Backslashes in include paths are treated as ``/``. External header names are reported
@@ -81,7 +83,7 @@ def _flags_dirs(args: list[str], cwd: Path) -> list[Path]:
     return out
 
 
-def include_dirs(root: Path) -> list[Path]:
+def include_dirs(root: Path) -> tuple[list[Path], list[Path], bool]:
     dirs: list[Path] = []
     db = _compile_db(root)
     if db:
@@ -90,21 +92,27 @@ def include_dirs(root: Path) -> list[Path]:
         except (OSError, json.JSONDecodeError):
             entries = []
         for e in entries if isinstance(entries, list) else []:
-            args = e.get("arguments") or shlex.split(e.get("command", ""))
-            dirs.extend(_flags_dirs(args, Path(e.get("directory", root))))
-    dirs += [root / "src", root]
-    dirs += sorted(p for p in root.rglob("include") if p.is_dir() and not _hidden(root, p))
-    seen, out = set(), []
-    for d in dirs:
+            if not isinstance(e, dict):
+                continue
+            try:
+                args = e.get("arguments") or shlex.split(e.get("command") or "")
+                if isinstance(args, list) and all(isinstance(arg, str) for arg in args):
+                    dirs.extend(_flags_dirs(args, root / (e.get("directory") or ".")))
+            except (TypeError, ValueError):
+                continue
+    out = []
+    for d in dict.fromkeys(dirs):
         try:
             r = d.resolve()
             r.relative_to(root)
+            if r.is_dir() and r not in out:
+                out.append(r)
         except (OSError, ValueError):
             continue
-        if r not in seen and r.is_dir():
-            seen.add(r)
-            out.append(r)
-    return out
+    configured = bool(out)
+    out.extend(d for d in (root / "src", root) if d.is_dir() and d not in out)
+    inferred = sorted(p for p in root.rglob("include") if p.is_dir() and not _hidden(root, p) and p not in out)
+    return out, inferred, configured
 
 
 def _hidden(root: Path, p: Path) -> bool:
@@ -186,10 +194,37 @@ def _blank_if0(code: str) -> str:
                    + m.group(0)[m.group(0).rfind("#"):], code)
 
 
-def _lookup(root: Path, src: str, kind: str, name: str, dirs: list[Path]) -> str | None:
-    name = name.replace("\\", "/")
-    search = ([(root / src).parent] if kind == '"' else []) + dirs
-    return next((t for t in (C.rel(root, d / name) for d in search) if t), None)
+class HeaderSearch:
+    """Use the same search order for extraction and preflight, even for a single changed file."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.dirs, self.inferred_dirs, self.configured = include_dirs(root)
+        self.headers: dict[str, list[str]] | None = None
+
+    def lookup(self, src: str, kind: str, name: str) -> tuple[list[str], bool]:
+        name = name.replace("\\", "/")
+        quoted = kind == '"'
+        search = ([(self.root / src).parent] if quoted else []) + self.dirs
+        for directory in search:
+            hit = C.rel(self.root, directory / name)
+            if hit:
+                return [hit], False
+        candidates = {hit for directory in self.inferred_dirs if (hit := C.rel(self.root, directory / name))}
+        if candidates:
+            return sorted(candidates), True
+        # Never reinterpret system headers, explicit relative paths or absolute paths.
+        if self.configured or not quoted or name.startswith(("/", "./", "../")) or ".." in name.split("/"):
+            return [], False
+        if self.headers is None:
+            self.headers = {}
+            for path in C.walk(self.root, ("*.h", "*.hh", "*.hpp", "*.hxx", "*.h++", "*.ipp", "*.inl")):
+                if any(part in {"third_party", "vendor", "generated"} for part in path.split("/")[:-1]):
+                    continue
+                self.headers.setdefault(path.rsplit("/", 1)[-1], []).append(path)
+        matches = self.headers.get(name.rsplit("/", 1)[-1], [])
+        return sorted({hit for path in matches if path.endswith("/" + name)
+                       if (hit := C.rel(self.root, self.root / path))}), True
 
 
 _DECLS: dict[str, set[str]] = {}
@@ -203,7 +238,7 @@ def _declared(root: Path, rel: str) -> set[str]:
 
 
 def extract(root: Path, files: list[str], _req: dict) -> dict:
-    dirs = include_dirs(root)
+    search = HeaderSearch(root)
     out: dict = {"files": [], "deps": [], "symbols": [], "external": [], "uses": [], "notes": [], "facts": []}
     for f in files:
         text = C.read_text(root / f)
@@ -212,9 +247,16 @@ def extract(root: Path, files: list[str], _req: dict) -> dict:
         for m in INCLUDE.finditer(with_strings):
             kind, name = m.group(1), m.group(2).strip()
             line = C.line_of(text, m.start())
-            target = _lookup(root, f, kind, name, dirs)
+            matches, inferred = search.lookup(f, kind, name)
+            if len(matches) > 1:
+                out["notes"].append({"file": f, "line": line,
+                                     "message": f"ambiguous include {name}: {', '.join(matches)}. "
+                                                "Specify the include path in compile_commands.json."})
+                continue
+            target = matches[0] if matches else None
             if target and target != f:
-                out["deps"].append({"from": f, "to": target, "line": line, "kind": "include"})
+                out["deps"].append({"from": f, "to": target, "line": line,
+                                    "kind": "inferred_include" if inferred else "include"})
             elif not target:
                 out["external"].append({"from": f, "name": name.replace("\\", "/").lower(), "line": line})
         bare = _blank_if0(C.strip_c_like(text, keep_strings=False))
@@ -249,14 +291,18 @@ def extract(root: Path, files: list[str], _req: dict) -> dict:
 
 def resolve(root: Path, src: str, specs: list[str]) -> list[dict]:
     """Specifiers as written in an include: ``<x.h>``, ``"x.h"`` or a bare ``x.h`` (quoted)."""
-    dirs = include_dirs(root)
+    search = HeaderSearch(root)
     out = []
     for spec in specs:
         s = spec.strip()
         kind, name = ('<', s[1:-1]) if s.startswith("<") and s.endswith(">") else \
                      ('"', s[1:-1]) if s.startswith('"') and s.endswith('"') else ('"', s)
-        target = _lookup(root, src, kind, name.strip(), dirs)
-        out.append({"spec": spec, "file": target} if target else
+        matches, inferred = search.lookup(src, kind, name.strip())
+        if len(matches) > 1:
+            out.append({"spec": spec, "ambiguous": matches})
+            continue
+        target = matches[0] if matches else None
+        out.append({"spec": spec, "file": target, "inferred": inferred} if target else
                    {"spec": spec, "external": [name.strip().replace("\\", "/").lower()]})
     return out
 

@@ -105,6 +105,8 @@ extract 还可以输出两个可选字段：
                          { "spec": "<Windows.h>", "external": ["windows.h"] } ] }
 ```
 
+解析结果可以用 `"inferred": true` 标记推断路径。多个候选无法区分时，返回 `{"spec":"device.h","ambiguous":["a/device.h","b/device.h"]}`。预检返回 `allowed: false` 和候选路径，不分配违规编号。正式检查通过 `notes` 报告文件、行号和候选，不为歧义引用创建依赖边。
+
 内置插件都实现了 `resolve`。没有实现时，核心按项目路径或库名判断。
 
 ## 4. 各语言的首选实现方式
@@ -113,7 +115,7 @@ extract 还可以输出两个可选字段：
 
 | 插件 | 依赖来源 | 抽象类型 | 本语言规则（checks） |
 |---|---|---|---|
-| `c` | `#include`；目录取自 `compile_commands.json` 的 `-I`/`-iquote`/`-isystem`，没有时用项目根、`src` 和所有 `include` 目录 | 只含函数指针的结构体 | EMB-03 平台宏、CLS-02 |
+| `c` | `#include`；目录取自 `compile_commands.json` 的 `-I`/`-iquote`/`-isystem`，还会查找 `src`、项目根和 `include` 目录，缺少可用搜索路径时按唯一后缀推断引号引用 | 只含函数指针的结构体 | EMB-03 平台宏、CLS-02 |
 | `cpp` | 同 `c`，`priority: 10`，与 `c` 同时启用时由它分析 `.h` | 只含纯虚函数（可带虚析构）的类 | EMB-03 平台宏、CLS-02 `dynamic_cast`（告警） |
 | `python` | `ast` 解析 `import`，含相对导入和字面量参数的 `importlib.import_module`；源码根为项目根、`src`、`lib` | 继承 `Protocol`/`ABC`、`ABCMeta` 或有 `@abstractmethod` | 无 |
 | `java` | `import`（含 `*` 和 `static`；`*` 只计入文件实际用到的类）、同包类引用、全限定名，按全项目的包名索引解析，不依赖目录布局 | `interface`、`abstract class` | CLS-02 `instanceof`（告警） |
@@ -125,6 +127,12 @@ extract 还可以输出两个可选字段：
 项目外的引用作为 `external` 输出，同时给出包名（如 `react`、`@scope/pkg`、`sqlalchemy`）和完整名称，`forbidden` 中两种写法都能匹配。平台相关的 EMB-03 和 CLS-02 只作用于 `arch.yml` 中设置了 `forbidden` 的层。
 
 核心先统一列出项目文件（git 仓库内为已跟踪和未忽略的文件），再按插件的 `files` 模式和 `priority` 把每个文件只分给一个插件。
+
+### C/C++ 头文件搜索
+
+引号引用优先搜索源文件所在目录。随后按编译数据库的项目内搜索路径、`src` 和项目根目录查找，再检查自动发现的 `include` 目录。多个自动发现的目录同时命中时报告歧义。
+
+根目录或 `build` 下的 `compile_commands.json` 未提供可用的项目内搜索路径时，未命中的引号引用还会尝试匹配项目头文件的完整路径后缀。例如 `"platform/config.hpp"` 可以匹配 `app/platform/config.hpp`，不会匹配 `other/config.hpp`。此步骤跳过隐藏目录、常见构建和依赖目录，排除项目外文件。尖括号引用和显式相对路径不做后缀推断。唯一匹配按项目依赖检查，直接依赖违规会注明路径来自推断，建议对照实际构建配置确认。
 
 ## 5. 第三方工具与许可证
 

@@ -78,7 +78,12 @@ class Alerts(unittest.TestCase):
         self.assertIn("MET-05", a["unchanged"])
         self.assertEqual(a["review"], one["standard"]["assessment"]["review"])
         self.assertFalse(a["checklist"])
-        self.assertIn("unchanged warnings", output.check(two, "agent"))
+        for fmt in ("agent", "text"):
+            report = output.check(two, fmt)
+            self.assertIn("MET-05 " + rules_of(two)["MET-05"]["summary"], report)
+            self.assertIn("Extract interfaces", report)
+            self.assertIn("Action required", report)
+        self.assertIn("report", output.check(two, "agent"))
         self.assertEqual(rules_of(one), rules_of(two))
         self.assertTrue(service.check(self.root, scope="full")["standard"]["assessment"]["adr"])
 

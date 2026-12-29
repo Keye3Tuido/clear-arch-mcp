@@ -41,7 +41,7 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 |---|---|---|
 | `arch_context` | 是 | 查询路径的层和组件归属，以及适用规则 |
 | `arch_can_depend` | 是 | 写依赖前批量预检 |
-| `arch_check` | 是 | 检查改动或全量，只报告新增问题 |
+| `arch_check` | 是 | 检查改动或全量，同时报告遗留问题 |
 | `arch_metrics` | 是 | 组件 I、A、D 和区域判断 |
 | `arch_rule` | 是 | 按编号查规则全文和修复建议 |
 | `arch_layout` | 否 | 修正组件的层或公开入口，标记测试代码，确认分层 |
@@ -91,7 +91,7 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 
 - `scope`：`changed`（工作区相对 `base` 的改动，默认）、`staged`、`files`、`full`。
 - `include`：默认 `["deps", "cycles"]`，可加 `metrics`。`changed`、`staged` 范围下只报告从改动文件出发的环边。
-- 输出 `blocking`、`warnings`、`baseline_hits`（已在基线中、本次不报的数量）、`self_review`（需要记录结论的复核规则编号）和 `notes`。
+- 输出 `blocking`、`warnings`、`baseline_hits`（本次范围内命中基线的数量）、`self_review`（需要记录结论的复核规则编号）和 `notes`。
 - 默认只在 `standard.assessment.rules` 返回警告、失败摘要和简短证据，保留所有阻断项、复核文件、检查清单和总计。需要完整规则明细、指标与 `evidence_files` 的客户端请传 `full_assessment: true`。
 - `standard.assessment` 逐条评估 52 条规则。其中 `review` 是证据点名了具体文件、需要 agent 判断并用 `arch_record_decision` 记录结论的规则，每项带 `files`；`checklist` 是没有文件证据的笼统问题，在交付总结里回答即可。已记录的结论在证据文件不变时一直有效，`arch_check` 不再要求复核；评估失败时 `self_review` 退回固定的 5 条。
 - `blocking` 为空才算通过。工具本身只报告结果，是否允许提交由 git hook 决定。
@@ -105,7 +105,11 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 
 MCP 日常检查（`changed` 和 `files`）默认不改写 ADR。要保持此前的每次刷新行为，请传 `refresh_adr: true`。全量检查和 `full_assessment: true` 默认刷新，`refresh_adr: false` 可关闭。暂存区快照不写 ADR。CLI 保留原有刷新行为。
 
-日常检查每天首次展示告警，同一项目后续检查折叠未变化的告警，仍列出其编号（`unchanged`）。证据变化、风险复现和涉及相关文件时重新展开。缓存只影响展示，不能代替复核，也不会改变阻断。无文件证据的清单按本次改动筛选，完整评估保留全部问题。重构优先级排除仅有工具或打包路径依赖的组件，列在 DEC-03 的 `support_only` 中。结构指标仍统计所有依赖。
+每次检查都展示失败和告警规则的摘要，有证据时给出示例。`unchanged` 只标记重复告警。即使本次没有改动，`standard.findings` 也列出全项目严格检查发现的阻断项和仍命中基线的问题，包含文件、行号、原因、修复建议和基线标记。文本用 `baseline` 标出遗留问题，用 `project` 标出其他未在本次范围中列出的问题。
+
+发现问题时，MCP 和 `--format agent` 提示 AI 修复阻断项、处理任务范围内的问题，并向用户报告未解决项的位置与下一步。手动运行 `cleararch check` 也会在结果末尾提醒处理。通过状态和退出码沿用原有判定。
+
+无文件证据的清单按本次改动筛选，完整评估保留全部问题。重构优先级排除仅有工具或打包路径依赖的组件，列在 DEC-03 的 `support_only` 中。结构指标仍统计所有依赖。
 
 评估文档 `docs/adr/architecture-assessment.md`，上限 16 KiB。决策区从最近 100 条记录中选取最多 12 条不同规则的最新结论，长文本会缩略。版本指标只列出窗口内的 10 个版本和总数，仍可通过 `arch_metrics` 的 `compare_to` 指定更早版本。
 

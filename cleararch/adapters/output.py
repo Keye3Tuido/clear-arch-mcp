@@ -14,29 +14,42 @@ def violation_line(v: dict) -> str:
     return f"{v['rule']} {_loc(v)} {v['message']}.{fix}"
 
 
+def dependency_line(r: dict) -> str:
+    if r["allowed"]:
+        return f"{r['target']}: allowed" + (f". {r['reason']}" if r.get("reason") else "")
+    status = f"denied by {r['rule']}" if r.get("rule") else "unresolved"
+    return f"{r['target']}: {status}. {r['reason']}. {r['fix']}"
+
+
 def _alerts(result: dict) -> list[str]:
     """Surface every triggered rule once, with a short example for triage."""
-    assessment = (result.get("standard") or {}).get("assessment") or {}
-    if assessment.get("error"):
-        return ["warning: " + assessment["error"]]
+    standard = result.get("standard") or {}
+    assessment = standard.get("assessment") or {}
     lines = []
-    shown = {v["rule"] for v in result["blocking"] + result["warnings"]}
-    repeated = set(assessment.get("unchanged", [])) - shown
-    if repeated:
-        lines.append("unchanged warnings: " + ", ".join(sorted(repeated)))
+    scoped = {(v["rule"], v["file"], v.get("subject")) for v in result["blocking"] + result["warnings"]}
+    for v in standard.get("findings", []):
+        if (v["rule"], v["file"], v["subject"]) not in scoped:
+            label = "baseline" if v["baseline"] else "project"
+            lines.append(f"{label}: {violation_line(v)}")
+    if assessment.get("error"):
+        lines.append("warning: " + assessment["error"])
     for rule in assessment.get("rules", []):
+        if rule["status"] not in ("fail", "warn"):
+            continue
         rid = rule["id"]
-        if rule["status"] == "fail":
-            lines.append(f"rule {rid} failed: {rule['summary']}")
-        elif rule["status"] == "warn" and rid not in shown and rid not in repeated:
-            example = next(iter(rule.get("evidence", [])), "")
-            lines.append(f"warning: {rid} {rule['summary']}" + (f" — {example[:250]}" if example else ""))
+        label = f"rule {rid} failed:" if rule["status"] == "fail" else f"warning: {rid}"
+        example = next(iter(rule.get("evidence", [])), "")
+        lines.append(f"{label} {rule['summary']}" + (f" — {example[:250]}" if example else ""))
     return lines
 
 
 def check(result: dict, fmt: str) -> str:
     if fmt == "json":
         return json.dumps(result, indent=2, ensure_ascii=False)
+    standard = result.get("standard") or {}
+    alerts = _alerts(result)
+    attention = bool(alerts or result["blocking"] or result["warnings"] or standard.get("problems")
+                     or standard.get("analysis_notes"))
     lines = []
     if fmt == "agent":
         if result["blocking"]:
@@ -45,7 +58,13 @@ def check(result: dict, fmt: str) -> str:
         lines += ["warning: " + violation_line(v) for v in result["warnings"]]
         lines += [f"note: {n}" for n in result.get("notes", [])]
         a = (result.get("standard") or {}).get("assessment") or {}
-        lines += _alerts(result)
+        if attention:
+            lines.append("Action required: Fix blockers and address in-scope findings. "
+                         "Review warnings and baseline issues. Explicitly report unresolved findings "
+                         "with locations and next steps, even when the check passes.")
+        if standard:
+            lines.append(standard["summary"])
+        lines += alerts
         if a.get("overview"):
             ov = a["overview"]
             lines.append("rules: " + ", ".join(f"{k} {v}" for k, v in ov["by_status"].items())
@@ -64,7 +83,7 @@ def check(result: dict, fmt: str) -> str:
         if result[key]:
             lines.append(f"{title} ({len(result[key])}):")
             lines += ["  " + violation_line(v) for v in result[key]]
-    lines += _alerts(result)
+    lines += alerts
     for n in result.get("notes", []):
         lines.append(f"Note: {n}")
     m = result.get("metrics")
@@ -76,6 +95,9 @@ def check(result: dict, fmt: str) -> str:
     lines.append(f"cleararch {status}: {result['files_checked']} files checked, "
                  f"{len(result['blocking'])} blocking, {len(result['warnings'])} scoped warnings, "
                  f"{result['baseline_hits']} known (baseline).")
+    if attention:
+        lines.append("Action required: Review the findings above, including existing issues. "
+                     "Fix blockers and assess the remaining risks.")
     return "\n".join(lines)
 
 

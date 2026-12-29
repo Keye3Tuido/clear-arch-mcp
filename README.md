@@ -4,11 +4,11 @@
 
 - **不绑定 agent**：通过 `AGENTS.md`、本地 stdio MCP 服务和命令行三种通用方式接入，任何支持其中一种的 agent 都能用。
 - **只有一个强制点**：git pre-commit hook，人和任何 agent 提交时都会检查。
-- **只报告新问题**：接入时记录基线，已有违规不会阻断提交。
+- **区分新增和遗留问题**：每次检查都报告仍存在的问题，基线中的违规默认不阻断提交。
 - **语言插件化**：核心不认识任何语言，各语言通过子进程和 JSON 协议提供依赖图。
 - **核心零依赖**：只用 Python 3.10+ 标准库。MCP 服务是可选功能。
 
-> 当前状态：0.7.0 预览版，通过 GitHub Releases、PyPI 和 npm 发布。核心、CLI、pre-commit hook、MCP 服务以及 C、C++、Python、Java、JavaScript、TypeScript 六个内置语言插件已实现并有测试。其他语言可按[插件协议](docs/plugins.md)自行编写。项目里没有 `arch.yml` 时，cleararch 在第一次被调用时自动扫描并生成，之后随源码目录自动维护，不需要手动执行任何命令。
+> 当前状态：0.8.0 预览版，通过 GitHub Releases、PyPI 和 npm 发布。核心、CLI、pre-commit hook、MCP 服务以及 C、C++、Python、Java、JavaScript、TypeScript 六个内置语言插件已实现并有测试。其他语言可按[插件协议](docs/plugins.md)自行编写。项目里没有 `arch.yml` 时，cleararch 在第一次被调用时自动扫描并生成，之后随源码目录自动维护，不需要手动执行任何命令。
 
 ## 安装
 
@@ -47,7 +47,7 @@ pip install -e '.[mcp]'      # 不需要 MCP 服务时去掉 [mcp]
 3. 推断出的分层在确认前只告警、不阻断。agent 用 `arch_context` 查看分层，用 `arch_layout` 修正某个组件的层、标记测试目录（`tests`，cleararch 不按名称猜测试代码）或确认整个分层；确认后越层依赖开始阻断，没有层的组件里的代码也会阻断（STR-04）。
 4. 安装器把使用说明写进各 agent 的全局指引文件（如 `~/.claude/CLAUDE.md`、`~/.codex/AGENTS.md`），agent 在任何项目里都会按说明调用 cleararch。
 
-`arch.yml` 和 `.cleararch/` 目录（基线 `baseline.json`、创建时的提交 `state.json`、分层修改记录 `layout-log.jsonl`）需要随代码提交。架构评估文档 `docs/adr/architecture-assessment.md` 最多 16 KiB。决策和分层日志每卷最多 64 KiB，分卷后请将 `.cleararch/archive/` 随日志一起提交。日常 MCP 检查折叠未变化的风险，默认不改写 ADR。用 `refresh_adr: true` 更新快照，或用 `full_assessment: true` 查看完整规则明细。查找相关代码时可给 `arch_context` 传入 `query` 标识符。详见[记录与复核](docs/mcp.md#33-arch_check)。
+`arch.yml` 和 `.cleararch/` 目录（基线 `baseline.json`、创建时的提交 `state.json`、分层修改记录 `layout-log.jsonl`）需要随代码提交。架构评估文档 `docs/adr/architecture-assessment.md` 最多 16 KiB。决策和分层日志每卷最多 64 KiB，分卷后请将 `.cleararch/archive/` 随日志一起提交。日常 MCP 检查保留重复告警的摘要及证据示例，默认不改写 ADR。用 `refresh_adr: true` 更新快照，或用 `full_assessment: true` 查看完整规则明细。查找相关代码时可给 `arch_context` 传入 `query` 标识符。详见[记录与复核](docs/mcp.md#33-arch_check)。
 
 为防止 agent 掩盖自己引入的问题，自动重建基线时只接受已提交且未改动的文件中的问题；确认分层时，只接受 `arch.yml` 创建前就存在的问题；会让未提交文件中的问题消失的分层或公开入口修改会被拒绝。
 
@@ -70,7 +70,7 @@ CI 中可用 `cleararch check --require-standard`，不达标即失败。
 |---|---|
 | `cleararch context [路径...]` | 查询路径所属的层和组件、可依赖的范围、公开入口和禁止库 |
 | `cleararch can-depend <文件> <目标...>` | 新增依赖前预检，目标可以是项目路径或库名 |
-| `cleararch check` | 检查改动，只报告基线外的新问题。`--scope changed\|staged\|files\|full`；`--include` 默认 `deps,cycles`，可加 `metrics` |
+| `cleararch check` | 检查改动并列出全项目中仍存在的问题。`--scope changed\|staged\|files\|full`；`--include` 默认 `deps,cycles`，可加 `metrics` |
 | `cleararch metrics` | 组件的 Fan-in、Fan-out、I、A、D 和区域判断；`--save <版本>` 保存，`--compare-to <版本>` 比较 |
 | `cleararch baseline` | 记录当前全部违规为基线 |
 | `cleararch exception list\|approve\|reject` | 由人处理 agent 提交的例外申请 |

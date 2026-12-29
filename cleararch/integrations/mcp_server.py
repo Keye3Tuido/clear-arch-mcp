@@ -44,7 +44,8 @@ def _update_note() -> list[str]:
 INSTRUCTIONS = (
     "Start with one arch_context(query=task identifiers) to locate code, callers and tests. "
     "Batch new imports in arch_can_depend. Finish with arch_check once per edit batch. "
-    "Fix blockers, report relevant warnings briefly, answer checklist and batch reviews in arch_record_decision. "
+    "Fix blockers, address in-scope findings and report unresolved issues. "
+    "Answer checklist and batch reviews in arch_record_decision. "
     "Use arch_layout for layers and tests, arch_request_exception for waivers. Never edit arch.yml or baseline by hand."
 )
 
@@ -225,18 +226,17 @@ def build() -> MCPServer:
 
     @srv.tool(annotations=MAINTAIN, description=(
         "Before adding imports or includes, check whether `source` may depend on each target. "
-        "A target containing '/' is a project path; anything else is an external library name."))
+        "Use a project path, import or include specifier, or library name. Clarify ambiguous paths."))
     def arch_can_depend(project_root: ProjectRoot,
                         source: Annotated[str, Field(description="File that would gain the dependency.")],
                         targets: Annotated[list[str], Field(min_length=1, description="Project paths or library names.")]
                         ) -> Annotated[CallToolResult, CanDependResult]:
         data = _call(service.can_depend, project_root, source, targets)
-        text = "\n".join(f"{r['target']}: allowed" if r["allowed"] else
-                         f"{r['target']}: denied by {r['rule']}. {r['fix']}" for r in data["results"])
+        text = "\n".join(output.dependency_line(r) for r in data["results"])
         return _result(data, text)
 
     @srv.tool(annotations=MAINTAIN, description=(
-        "Fix new blockers before finishing. Checks dependencies, cycles and whole-project risk. "
+        "Fix blockers. Report unresolved findings even when passed=true. Checks dependencies, cycles and project risk. "
         "Use full_assessment for all evidence, include metrics for the component table. "
         "Routine checks leave the ADR untouched. Use refresh_adr to publish a snapshot."))
     def arch_check(project_root: ProjectRoot,
@@ -260,10 +260,7 @@ def build() -> MCPServer:
                 if rule["status"] not in ("warn", "fail"):
                     continue
                 brief = {k: rule[k] for k in ("id", "kind", "status", "summary")}
-                if rule["id"] in assessment.get("unchanged", []):
-                    brief["summary"] = "unchanged"
-                elif rule.get("evidence") and rule["id"] in ("MET-01", "MET-03", "MET-05", "MET-06",
-                                                            "MET-07", "DEC-03", "CMP-02"):
+                if rule.get("evidence"):
                     brief["evidence"] = [str(rule["evidence"][0])[:240]]
                 alerts.append(brief)
             assessment["rules"] = alerts
@@ -272,8 +269,6 @@ def build() -> MCPServer:
         data["notes"] = [*data.get("notes", []), *_update_note()]
         text = output.check(data, "agent") or (
             f"passed: {data['files_checked']} files checked, no new problems")
-        if data.get("standard"):
-            text += "\n" + data["standard"]["summary"]
 
         return _result(data, text)
 

@@ -300,7 +300,7 @@ def resolve(plugin: Plugin, root: Path, src: str, specs: list[str],
     """Ask the plugin what each specifier, written in ``src``, refers to.
 
     Returns ``{spec: {"file": path}}`` for project files or ``{spec: {"external": [names]}}``.
-    Plugins without ``resolve`` return an empty mapping.
+    An ambiguous result lists candidate paths. Plugins without ``resolve`` return an empty mapping.
     """
     if plugin.resolve is None or not specs:
         return {}
@@ -314,6 +314,13 @@ def resolve(plugin: Plugin, root: Path, src: str, specs: list[str],
             raise PluginError("each resolve result needs spec")
         if item.get("file"):
             out[item["spec"]] = {"file": _rel(root, item["file"], "resolve[].file")}
+            if item.get("inferred") is True:
+                out[item["spec"]]["inferred"] = True
+        elif "ambiguous" in item:
+            paths = item["ambiguous"]
+            if not isinstance(paths, list) or len(paths) < 2:
+                raise PluginError("ambiguous resolution needs at least two paths")
+            out[item["spec"]] = {"ambiguous": [_rel(root, path, "resolve[].ambiguous") for path in paths]}
         else:
             names = item.get("external") or []
             if not isinstance(names, list) or not all(isinstance(n, str) for n in names):

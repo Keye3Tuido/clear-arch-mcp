@@ -49,6 +49,19 @@ class CliTest(ProjectCase):
         self.assertIn("cleararch passed", out)
         self.assertIn("component", out)
 
+    def test_baseline_debt_visible_with_clean_worktree(self):
+        path = "src/core/entities/order.toy"
+        write(self.root, path, "class Order\nuse src/web/controller.toy\n")
+        self.assertEqual(self.run_cli("baseline")[0], 0)
+        git(self.root, "add", "-A", "-f", ".")
+        git(self.root, "commit", "-qm", "existing debt")
+        for fmt in ("text", "agent"):
+            code, out, _ = self.run_cli("check", "--format", fmt)
+            self.assertEqual(code, 0)
+            self.assertIn("baseline: DEP-01 " + path + ":2", out)
+            self.assertIn("standard: NOT met", out)
+            self.assertIn("Action required", out)
+
     def test_can_depend(self):
         code, out, _ = self.run_cli("can-depend", "src/core/usecases/place.toy",
                                     "src/core/entities/order.toy", "sqlite3")

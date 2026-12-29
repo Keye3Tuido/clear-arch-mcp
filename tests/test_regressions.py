@@ -45,6 +45,62 @@ class Case(unittest.TestCase):
         return [(r["allowed"], r.get("rule")) for r in service.can_depend(root, src, targets)["results"]]
 
 
+class HeaderSearchTest(Case):
+    def test_suffix_lookup_in_preflight_and_incremental_check(self):
+        src = "src/core/a.mm"
+        root = self.make("cpp", {
+            src: '#include "config/settings.hpp"\n#include "Cursor.h"\n#include <Cursor.h>\n',
+            "src/web/config/settings.hpp": "", "src/web/Cursor.h": "",
+            "src/core/other/settings.hpp": "", "build/old/Cursor.h": "",
+        })
+        self.assertEqual(self.verdicts(root, src, ["config/settings.hpp", "Cursor.h", "<Cursor.h>"]),
+                         [(False, "DEP-01"), (False, "DEP-01"), (True, None)])
+        result = service.check(root, scope="files", files=[src], include=["deps"])
+        self.assertIn("inferred header path", result["blocking"][0]["message"])
+        self.assertEqual([(v["line"], v["subject"]) for v in result["blocking"]],
+                         [(1, "src/web/config/settings.hpp"), (2, "src/web/Cursor.h")])
+
+    def test_ambiguous_c_header_on_clean_tree_and_explicit_search_path(self):
+        src = "src/core/a.c"
+        root = self.make("c", {
+            src: '#include "device.h"\n', "src/web/device.h": "", "src/core/local/device.h": "",
+        })
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "fixture")
+        result = service.check(root, refresh_adr=False)
+        self.assertFalse(result["blocking"])
+        self.assertEqual(result["files_checked"], 0)
+        self.assertIn("src/core/a.c:1: ambiguous", " ".join(result["notes"]))
+        pre = service.can_depend(root, src, ["device.h"])["results"][0]
+        self.assertFalse(pre["allowed"])
+        for name in ("src/web/device.h", "src/core/local/device.h"):
+            self.assertIn(name, pre["reason"])
+        (root / "compile_commands.json").write_text(
+            '[{"directory": ".", "file": "src/core/a.c", "arguments": ["cc", "-Isrc/web"]}]')
+        self.assertEqual(self.verdicts(root, src, ["device.h"]), [(False, "DEP-01")])
+        self.assertIn(("DEP-01", src, 1), self.blocking(root))
+        (root / "src/core/device.h").write_text("")
+        self.assertEqual(self.verdicts(root, src, ["device.h"]), [(True, None)])
+        self.assertFalse(self.blocking(root))
+
+    def test_two_inferred_include_dirs_do_not_pick_first(self):
+        src = "src/core/a.cpp"
+        root = self.make("cpp", {src: '#include "api.h"\n', "src/web/include/api.h": "",
+                                 "src/core/include/api.h": ""})
+        result = service.check(root, scope="full")
+        self.assertFalse(result["blocking"])
+        self.assertIn("ambiguous include api.h", " ".join(result["notes"]))
+
+    def test_no_guess_for_external_relative_or_outside_files(self):
+        src = "src/core/a.cpp"
+        root = self.make("cpp", {src: "", "src/web/real.h": "", "src/web/windows.h": ""},
+                         forbidden='"windows.h"')
+        (root / "src/web/escape.h").symlink_to(Path(__file__).resolve())
+        results = service.can_depend(root, src, ["<windows.h>", "missing/real.h", "escape.h"])["results"]
+        self.assertEqual(results[0]["rule"], "DEP-05")
+        self.assertTrue(all("resolved" not in r for r in results))
+
+
 class CFamilyTest(Case):
     def setUp(self):
         self.root = self.make("cpp", {

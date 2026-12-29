@@ -511,8 +511,15 @@ def _judge(root: Path, cfg: _config.Config, src: str, t: str, res: dict | None, 
             return {"target": t, "allowed": False, "rule": v[0], "reason": v[1], "fix": v[2], **(extra or {})}
         return {"target": t, "allowed": True, **(extra or {})}
 
+    if res and res.get("ambiguous"):
+        return {"target": t, "allowed": False, "rule": None,
+                "reason": "ambiguous target: " + ", ".join(res["ambiguous"]),
+                "fix": "Specify the exact project path or configure the search path."}
     if res and res.get("file"):
-        return verdict(rules.dependency_violation(cfg, src, res["file"]), {"resolved": res["file"]})
+        result = verdict(rules.dependency_violation(cfg, src, res["file"]), {"resolved": res["file"]})
+        if res.get("inferred"):
+            result["reason"] = f"Inferred path {res['file']}. " + result.get("reason", "Verify against build settings.")
+        return result
     spec = t.strip().strip("<>\"'").replace("\\", "/")
     if Path(spec).is_absolute() and Path(spec).exists():
         spec = _rel(root, spec)  # file-system path (CLI); raises when outside the project
@@ -616,11 +623,12 @@ def check(project_root: str | Path, scope: Scope = "changed", base: str = "HEAD"
     selected = _scope_files(root, scope, base, files)
     if selected is not None and not selected:
         cfg0 = _load(root)
+        standard = _standard(root, cfg0, None, None, today, changed=set(),
+                             commits=ports.vcs().commits(root, cfg0.volatility_days),
+                             routine=routine, refresh_adr=refresh_adr)
         return {"scope": scope, "files_checked": 0, "blocking": [], "warnings": [],
-                "baseline_hits": 0, "self_review": [], "metrics": None, "notes": prep_notes,
-                "standard": _standard(root, cfg0, None, None, today, changed=set(),
-                                       commits=ports.vcs().commits(root, cfg0.volatility_days),
-                                       routine=routine, refresh_adr=refresh_adr)}
+                "baseline_hits": 0, "self_review": [], "metrics": None,
+                "notes": prep_notes + standard["analysis_notes"], "standard": standard}
     if scope != "staged":
         return _check_tree(root, root, scope, selected, include, use_baseline, today, prep_notes,
                            routine=routine, refresh_adr=refresh_adr)
@@ -674,10 +682,6 @@ def _check_tree(root: Path, tree: Path, scope: str, selected: list[str] | None, 
     if only is not None:
         selected_set = set(only)
         extra = [v for v in extra if v.file in selected_set]
-    plugin_notes = [n for n in graph.notes if only is None or n["file"] in only]
-    notes = notes + [f"{n['file']}:{n['line']}: {n['message']}" for n in plugin_notes[:20]]
-    if len(plugin_notes) > 20:
-        notes.append(f"... and {len(plugin_notes) - 20} more plugin notes")
     found = rules.evaluate(cfg, graph, only_files=only, cycles="cycles" in include,
                            today=today, extra=extra)
     commits = ports.vcs().commits(root, cfg.volatility_days)
@@ -708,7 +712,7 @@ def _check_tree(root: Path, tree: Path, scope: str, selected: list[str] | None, 
         "baseline_hits": len(known),
         "self_review": _self_review(standard) if touched_source else [],
         "metrics": metrics_out,
-        "notes": notes,
+        "notes": notes + standard["analysis_notes"],
         "standard": standard,
     }
 
@@ -895,6 +899,12 @@ def _standard(root: Path, cfg: _config.Config, graph: Graph | None, extra: list 
         rep["meets_standard"] = False
     else:
         rep["weakened_settings"] = []
+    # A clean worktree still has a full dependency graph. Surface incomplete analysis
+    # there too, with notes for the current files first.
+    plugin_notes = sorted(graph.notes, key=lambda n: n["file"] not in changed) if changed else graph.notes
+    rep["analysis_notes"] = [f"{n['file']}:{n['line']}: {n['message']}" for n in plugin_notes[:20]]
+    if len(plugin_notes) > 20:
+        rep["analysis_notes"].append(f"... and {len(plugin_notes) - 20} more plugin notes")
     rep["summary"] = _compliance.summary(rep)
     try:
         rep["assessment"] = _assess.run(

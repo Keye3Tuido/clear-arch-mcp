@@ -150,6 +150,22 @@ class McpProtocolTest(ProjectCase):
         self.assertEqual([r["id"] for r in compact["rules"]],
                          [r["id"] for r in full["rules"] if r["status"] in ("fail", "warn")])
 
+    def test_repeated_check_keeps_failure_evidence_and_action(self):
+        path = "src/core/entities/order.toy"
+        write(self.root, path, "class Order\nuse src/web/controller.toy\n")
+        service.write_baseline(self.root)
+        for _ in range(2):
+            r = self.call(lambda c: c.call_tool("arch_check", {"project_root": str(self.root)}))
+            data = r.structured_content
+            self.assertTrue(data["passed"])
+            self.assertIn("baseline: DEP-01 " + path + ":2", r.content[0].text)
+            self.assertIn("Fix", r.content[0].text)
+            self.assertIn("report", r.content[0].text)
+            rules = data["standard"]["assessment"]["rules"]
+            rule = next(item for item in rules if item["id"] == "DEP-01")
+            self.assertNotEqual(rule["summary"], "unchanged")
+            self.assertIn(path, rule["evidence"][0])
+
     def test_same_result_as_cli_service(self):
         write(self.root, "src/core/entities/order.toy", "lib sqlite3\nuse src/main/main.toy\n")
         direct = service.check(self.root)

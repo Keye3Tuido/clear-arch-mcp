@@ -122,8 +122,7 @@ def run(args: argparse.Namespace) -> int:
             print(output.generic(result, fmt))
         else:
             for r in result["results"]:
-                print(f"{r['target']}: allowed" if r["allowed"]
-                      else f"{r['target']}: denied by {r['rule']}. {r['reason']}. {r['fix']}")
+                print(output.dependency_line(r))
         return EXIT_OK if all(r["allowed"] for r in result["results"]) else EXIT_BLOCKING
     if args.command == "check":
         if args.files and args.scope != "files":

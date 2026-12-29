@@ -300,6 +300,11 @@ def report(root: Path, cfg: _config.Config, found: list, state: dict,
     return {
         "meets_standard": not blocking and cfg.confirmed and not edited and not unlogged and not unclassified,
         "blocking_total": len(blocking),
+        "findings": [
+            {"rule": v.rule, "file": v.file, "line": v.line, "subject": v.subject,
+             "message": v.message, "fix": v.fix, "baseline": v.key in accepted}
+            for v in found if v.severity == "blocking" or v.key in accepted
+        ],
         "by_rule": dict(sorted(by_rule.items())),
         "unaccepted": len(unaccepted),
         "debt": len(debt),

@@ -385,6 +385,20 @@ class McpProtocolTest(ProjectCase):
         r = self.call(lambda c: c.call_tool("arch_check", {"project_root": str(self.root)}))
         self.assertEqual(r.structured_content["blocking"], direct["blocking"])
 
+    def test_guidance_maintenance_is_deferred_and_failure_does_not_stop_checks(self):
+        from unittest.mock import patch
+        with patch.dict(mcp_server._UPDATE, clear=True), patch.dict(os.environ), \
+                patch.object(mcp_server, "_GUIDANCE_NOTES", []), \
+                patch.object(mcp_server.threading, "Thread") as worker, \
+                patch.object(mcp_server.updates, "sync_guidance", side_effect=OSError("busy")) as sync:
+            os.environ.pop("CLEARARCH_NO_UPDATE", None)
+            self.assertEqual(mcp_server._update_note(), [])
+            sync.assert_not_called()
+            worker.call_args.kwargs["target"]()
+            self.assertIn("busy", mcp_server._update_note()[0])
+            self.assertEqual(mcp_server._update_note(), [])
+            worker.return_value.start.assert_called_once()
+
     def test_context_includes_update_in_both_outputs(self):
         from unittest.mock import patch
         note = "Update installed. Restart to load it."

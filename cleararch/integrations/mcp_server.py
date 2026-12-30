@@ -24,6 +24,8 @@ from cleararch.core import DEFAULT_INCLUDE, Include, Scope, ServiceError, catalo
 from . import __version__, updates
 
 _UPDATE: dict = {}
+_GUIDANCE_LOCK = threading.Lock()
+_GUIDANCE_NOTES: list[str] = []
 
 
 def _check_updates_in_background() -> None:
@@ -36,13 +38,29 @@ def _check_updates_in_background() -> None:
     threading.Thread(target=run, name="cleararch-update", daemon=True).start()
 
 
+def _refresh_guidance() -> None:
+    try:
+        notes = updates.sync_guidance()
+    except Exception as exc:
+        notes = [f"ClearArch guidance not refreshed: {exc}"]
+    with _GUIDANCE_LOCK:
+        _GUIDANCE_NOTES.extend(notes)
+
+
 def _update_note() -> list[str]:
+    # A replacement worker can start before activation. Only schedule maintenance
+    # on an active request, never wait for the installer lock on the analysis path.
     line = updates.summary(_UPDATE) if _UPDATE else None
     notes = [line] if line else []
-    if not _UPDATE.get("guidance_checked"):
-        notes.extend(updates.sync_guidance())
+    with _GUIDANCE_LOCK:
+        start = not _UPDATE.get("guidance_checked") and not os.environ.get("CLEARARCH_NO_UPDATE")
         _UPDATE["guidance_checked"] = True
+        notes.extend(_GUIDANCE_NOTES)
+        _GUIDANCE_NOTES.clear()
+    if start:
+        threading.Thread(target=_refresh_guidance, name="cleararch-guidance", daemon=True).start()
     return notes
+
 
 INSTRUCTIONS = (
     "Start with one arch_context(query=task identifiers) to locate code, callers and tests. "

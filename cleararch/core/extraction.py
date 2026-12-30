@@ -42,7 +42,9 @@ def _selection(host: ports.Plugins, root: Path, cfg: Config, files: list[str]):
     try:
         plugins = host.select(available, root, cfg.languages, files)
     except ports.PluginError as exc:
-        notes = host.project_notes(project)
+        notes = list(host.project_notes(project))
+        if question := adapter_question(unsupported(root)):
+            notes.append(question)
         if notes:
             raise ports.PluginError(f"{exc}. {' '.join(notes)}") from exc
         raise
@@ -96,3 +98,52 @@ def build(root: Path, cfg: Config, files: list[str] | None) -> tuple[Graph, list
                                 "message": f"plugin {plugin.name} omitted this file. Analysis may be incomplete."})
         extra.extend(host.checks(plugin, root, assigned, policy))
     return graph, extra
+
+
+def dependencies(root: Path, cfg: Config, files: list[str]) -> Graph:
+    """Extract facts without running optional policy checks or writing project state."""
+    host = ports.plugins()
+    graph = Graph()
+    for plugin, assigned in _assign(host, root, cfg, files):
+        if assigned:
+            graph.merge(host.extract(plugin, root, assigned))
+    return graph
+
+
+def disabled_owners(root: Path, cfg: Config, paths: set[str]) -> dict[str, list[str]]:
+    if not cfg.languages or not paths:
+        return {}
+    available = ports.plugins().discover(root=_project(root))
+    owners = {}
+    for path in paths:
+        names = [name for name, plugin in available.items() if plugin.handles(path)]
+        if names and not set(names).intersection(cfg.languages):
+            owners[path] = names
+    return owners
+
+
+def unsupported(root: Path, selected: set[str] | None = None, *, paths: list[str] | None = None) -> list[dict]:
+    """Inventory uncovered languages independent of a project's enabled subset."""
+    host = ports.plugins()
+    available = host.discover(root=_project(root)).values()
+    groups = {}
+    for path in ports.files().list_files(root) if paths is None else paths:
+        language = host.source_language(root, path)
+        if not language or any(p.handles(path) for p in available):
+            continue
+        entry = groups.setdefault(language, {"language": language, "count": 0, "examples": [], "in_scope": []})
+        entry["count"] += 1
+        if len(entry["examples"]) < 2:
+            entry["examples"].append(path)
+        if selected is None or path in selected:
+            entry["in_scope"].append(path)
+    return [groups[k] for k in sorted(groups)]
+
+
+def adapter_question(groups: list[dict]) -> str:
+    if not groups:
+        return ""
+    evidence = ", ".join(f"{g['language']} ({g['count']}, e.g. {g['examples'][0]})" for g in groups)
+    return (f"No available language adapter for {evidence}. These files are not checked. "
+            "Continue the task without waiting. Ask once in the final reply: Would you like me to create "
+            "adapters for these languages? No reply means no adapter. Never install or create one without consent.")

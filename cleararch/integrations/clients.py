@@ -227,12 +227,14 @@ BEGIN, END = "<!-- cleararch:begin -->", "<!-- cleararch:end -->"
 GUIDANCE = Path(__file__).resolve().parent.parent / "templates" / "global-guidance.md"
 
 
-def write_guidance(path: Path) -> str:
+def write_guidance(path: Path, *, expected: str | None = None) -> str:
     """Add or replace the marked cleararch section; the rest of the file is kept."""
     section = GUIDANCE.read_text(encoding="utf-8").strip()
     text = path.read_text(encoding="utf-8") if path.exists() else ""
     if text.count(BEGIN) != text.count(END) or text.count(BEGIN) > 1:
         raise ClientError(f"{path} has broken cleararch markers; not changed")
+    if expected is not None and expected not in text:
+        return "unchanged"
     if BEGIN in text:
         a, b = text.index(BEGIN), text.index(END) + len(END)
         new = text[:a] + section + text[b:]
@@ -259,3 +261,44 @@ def remove_guidance(path: Path) -> str:
         return "removed file"
     _write(path, rest + "\n")
     return "removed"
+
+
+def refresh_managed_guidance(home: Path) -> list[str]:
+    """Upgrade only a stock section belonging to this install. Never recreate an opt-out."""
+    launcher = str(home / "cleararch-launcher.py")
+    current = GUIDANCE.read_text(encoding="utf-8").strip()
+    previous = set()
+    for template in (home / "versions").glob("*/cleararch/templates/global-guidance.md"):
+        if not template.parent.parent.parent.name.startswith("."):
+            previous.add(template.read_text(encoding="utf-8").strip())
+    previous.discard(current)
+    notes = []
+    if not previous:
+        return notes
+    for client in detected():
+        if not client.guidance:
+            continue
+        path = client.guidance()
+        config = client.config()
+        if not path.is_file() or path.is_symlink() or not config.is_file():
+            continue
+        try:
+            if client.fmt == "toml":
+                _, section = _split_toml(config.read_text(encoding="utf-8"))
+                args = f'args = [{_toml_str(launcher)}, "mcp"]'
+                registered = any(line.strip() == args for line in section)
+            else:
+                servers = _load_json(config).get("mcpServers")
+                entry = servers.get(NAME) if isinstance(servers, dict) else None
+                registered = isinstance(entry, dict) and entry.get("args") == [launcher, "mcp"]
+            if not registered:
+                continue
+            text = path.read_text(encoding="utf-8")
+            if text.count(BEGIN) != 1 or text.count(END) != 1:
+                continue
+            section = text[text.index(BEGIN):text.index(END) + len(END)]
+            if section in previous and write_guidance(path, expected=section) == "updated":
+                notes.append(f"{client.title} ClearArch guidance updated. Start a new session to load it.")
+        except (ClientError, OSError, UnicodeError) as exc:
+            notes.append(f"{client.title} guidance not updated: {exc}")
+    return notes

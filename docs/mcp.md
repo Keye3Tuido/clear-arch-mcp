@@ -72,9 +72,20 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 }
 ```
 
-目标可以按源码里的写法传入：`<x.h>`、`"../web/view.hpp"`、`@web/view`、`..db`、`com.acme.db.Repo`。核心交给语言插件的 `resolve` 解析后再判断。输出每个目标的 `allowed`、`rule`（拒绝时）、`fix` 和解析到的 `resolved` 路径。目标不在任何组件中，或源文件、目标所在组件没有层（分层确认后）时返回 STR-04。源文件不属于任何组件时，每个目标都返回 STR-04 和处理提示，不报错。`arch.yml` 的 `tests` 中的文件可以依赖项目内任何代码，目标仍会解析，项目外路径照常拒绝。单个目标出错只影响该项，不让整次调用失败。
+目标可以按源码里的写法传入：`<x.h>`、`"../web/view.hpp"`、`@web/view`、`..db`、`com.acme.db.Repo`。核心交给语言插件的 `resolve` 解析后再判断。输出每个目标的 `allowed`、`rule`（拒绝时）、`fix` 和解析到的 `resolved` 路径。插件解析到的路径如果被忽略或缺少组件归属，预检返回 `allowed: false` 并说明无法验证。直接指定未注册的项目路径，或源文件、目标所在组件没有层（分层确认后）时返回 STR-04。源文件不属于任何组件时，每个目标都返回 STR-04 和处理提示，不报错。`arch.yml` 的 `tests` 中的文件可以依赖项目内任何代码，目标仍会解析，项目外路径照常拒绝。单个目标出错只影响该项，不让整次调用失败。
 
 ### 3.3 `arch_check`
+
+`arch_context` 和 `arch_check` 都返回 `architecture`。先看实际依赖，再看项目规则给出的结论。客户端应当把以下情况和本次增量阻断分别汇报。
+
+- `file_cycles` 是源码文件的强连通分组，`cycle_edges` 给出组内引用位置。分组按文件名排列，列表顺序不代表调用顺序。插件推断的头文件路径保留 `inferred_include` 标记。
+- `component_edges` 每个方向给出一条引用证据，`component_cycles` 包含跨层的环。两者使用组件边界，不根据层级过滤。若全部跨组件依赖都落在同一层，`single_layer` 列出该层。此时层级顺序无法限制这些依赖，工具不会据此猜测哪个组件应当属于内层。
+- `coverage.recognized` 为本次范围内有插件能识别的源码数。对照 `files_checked` 和 `coverage.skipped` 查看未进入项目规则检查的文件。跳过的源码会产生非阻断的 `COVERAGE` 告警。自动配置按目录名排除的改动源码也会执行规则。`coverage.included` 记录这些文件，`coverage.unowned` 列出其中没有所属组件的生产源码，触发 STR-04。仅修改文档时无需检查源码。没有插件支持的语言不在分母中。
+- `coverage.unsupported` 按语言提供项目文件数量、例子和本次范围内的路径。非空时，按 `coverage.adapter_question` 向用户询问是否制作适配器，同一任务合并询问。不等待回复，不影响开发和已有检查。用户未回复即不制作。只有未支持的源码时，MCP 正常返回，`passed` 和预检的 `allowed` 为 `null`，表示未检查。CLI 对此提示返回 0。
+- `coverage.complete` 标记本次范围是否存在已知缺口。`boundaries` 列出端点被排除、缺少组件或不在提取结果中的实际引用。`diagnostics` 保留插件诊断。静态依赖图无法证明运行时动态调用完整。
+- `policy.blocking_total` 和 `policy.debt` 分别为项目严格规则的阻断数和其中的基线条数。上下文只预览规则，不执行全部历史评估。检查时另看 `standard.meets_standard` 和 `standard.findings`。新增事实提示不改变 `passed` 和基线。
+- `submodules` 汇总范围命中的直接子模块。指定文件检查也会列出工作区有改动的直接子模块。工作区扫描当前检出内容，已有配置时统计其独立规则和基线，缺少配置时只分析文件依赖。暂存快照、缺少检出或扫描失败时给出原因。子模块结果不合并进主仓阻断数，完整复核仍需以子模块为项目根执行检查。
+
 
 输入：
 
@@ -94,7 +105,7 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 - 暂存检查从原仓库读取提交记录、已保存的版本指标和复核决定，不把暂存结果写成已发布版本的指标。常规检查可识别轻量标签和附注标签。
 - `include`：默认 `["deps", "cycles"]`，可加 `metrics`。显式请求的指标在改动范围为空时也会返回。全项目告警仍在严格评估中列出。`changed`、`staged` 范围下只报告从改动文件出发的环边。
 - 输出 `blocking`、`warnings`、`baseline_hits`（本次范围内命中基线的数量）、`self_review`（需要记录结论的复核规则编号）和 `notes`。
-- 默认在 `standard.assessment.rules` 中列出所有告警和失败规则及其全部证据，保留所有阻断项、复核文件、检查清单和总计。需要完整规则明细、指标与 `evidence_files` 的客户端请传 `full_assessment: true`。
+- `user_report` 在缩减明细前汇总主仓和子模块的实际覆盖、阻断和基线数量、循环、未核实引用和单层约束缺口。默认响应超过 64,000 字节时，MCP 只展示明细样例，在 `detail_totals` 按字段路径标明原长度。检查和判定仍使用完整集合。需要完整规则明细、指标与 `evidence_files` 的客户端请传 `full_assessment: true`。
 - 复核使用规则直接提供的项目相对路径。客户端请读取 `review[].files`，无需解析提示文字。即使证据预览省略部分条目，复核仍涵盖所有相关文件。文件名中的空格、加号和方括号按原样处理。
 - `standard.assessment` 逐条评估 52 条规则。其中 `review` 是证据点名了具体文件、需要 agent 判断并用 `arch_record_decision` 记录结论的规则，每项带 `files`；`checklist` 是没有文件证据的笼统问题，在交付总结里回答即可。已记录的结论在证据文件不变时一直有效，`arch_check` 不再要求复核；评估失败时 `self_review` 退回固定的 5 条。
 - `blocking` 为空才算通过。工具本身只报告结果，是否允许提交由 git hook 决定。
@@ -131,7 +142,7 @@ MCP 和 CLI JSON 的 `guidance` 对象按结果提供处理指引，MCP 文本�
 
 评估文档 `docs/adr/architecture-assessment.md`，上限 16 KiB。决策区从最近 100 条记录中选取最多 12 条不同规则的最新结论，长文本会缩略。版本指标只列出窗口内的 10 个版本和总数，仍可通过 `arch_metrics` 的 `compare_to` 指定更早版本。
 
-决策和分层日志在下一次写入时按 64 KiB 分卷。当前卷仍使用 `.cleararch/decisions.jsonl` 和 `.cleararch/layout-log.jsonl`，旧卷保存在 `.cleararch/archive/<日志名>/` 下，请一并提交。首行的 `previous` 指向上一卷的 SHA-256，超长记录通过 `fragment` 和 `first` 分片。读取完整历史可用 `cleararch.core.history.newest(path)`，按时间倒序返回原记录。旧版工具只读取当前卷，请统一升级后使用分卷功能。复核仍匹配归档中的证据，展示上限不改变判断。
+决策和分层日志在下一次写入时按 64 KiB 分卷。当前卷仍使用 `.cleararch/decisions.jsonl` 和 `.cleararch/layout-log.jsonl`，旧卷保存在 `.cleararch/archive/<日志名>/` 下，默认随当前卷一并提交。项目另有约定时，遵循项目约定。首行的 `previous` 指向上一卷的 SHA-256，超长记录通过 `fragment` 和 `first` 分片。读取完整历史可用 `cleararch.core.history.newest(path)`，按时间倒序返回原记录。旧版工具只读取当前卷，请统一升级后使用分卷功能。复核仍匹配归档中的证据，展示上限不改变判断。
 
 ### 3.4 `arch_metrics`
 
@@ -151,7 +162,7 @@ MCP 和 CLI JSON 的 `guidance` 对象按结果提供处理指引，MCP 文本�
 
 **历史风险需要单独复核。** CMP-02 和 DEC-03 超过阈值时，先逐项向用户报告。严格检查通过且分析完整、没有实际违规时，规则可能附带 `review_token`。逐对核对变更原因、依赖方向和共享协议，验证修复后，才可在 `decisions` 的对应条目中原样传回该值，并填写结论和 `reason` 中的验证依据。存在未解决风险时保留告警。普通备注、缺少验证依据或旧的凭据均不能关闭告警。
 
-每次检查都会重新计算指标并核对最近一次结论。匹配时返回 `status=info`、`observed_status=warn` 和 `review_state=reviewed`。简版、完整版和文本都保留全部原始证据与复核结论。暂存检查核对暂存快照。复核不影响其他规则、基线和退出码。
+每次检查都会重新计算指标并核对最近一次结论。匹配时返回 `status=info`、`observed_status=warn` 和 `review_state=reviewed`。逐项复核请读取完整结果，不能只凭缩减后的样例确认。暂存检查核对暂存快照。复核不影响其他规则、基线和退出码。
 
 两条规则分别核对共同变更的文件对、次数、比例、统计窗口、相关分层及依赖路径上的源码，包括未在最短路径中展示的分支。DEC-03 还会核对候选组件及其生产文件。关联的文件、调用关系或候选集合变化时，重新告警。无关模块的提交、只改变展示顺序或提交总数的操作不会单独使复核失效。旧版凭据需要按新范围复核一次。
 

@@ -14,15 +14,74 @@ def violation_line(v: dict) -> str:
     return f"{v['rule']} {_loc(v)} {v['message']}.{fix}"
 
 
+def _architecture(data: dict) -> list[str]:
+    facts = data.get("architecture")
+    if not facts:
+        return []
+    lines = []
+    standard = data.get("standard")
+    if standard:
+        coverage = facts["coverage"]
+        state = "incomplete" if not coverage["complete"] else "covered"
+        if not coverage["recognized"] and coverage["complete"]:
+            state = "in scope"
+        lines.append(f"scope: {data['files_checked']}/{coverage['recognized']} recognized sources {state}; "
+                     f"project: {standard['blocking_total']} blocking ({standard['debt']} baseline), "
+                     f"standard {'met' if standard['meets_standard'] else 'NOT met'}")
+
+    for child in facts.get("submodules", []):
+        policy = child.get("policy")
+        if policy:
+            lines.append(f"submodule {child['path']}: {policy['blocking_total']} blocking "
+                         f"({policy['debt']} baseline), checkout rules")
+        else:
+            lines.append(f"submodule {child['path']}: " + child.get("reason", "no project policy; file dependencies only"))
+    for item in [facts, *facts.get("submodules", [])]:
+        prefix = ""
+        if "path" in item:
+            prefix = f"submodule {item['path']}: "
+            if "reason" in item:
+                continue
+        elif not standard and item.get("policy"):
+            policy = item["policy"]
+            state = "confirmed" if policy["confirmed"] else "unconfirmed"
+            lines.append(f"project rules: {policy['blocking_total']} blocking "
+                         f"({policy['debt']} baseline), layout {state}")
+        coverage = item["coverage"]
+        if coverage.get("adapter_question"):
+            lines.append(prefix + coverage["adapter_question"])
+        if coverage["excluded_total"]:
+            lines.append(prefix + f"{coverage['excluded_total']} recognized sources excluded by project policy")
+        if not standard or prefix:
+            lines.extend(prefix + f"{x['file']}: {x['reason']}" for x in coverage["skipped"])
+        lines.extend(prefix + n for n in coverage["diagnostics"] if n not in data.get("notes", []))
+        for key, label in (("file_cycles", "file"), ("component_cycles", "component")):
+            for members in item[key]:
+                lines.append(prefix + f"observed {label} cycle group: " + ", ".join(members))
+        for edge in item["cycle_edges"]:
+            lines.append(prefix + f"{edge['kind']} {edge['file']}:{edge['line']} -> {edge['target']}")
+        if item["single_layer"]:
+            lines.append(prefix + f"All observed component edges are within {item['single_layer']}. "
+                         "Layer order constrains none of them. Review the boundaries.")
+            for edge in item["component_edges"]:
+                lines.append(prefix + f"{edge['from']} -> {edge['to']}: {edge['file']}:{edge['line']} "
+                             f"-> {edge['target']} ({edge['kind']})")
+        for edge in item["boundaries"]:
+            lines.append(prefix + f"unverified boundary ({edge['reason']}, {edge['kind']}): "
+                         f"{edge['file']}:{edge['line']} -> {edge['target']}")
+    return lines
+
+
 def context(data: dict) -> str:
     if "paths" in data:
         lines = [
+            f"{p['path']}: {p['hint']}" if p.get("ignored") else
             f"{p['path']}: not registered. {p['hint']}" if p["unregistered"] else
             f"{p['path']}: {p['component']} ({p['layer']}); may depend on layers "
             f"{', '.join(p['may_depend_on_layers'])}" for p in data["paths"]]
     else:
         lines = [data["hint"]]
-    return "\n".join([*lines, *data.get("matches", []), *data.get("notes", [])])
+    return "\n".join([*_architecture(data), *lines, *data.get("matches", []), *data.get("notes", [])])
 
 
 def rule(data: dict) -> str:
@@ -32,6 +91,8 @@ def rule(data: dict) -> str:
 
 
 def dependency_line(r: dict) -> str:
+    if r["allowed"] is None:
+        return f"{r['target']}: {r['reason']} (non-blocking)"
     if r["allowed"]:
         return ". ".join([f"{r['target']}: allowed", *(r[k] for k in ("reason", "fix") if r.get(k))])
     status = f"denied by {r['rule']}" if r.get("rule") else "unresolved"
@@ -104,12 +165,20 @@ def check_guidance(result: dict) -> dict[str, str]:
     configuration_risk = any(standard.get(k) for k in (
         "weakened_settings", "edited_outside_cleararch", "unlogged_config_changes", "unclassified_components",
         "waived", "suspicious_debt")) or standard.get("layout_confirmed") is False
-    if (result["warnings"] or advisory or assessment.get("error") or standard.get("analysis_notes")
+    facts = result.get("architecture") or {}
+    risk = any(facts.get(k) for k in ("single_layer", "boundaries", "file_cycles", "component_cycles", "submodules"))
+    if facts.get("coverage", {}).get("adapter_question"):
+        guidance["adapter"] = facts["coverage"]["adapter_question"]
+    if (risk or result["warnings"] or advisory or assessment.get("error") or standard.get("analysis_notes")
             or configuration_risk or _project_findings(result) or (not blocking_rules and standard.get("problems"))):
         guidance["report"] = (
             "Non-blocking findings: Explicitly report each risk to the user with its location or component, "
             "possible impact and a suggestion, even on a pass. Group duplicates within this task. "
             "Continue without waiting for approval. Let the user decide whether to refactor.")
+        if facts:
+            guidance["report"] += (" Report coverage gaps, observed cycles and child project results. "
+                                   f"Project blockers: {standard.get('blocking_total', 0)} "
+                                   f"({standard.get('debt', 0)} baseline).")
     return guidance
 
 
@@ -117,6 +186,9 @@ def check_payload(result: dict, *, compact: bool = False, require_standard: bool
     """Share alert selection and guidance across structured and text clients."""
     standard = result.get("standard") or {}
     passed = not result["blocking"] and (not require_standard or bool(standard.get("meets_standard")))
+    facts = result.get("architecture") or {}
+    if facts.get("policy") is None and facts.get("coverage", {}).get("unsupported"):
+        passed = None
     payload = {**result, "passed": passed, "guidance": check_guidance(result)}
     assessment = standard.get("assessment") or {}
     if compact and "rules" in assessment:
@@ -146,6 +218,8 @@ def check(result: dict, fmt: str) -> str:
     guidance = result["guidance"]
     if fmt == "json":
         return json.dumps(result, indent=2, ensure_ascii=False)
+    if result["passed"] is None:
+        return "NOT CHECKED (non-blocking). " + result["guidance"]["adapter"]
     standard = result.get("standard") or {}
     alerts = _alerts(result)
     lines = []
@@ -155,10 +229,12 @@ def check(result: dict, fmt: str) -> str:
         elif not result["passed"]:
             lines.append("FAILED: project does not meet the required standard")
         lines += [violation_line(v) for v in result["blocking"]]
-        lines += ["warning: " + violation_line(v) for v in result["warnings"]]
+        lines += ["warning: " + violation_line(v) for v in result["warnings"] if v["rule"] == "COVERAGE"]
+        lines += _architecture(result)
+        lines += ["warning: " + violation_line(v) for v in result["warnings"] if v["rule"] != "COVERAGE"]
         lines += [f"note: {n}" for n in result.get("notes", [])]
         a = (result.get("standard") or {}).get("assessment") or {}
-        lines.extend(guidance.values())
+        lines.extend(v for k, v in guidance.items() if k != "adapter")
         if standard:
             lines.append(standard["summary"])
         lines += alerts
@@ -175,6 +251,7 @@ def check(result: dict, fmt: str) -> str:
                 lines.append("checklist (answer briefly in your summary, no need to record): "
                              + " ".join(f"{c['rule']}: {c['ask']}" for c in a["checklist"]))
         return "\n".join(lines)
+    lines += _architecture(result)
     for title, key in (("Blocking", "blocking"), ("Warnings", "warnings")):
         if result[key]:
             lines.append(f"{title} ({len(result[key])}):")
@@ -239,3 +316,82 @@ def generic(result: Any, fmt: str) -> str:
     if fmt == "json":
         return json.dumps(result, indent=2, ensure_ascii=False)
     return json.dumps(result, indent=2, ensure_ascii=False)
+
+
+def delivery_summary(data: dict) -> str:
+    """Compute counts before any transport sampling, including child checkouts."""
+    facts = data.get("architecture")
+    if not facts:
+        return ""
+    lines = []
+    for item in [facts, *facts.get("submodules", [])]:
+        name = item.get("path", "project")
+        if "reason" in item:
+            lines.append(f"{name}: unchecked ({item['reason']})")
+            continue
+        policy = item.get("policy")
+        coverage = item["coverage"]
+        checked = coverage["recognized"] - len(coverage["skipped"])
+        parts = [f"{name}: {checked}/{coverage['recognized']} sources checked",
+                 "coverage complete" if coverage["complete"] else "coverage INCOMPLETE"]
+        if policy:
+            parts.append(f"{policy['blocking_total']} blocking ({policy['debt']} baseline, "
+                         f"{policy['blocking_total'] - policy['debt']} outside baseline)")
+            if not policy["confirmed"]:
+                parts.append("layout unconfirmed")
+        else:
+            parts.append("no policy")
+        for key, label in (("skipped", "skipped"), ("unowned", "no component"), ("included", "auto-filter overridden")):
+            if coverage.get(key):
+                first = coverage[key][0]
+                parts.append(f"{len(coverage[key])} {label}: {first}")
+        if item["boundaries"]:
+            edge = item["boundaries"][0]
+            parts.append(f"{len(item['boundaries'])} unverified boundaries (e.g. {edge['file']} -> {edge['target']})")
+        if item["single_layer"]:
+            parts.append(f"all component edges in {item['single_layer']} so layer order checks none")
+        for key, kind in (("component_cycles", "component"), ("file_cycles", "file")):
+            if item[key]:
+                parts.append(f"{len(item[key])} {kind} cycle groups (e.g. {', '.join(item[key][0][:2])})")
+        if coverage["diagnostics"]:
+            parts.append(f"{len(coverage['diagnostics'])} diagnostics: {coverage['diagnostics'][0]}")
+        if coverage.get("adapter_question"):
+            parts.append(coverage["adapter_question"])
+        lines.append("; ".join(parts))
+    standard = data.get("standard") or {}
+    groups = {}
+    for finding in standard.get("findings", []):
+        key = finding["rule"]
+        groups[key] = groups.get(key, 0) + 1
+    if groups:
+        lines.append("Project findings by rule: " + ", ".join(f"{k} × {v}" for k, v in sorted(groups.items())))
+    alerts = [r["id"] for r in _alert_rules(standard.get("assessment") or {}) if r.get("review_state") != "reviewed"]
+    if alerts:
+        lines.append("Active risks: " + ", ".join(alerts))
+    return "\n".join(lines)
+
+
+def bounded_report(data: dict, text: str) -> tuple[dict, str]:
+    """Keep oversized routine MCP responses usable. Full results remain available on demand."""
+    if len(text.encode()) + len(json.dumps(data, ensure_ascii=False).encode()) <= 64000:
+        return data, text
+    totals = {}
+
+    def sample(value, path):
+        if isinstance(value, dict):
+            return {k: sample(v, f"{path}.{k}") for k, v in value.items()}
+        if isinstance(value, list):
+            limit = 3 if path.endswith((".evidence", ".diagnostics", ".cycle_edges", ".boundaries")) else 8
+            if path.endswith((".rules", ".submodules", ".paths", ".matches")):
+                limit = len(value)
+            if len(value) > limit:
+                totals[path] = len(value)
+            return [sample(v, f"{path}[{i}]") for i, v in enumerate(value[:limit])]
+        return value
+
+    brief = sample(data, "$")
+    brief["detail_totals"] = totals
+    note = ("Large result: examples only. See detail_totals for original list sizes. "
+            "Request full_assessment=true for all check details." if "standard" in data else
+            "Large context: examples only. See detail_totals for original list sizes.")
+    return brief, note + "\n" + text[:6000]

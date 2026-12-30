@@ -571,3 +571,20 @@ def summary(result: dict) -> str | None:
     if result.get("errors"):
         return "cleararch update check incomplete: " + "; ".join(result["errors"])
     return None
+
+
+def sync_guidance() -> list[str]:
+    """An old supervisor can activate a new worker. Only sync once it is current."""
+    if os.environ.get("CLEARARCH_NO_UPDATE"):
+        return []
+    home = default_home()
+    if not installed_root(home) or current_version(home) != __version__ or not settings(home).get("auto"):
+        return []
+    from . import clients
+    try:
+        with _Lock(home / ".update.lock"):
+            if current_version(home) == __version__:
+                return clients.refresh_managed_guidance(home)
+    except (OSError, UnicodeError, UpdateError) as exc:
+        return [f"ClearArch guidance not refreshed: {exc}"]
+    return []

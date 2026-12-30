@@ -23,21 +23,22 @@ agent 按全局指引自己调用这些工具，不需要用户输入命令。�
 
 ## 3. 对哪些项目生效
 
-- **语言**：内置 C、C++、Python、Java、JavaScript、TypeScript 插件，其他语言可按 [plugins.md](plugins.md) 的协议自行编写插件。
+- **语言**：内置 C、C++、Python、Java、JavaScript、TypeScript、Swift 插件，其他语言可按 [plugins.md](plugins.md) 的协议自行编写插件。
 - **项目根目录**：从传入的目录向上找 `arch.yml`，最多找到 git 仓库顶层。没有 `arch.yml` 时，只在 git 仓库顶层或含构建文件（`CMakeLists.txt`、`package.json`、`pyproject.toml` 等）的目录中创建，避免在家目录这类位置生成文件。
-- **子模块**：git 子模块是独立项目。主仓库自身没有源码时不生成 `arch.yml`，并返回各子模块的路径，提示 agent 改为检查子模块。
+- **子模块**：Git 子模块是独立项目。检查主仓库时汇总范围内的直接子模块依赖和已配置的规则计数，不给子模块写入配置。暂存快照只有引用，单独提示核查对应提交。主仓库自身没有源码时不生成 `arch.yml`，并返回各子模块的路径，提示 agent 改为检查子模块。
 - **不在 git 中的项目**：可以检查，但增量检查会退化为全量检查，也无法利用提交历史识别绕过行为。
 
 ## 4. 检查什么范围
 
 - **文件**：在 git 仓库中，取已跟踪文件和未被忽略的新文件；不在 git 中时，遍历目录并跳过隐藏目录和常见依赖、构建目录。只分析插件声明的源码类型。
-- **自动忽略**：顶层的 `docs`、`tools`、`scripts`、`build`、`vendor`、`third_party` 等目录，以及任意层级的第三方、`generated`、`node_modules` 目录。
+- **自动忽略**：顶层的 `docs`、`tools`、`build`、`vendor`、`third_party` 等目录，以及任意层级的第三方、`generated`、`node_modules` 目录。
+- **改动源码**：顶层 `scripts` 默认参与组件发现。自动配置中被目录名过滤的源码在增量、暂存或指定文件检查时仍执行规则，不会由此将整个第三方目录登记为业务组件。找不到所属组件时报告 STR-04。手工配置的排除项继续生效。
 - **测试代码**：不按目录名或文件名识别。agent 用 `arch_layout(tests=[...])` 把测试目录或文件模式写进 `arch.yml` 的 `tests`；标记前，测试目录是一个普通组件。测试代码不按层检查，也不计入组件指标和依赖环，但生产代码不能依赖它（TST-01）。被生产代码依赖的目录、有层的组件、覆盖某个组件全部文件或全部源码的模式，都不能标记为测试。0.4.x 按名称写进 `ignore` 的 `tests/**` 等模式会自动迁移到 `tests`。
 - **组件**：按目录划分。每个含源码的顶层目录是一个源码根，跳过只有一个子目录的路径层级，把含源码的子目录作为组件；子目录名本身表示层时（如 `order/entities`、`order/web`）再细分一级。
 - **分层**：由内到外是 entities、usecases、adapters、frameworks、main，另有 unclassified。层按目录名中的关键词推断，例如 `domain`、`contracts` 归为 entities，`service` 归为 usecases，`controller` 归为 adapters，`platform`、`view`、`db` 归为 frameworks。推断不出的组件归为 unclassified，其中的源文件报 STR-04（分层确认前为告警，确认后阻断），直到 agent 用 `arch_layout` 给它指定层或标记为测试。分层确认后新出现的目录也登记为 unclassified，所以新建目录不能绕开层规则；`arch_can_depend` 对涉及这类组件的依赖同样返回 STR-04。
 - **内层的 I/O**（Python）：entities、usecases 直接调用 `open()`、读取环境变量（`os.environ`、`os.getenv`）报 DEP-05 并阻断；用 `Path.read_text()` 等方法读写文件在评估里列为 DEP-05 告警，请 agent 判断是否移到适配器。
 - **检查粒度**：
-  - 增量检查（默认）只分析改动文件。
+  - 增量检查（默认）按改动文件判定本次阻断，仍展示项目整体依赖和历史风险。
   - 全量检查分析全部文件。
   - 依赖环和指标需要整个依赖图，所以总是全量计算，但增量检查只报告从改动文件出发的环。
 

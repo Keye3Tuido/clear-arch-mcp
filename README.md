@@ -49,7 +49,9 @@ pip install -e '.[mcp]'      # 不需要 MCP 服务时去掉 [mcp]
 
 检查发现阻断项时，AI 先核实来源。只对本次引入、与任务直接相关且无需改变架构就能安全处理的问题自主修复并复检。其余阻断项交由用户决定，不受影响的工作继续。对于非阻断告警，AI 会向用户说明位置、潜在影响和建议，是否调整由用户决定。详见[处理规则](docs/workflow.md#44-任务结束前检查)。
 
-`arch.yml` 和 `.cleararch/` 目录（基线 `baseline.json`、创建时的提交 `state.json`、分层修改记录 `layout-log.jsonl`、复核决定 `decisions.jsonl`）需要随代码提交。架构评估文档 `docs/adr/architecture-assessment.md` 最多 16 KiB。决策和分层日志每卷最多 64 KiB，分卷后请将 `.cleararch/archive/` 随日志一起提交。日常 MCP 检查逐条列出告警证据，重复告警也会显示，默认不改写 ADR。用 `refresh_adr: true` 更新快照，或用 `full_assessment: true` 查看完整规则明细。查找相关代码时可给 `arch_context` 传入 `query` 标识符。详见[记录与复核](docs/mcp.md#33-arch_check)。
+接入 ClearArch 的项目默认将 `arch.yml` 和 `.cleararch/` 随代码提交，包括基线 `baseline.json`、创建状态 `state.json`、分层记录 `layout-log.jsonl`、复核决定 `decisions.jsonl` 和历史归档 `archive/`。运行锁 `.cleararch/arch.lock` 由工具自动忽略。项目另有约定时，遵循项目约定。ClearArch 自身仓库将整个 `.cleararch/` 保留在本地，不纳入 Git。
+
+架构评估文档 `docs/adr/architecture-assessment.md` 最多 16 KiB。决策和分层日志每卷最多 64 KiB。日常 MCP 检查逐条列出告警证据，重复告警也会显示，默认不改写 ADR。用 `refresh_adr: true` 更新快照，或用 `full_assessment: true` 查看完整规则明细。查找相关代码时可给 `arch_context` 传入 `query` 标识符。详见[记录与复核](docs/mcp.md#33-arch_check)。
 
 为防止 agent 掩盖自己引入的问题，自动重建基线时只接受已提交且未改动的文件中的问题；确认分层时，只接受 `arch.yml` 创建前就存在的问题；会让未提交文件中的问题消失的分层或公开入口修改会被拒绝。
 

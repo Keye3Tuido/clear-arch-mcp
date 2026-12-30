@@ -68,7 +68,7 @@ class ProjectCommands:
         if args.command == "can-depend":
             result, text = reports.dependencies(root, _abs(args.source), [_target(t) for t in args.targets], fmt=fmt)
             print(text)
-            return EXIT_OK if all(r["allowed"] for r in result["results"]) else EXIT_BLOCKING
+            return EXIT_OK if all(r["allowed"] is not False for r in result["results"]) else EXIT_BLOCKING
         if args.command == "check":
             if args.files and args.scope != "files":
                 raise ServiceError("file arguments need --scope files")
@@ -77,7 +77,7 @@ class ProjectCommands:
                 include=args.include, use_baseline=not args.no_baseline, require_standard=args.require_standard, fmt=fmt)
             if text:
                 print(text)
-            return EXIT_OK if payload["passed"] else EXIT_BLOCKING
+            return EXIT_OK if payload["passed"] is not False else EXIT_BLOCKING
         if args.command == "metrics":
             _, text = reports.metrics(root, args.components, args.compare_to, save_as=args.save, fmt=fmt)
             print(text)

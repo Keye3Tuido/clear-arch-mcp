@@ -38,17 +38,27 @@ def _check_updates_in_background() -> None:
 
 def _update_note() -> list[str]:
     line = updates.summary(_UPDATE) if _UPDATE else None
-    return [line] if line else []
+    notes = [line] if line else []
+    if not _UPDATE.get("guidance_checked"):
+        notes.extend(updates.sync_guidance())
+        _UPDATE["guidance_checked"] = True
+    return notes
 
 INSTRUCTIONS = (
     "Start with one arch_context(query=task identifiers) to locate code, callers and tests. "
+    "Local checks also apply to offline work, tests and non-Git directories. "
     "Batch new imports in arch_can_depend. Finish with arch_check once per edit batch. "
+    "In the final reply include the user_report facts with exact counts for every checkout, including gaps. "
+    "Keep generated arch.yml and .cleararch/ including the baseline after the task unless explicitly opted out. "
+    "When adapter_question is present, ask once in the final reply. Do not wait. No reply means no adapter. "
     "Check blocker origin. Fix and recheck only safe, directly related blockers introduced by this task. "
     "Ask the user about existing issues that block work or require architecture decisions. "
-    "Report warnings with location, impact and options while continuing work. "
+    "Report scope coverage, observed cycles, boundary gaps and project blockers including baseline debt "
+    "even on a pass. Report warnings with location, impact and options while continuing work. "
     "For CMP-02 and DEC-03, report current paths and historical evidence. Only after verifying every item "
     "and testing the fix, include its review_token and reason in decisions. Keep unresolved risks open. "
     "Answer checklist and batch reviews in arch_record_decision. "
+    "By default, track `arch.yml` and `.cleararch/` in Git, including archives, unless project policy says otherwise. Exclude `.cleararch/arch.lock`. "
     "Use arch_layout for layers and tests, arch_request_exception for waivers. Never edit arch.yml or baseline by hand."
 )
 
@@ -76,6 +86,7 @@ class Violation(BaseModel):
 class PathContext(BaseModel):
     path: str
     unregistered: bool
+    ignored: bool = False
     component: str | None = None
     layer: str | None = None
     public: list[str] = []
@@ -93,6 +104,8 @@ class ComponentInfo(BaseModel):
 
 
 class ContextResult(BaseModel):
+    detail_totals: dict[str, int] = {}
+    architecture: dict[str, Any] | None = None
     matches: list[str] | None = None
     root: str | None = None
     notes: list[str] = []
@@ -105,7 +118,7 @@ class ContextResult(BaseModel):
 
 class DependResult(BaseModel):
     target: str
-    allowed: bool
+    allowed: bool | None
     resolved: str | None = None
     exists: bool | None = None
     rule: str | None = None
@@ -121,7 +134,10 @@ class CanDependResult(BaseModel):
 
 
 class CheckResult(BaseModel):
-    passed: bool
+    user_report: str = ""
+    passed: bool | None
+    detail_totals: dict[str, int] = {}
+    architecture: dict[str, Any]
     guidance: dict[str, str]
     scope: str
     files_checked: int
@@ -196,6 +212,7 @@ class ExceptionRequestResult(BaseModel):
 
 def _report(fn, *args, **kwargs) -> CallToolResult:
     data, text = _call(fn, *args, **kwargs)
+    data, text = reports.for_mcp(fn, data, text, compact=kwargs.get("compact", False))
     return CallToolResult(content=[TextContent(type="text", text=text or "ok")], structured_content=data)
 
 
@@ -229,7 +246,7 @@ def build() -> MCPServer:
     @srv.tool(annotations=MAINTAIN, description=(
         "Follow guidance for each blocker. Report non-blocking risks to the user even when passed=true. "
         "Continue work without waiting on warnings. Checks dependencies, cycles and project risk. "
-        "All alerts include every finding. Use full_assessment for other rules and metrics. "
+        "Include user_report in the final reply. Use full_assessment for all details of large reports. "
         "Routine checks leave the ADR untouched. Use refresh_adr to publish a snapshot."))
     def arch_check(project_root: ProjectRoot,
                    scope: Scope = "changed",

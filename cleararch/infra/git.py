@@ -117,6 +117,8 @@ def is_project_root(root: Path) -> bool:
     """Only write arch.yml at the top of a git work tree or a directory with a build file."""
     if root == Path.home():
         return False
+    if (root / "build.sh").is_file() and (root / "Sources").is_dir():
+        return True
     if any((root / m).exists() for m in PROJECT_MARKERS):
         return True
     try:

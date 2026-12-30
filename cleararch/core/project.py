@@ -125,6 +125,22 @@ def find_root(project_root: str | Path) -> Path:
     return root
 
 
+class NoAdapter(ServiceError):
+    """No supported sources. Inspection can still report a non-blocking coverage result."""
+    def __init__(self, root: Path, groups: list[dict]):
+        self.root = root
+        self.groups = groups
+        self.question = extraction.adapter_question(groups)
+        super().__init__(self.question)
+
+    def facts(self) -> dict:
+        return {"policy": None, "coverage": {"complete": False, "recognized": 0, "skipped": [],
+                "unsupported": self.groups, "adapter_question": self.question, "diagnostics": [],
+                "source_total": 0, "extracted_total": 0, "excluded_total": 0, "included": [], "unowned": []},
+                "file_cycles": [], "component_cycles": [], "cycle_edges": [], "component_edges": [],
+                "single_layer": None, "boundaries": [], "submodules": []}
+
+
 def prepare(project_root: str | Path) -> tuple[Path, list[str]]:
     """Make the project ready without any human step: find its arch.yml, generate one
     (plus a baseline of existing problems) when the project has none, and keep an
@@ -134,17 +150,28 @@ def prepare(project_root: str | Path) -> tuple[Path, list[str]]:
     path = root / _config.CONFIG_NAME
     if not path.is_file():
         if not ports.repository().is_project_root(root):
+            # Do not recursively inventory an arbitrary parent (especially HOME).
+            if root != Path.home() and root.parent != root:
+                try:
+                    paths = sorted(f.name for f in root.iterdir() if f.is_file() and not f.name.startswith("."))
+                    if groups := extraction.unsupported(root, paths=paths):
+                        raise NoAdapter(root, groups)
+                except OSError:
+                    pass
             raise ServiceError(f"{root} has no {_config.CONFIG_NAME} and is not a project root (no git "
                                "work tree top or build file); pass the project's top directory")
         files = source_files(root)
         subs = [str(root / s) for s in ports.repository().submodules(root)]
         data = autoconfig.generate(files) if files else None
         if not data or not data["components"]:
+            if not files and (groups := extraction.unsupported(root)):
+                raise NoAdapter(root, groups)
             hint = (" Its code is in git submodules, which are separate projects; pass one as project_root: "
                     + ", ".join(subs)) if subs else ""
             raise ServiceError(f"no source files to check under {root} (outside test, vendor, tool and docs "
                                f"folders), so no {_config.CONFIG_NAME} was created.{hint}"
-                               + (" " + " ".join(notes) if notes else ""))
+                               + (" " + " ".join(notes) if notes else "")
+                               + " " + extraction.adapter_question(extraction.unsupported(root)))
         created_elsewhere = False
         with config_lock(root):
             created_elsewhere = (root / _config.CONFIG_NAME).is_file()  # another call won the race
@@ -155,7 +182,7 @@ def prepare(project_root: str | Path) -> tuple[Path, list[str]]:
         if created_elsewhere:
             return prepare(project_root)  # lock released: use the file the other call wrote
         if subs:
-            notes.append("git submodules are separate projects and are not checked here; pass a submodule's "
+            notes.append("git submodules have independent policies; for full checks pass a submodule's "
                          "path as project_root to check it: " + ", ".join(subs))
         notes.append(f"created {_config.CONFIG_NAME} with inferred layers and a baseline of {entries} existing "
                      "problems in committed files (problems in uncommitted files stay reported). Layer rules are warnings until the layout is confirmed: review the components "

@@ -9,16 +9,25 @@ from cleararch.domain import rules
 
 from . import ServiceError, extraction, ports
 from . import config as _config
-from .project import inputs, load, prepare, relative, root_path
+from .project import NoAdapter, inputs, load, prepare, relative, root_path
 
 
 def can_depend(project_root: str | Path, src: str, targets: Iterable[str]) -> dict:
     """Judge each target as it would be written in ``src``: a project path, an import or
     include specifier (resolved by the language plugin, including aliases and include
     directories), or a library name. Problems with one target never fail the whole call."""
-    root, notes = prepare(project_root)
-    cfg = load(root)
+    try:
+        root, notes = prepare(project_root)
+    except NoAdapter as gap:
+        root, notes = gap.root, []
     src = relative(root, inputs(project_root, root, [src])[0])
+    host = ports.plugins()
+    if host.source_language(root, src) and not any(p.handles(src) for p in host.discover(root=root).values()):
+        groups = extraction.unsupported(root, paths=[src])
+        return {"from": src, "notes": [*notes, extraction.adapter_question(groups)], "results": [
+            {"target": t, "allowed": None, "reason": "not checked: no language adapter",
+             "fix": "Continue without waiting for an adapter."} for t in targets]}
+    cfg = load(root)
     # TST-01 only forbids production code depending on tests: test code may depend on
     # anything inside the project, but targets are still resolved and validated.
     test_src = cfg.is_test(src)
@@ -64,6 +73,11 @@ def _unclassified(cfg: _config.Config, src: str, res: dict) -> dict:
         if not f:
             continue
         c = cfg.component_of(f)
+        if not cfg.is_test(f) and (cfg.is_ignored(f) or c is None):
+            reason = "excluded by arch.yml" if cfg.is_ignored(f) else "outside the registered components"
+            return {**res, "allowed": False, "rule": None,
+                    "reason": f"{what} {f} is {reason}; the dependency cannot be verified",
+                    "fix": "Check the owning project and review the boundary before importing."}
         if c is not None and c.layer == _config.UNCLASSIFIED and not cfg.is_test(f):
             msg = f"{what} {f} is in component {c.name}, which has no layer"
             fix = f"Set the layer of {c.name} with arch_layout (or mark it as test code) first."

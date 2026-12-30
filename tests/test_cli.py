@@ -34,6 +34,16 @@ class CliTest(ProjectCase):
             os.chdir(cwd)
         return code, out.getvalue(), err.getvalue()
 
+    def test_missing_adapter_is_advisory(self):
+        self.root = self.root / "rust"
+        write(self.root, "src/main.rs", "fn main() {}")
+        git(self.root, "init", "-q")
+        for args in (("check",), ("context",), ("can-depend", "src/main.rs", "std")):
+            code, text, err = self.run_cli(*args)
+            self.assertEqual(code, 0, err)
+            self.assertIn("Rust", text)
+            self.assertIn("No reply means no adapter", text)
+
     def test_maintenance_dispatch_and_exit_codes(self):
         from unittest.mock import patch
         from cleararch.integrations import install, updates
@@ -240,6 +250,8 @@ class HookTest(ProjectCase):
         self.assertIn("recheck", first)
         self.assertIn("ask the user", first)
         self.assertIn("without waiting", first)
+        self.assertIn("By default, track `arch.yml` and `.cleararch/` in Git", first)
+        self.assertIn(".cleararch/arch.lock", first)
         self.assertIn("`entities` -> `usecases`", first)
         self.assertIn("up to date", setup.write_agents_md(self.root))
         write(self.root, "arch.yml", ARCH_YML.replace("[entities, usecases, adapters, main]",

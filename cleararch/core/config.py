@@ -62,6 +62,9 @@ class Config:
     auto: bool = False        # maintained by cleararch (components follow the source tree)
     confirmed: bool = True    # false: layers are inferred, layer rules are warnings
 
+    # Per-check exception to generated directory filters, never serialized.
+    included_sources: frozenset[str] = frozenset()
+
     def ranked(self, layer: str) -> bool:
         return layer != UNCLASSIFIED
 
@@ -87,7 +90,7 @@ class Config:
         return next((c for c in self.components if c.name == name), None)
 
     def is_ignored(self, file: str) -> bool:
-        return file.startswith(".cleararch/plugins/") or matches_ignore(file, self.ignore)
+        return file.startswith(".cleararch/plugins/") or (file not in self.included_sources and matches_ignore(file, self.ignore))
 
     def exception_for(self, rule: str, file: str, today: _dt.date) -> Exception_ | None:
         for e in self.exceptions:

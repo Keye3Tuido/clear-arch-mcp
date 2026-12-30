@@ -44,8 +44,8 @@ KEYWORDS = {
 SKIP_ROOTS = {"third_party", "thirdparty", "3rdparty", "vendor",
               "vendors", "external", "externals", "deps", "dependencies", "node_modules", "build", "builds",
               "dist", "out", "target", "bin", "obj", "generated", "gen", "docs", "doc", "examples", "example",
-              "samples", "sample", "tools", "scripts", "ref", "benchmarks", "bench"}
-PROJECT_MARKERS = ("CMakeLists.txt", "package.json", "pyproject.toml", "setup.py", "setup.cfg", "pom.xml",
+              "samples", "sample", "tools", "ref", "benchmarks", "bench"}
+PROJECT_MARKERS = ("Package.swift", "CMakeLists.txt", "package.json", "pyproject.toml", "setup.py", "setup.cfg", "pom.xml",
                    "build.gradle", "build.gradle.kts", "go.mod", "Cargo.toml", "Makefile", "meson.build")
 DEFAULT_FORBIDDEN = ["windows.h", "sqlite3*", "cocos2d*", "qt*", "sdl*", "gl/*", "vulkan/*",
                      "react*", "vue", "express", "@nestjs/*", "typeorm", "prisma", "@prisma/*",

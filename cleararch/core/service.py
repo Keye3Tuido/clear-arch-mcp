@@ -24,7 +24,7 @@ from .catalog import (
 from .graph import Graph
 from .preflight import can_depend as can_depend
 from .project import (
-    _log_layout as _log_layout, config_lock as _ConfigLock, find_root, inputs,
+    NoAdapter, _log_layout as _log_layout, config_lock as _ConfigLock, find_root, inputs,
     layout as layout, load as _load, prepare, rebaseline_safely as rebaseline_safely,
     record_hashes, relative, root_path, source_files, read_state, write_baseline as write_baseline,
 )
@@ -33,11 +33,20 @@ from .project import (
 # ---------------------------------------------------------------- arch_context
 
 def context(project_root: str | Path, paths: Iterable[str] = ()) -> dict:
-    root, notes = prepare(project_root)
+    try:
+        root, notes = prepare(project_root)
+    except NoAdapter as gap:
+        return {"root": str(gap.root), "architecture": gap.facts(), "notes": [],
+                "hint": "No supported sources. Continue normally without setting up a layout."}
     cfg = _load(root)
     paths = [relative(root, p) for p in inputs(project_root, root, paths)]
+    try:
+        architecture = _project_standard.preview(root, cfg, set(paths) | set(_dirty(root)))
+    except (ports.PluginError, ServiceError, OSError, ValueError) as exc:
+        notes.append(f"Dependency analysis unavailable: {exc}")
+        architecture = None
     if not paths:
-        return {"root": str(root), "notes": notes, "confirmed": cfg.confirmed, "layers": cfg.layers,
+        return {"architecture": architecture, "root": str(root), "notes": notes, "confirmed": cfg.confirmed, "layers": cfg.layers,
                 "components": [{"name": c.name, "layer": c.layer, "path": c.path,
                                 "public": list(c.public)} for c in cfg.components],
                 "hint": "Only outer layers may depend on inner ones. Layers, innermost first: "
@@ -45,10 +54,10 @@ def context(project_root: str | Path, paths: Iterable[str] = ()) -> dict:
     out = []
     for p in paths:
         c = cfg.component_of(p)
-        if c is None:
-            out.append({"path": p, "unregistered": True,
+        if c is None or cfg.is_ignored(p):
+            out.append({"path": p, "unregistered": c is None,
                         "ignored": cfg.is_ignored(p),
-                        "hint": ("This path is ignored by arch.yml; no rules apply to it." if cfg.is_ignored(p) else
+                        "hint": ("Excluded by arch.yml. Selected sources under automatic exclusions still receive scoped checks." if cfg.is_ignored(p) else
                                  ("Not inside any component yet. Once it holds a source file, cleararch registers "
                                   "its directory; set that component's layer with arch_layout (STR-04)."
                                   if cfg.auto else
@@ -65,7 +74,7 @@ def context(project_root: str | Path, paths: Iterable[str] = ()) -> dict:
                                                if o.name != c.name and o.layer in allowed_layers),
             "forbidden_libraries": cfg.forbidden.get(c.layer, []),
         })
-    return {"root": str(root), "notes": notes, "confirmed": cfg.confirmed, "paths": out}
+    return {"architecture": architecture, "root": str(root), "notes": notes, "confirmed": cfg.confirmed, "paths": out}
 
 
 # ---------------------------------------------------------------- arch_check
@@ -83,6 +92,8 @@ def _scope_files(root: Path, scope: Scope, base: str, files: Iterable[str]) -> l
                 if (root / rel).is_dir():  # a directory: every source file under it
                     prefix = "" if rel in (".", "") else rel.rstrip("/") + "/"
                     out |= {x for x in source_files(root) if x.startswith(prefix)}
+                    out |= {s for s in ports.repository().submodules(root)
+                            if s.startswith(prefix) or rel == s or rel.startswith(s + "/")}
                 else:
                     out.add(rel)
             return sorted(out)
@@ -99,11 +110,16 @@ def check(project_root: str | Path, scope: Scope = "changed", base: str = "HEAD"
     unknown = include.difference(get_args(Include))
     if unknown:
         raise ServiceError(f"unknown include values: {', '.join(sorted(unknown))}")
-    if scope == "staged":
-        root = find_root(project_root)
-        if ports.repository().in_work_tree(root):
-            return _check_staged(root, include, use_baseline, today, routine=routine)
-    root, prep_notes = prepare(project_root)
+    try:
+        if scope == "staged":
+            root = find_root(project_root)
+            if ports.repository().in_work_tree(root):
+                return _check_staged(root, include, use_baseline, today, routine=routine)
+        root, prep_notes = prepare(project_root)
+    except NoAdapter as gap:
+        return {"architecture": gap.facts(), "scope": scope, "files_checked": 0, "blocking": [],
+                "warnings": [], "baseline_hits": 0, "self_review": [], "metrics": None,
+                "notes": ["No supported sources. No layout or baseline created."], "standard": None}
     files = inputs(project_root, root, files)
     if scope == "staged" or (scope == "changed" and not ports.repository().in_work_tree(root)):
         prep_notes = [*prep_notes, f"{root} is not a git work tree, so the whole project was checked"]
@@ -156,6 +172,7 @@ def _check_tree(root: Path, tree: Path, scope: str, selected: list[str] | None, 
     commits = ports.vcs().commits(root, cfg.volatility_days)
     dirty = (selected or []) if scope in ("changed", "staged") else _dirty(root)
     # A hand-edited layout can change any result. An auto-layout refresh alone cannot.
+    cfg = _project_standard.include_edits(cfg, selected or dirty)
     config_changed = selected is not None and _config.CONFIG_NAME in selected and not cfg.auto
     only = None if config_changed else selected
     needs_full = only is None or bool(include & {"cycles", "metrics"})
@@ -171,18 +188,26 @@ def _check_tree(root: Path, tree: Path, scope: str, selected: list[str] | None, 
                          today, history=root, changed=None if only is None else set(only),
                          commits=commits, dirty=dirty, snapshot=snapshot,
                          routine=routine, refresh_adr=refresh_adr)
+    architecture = standard.pop("architecture")
+    architecture["policy"]["meets_standard"] = standard["meets_standard"]
     notes = list(dict.fromkeys([*notes, *standard["analysis_notes"]]))
     metrics_out = snapshot.payload() if snapshot is not None else None
     if only == []:
-        return {"scope": scope, "files_checked": 0, "blocking": [], "warnings": [],
+        return {"architecture": architecture, "scope": scope, "files_checked": 0, "blocking": [], "warnings": [],
                 "baseline_hits": 0, "self_review": [], "metrics": metrics_out,
                 "notes": notes, "standard": standard}
 
     assert graph is not None and extra is not None
     findings = scoped(tree, cfg, graph, extra, only, cycles="cycles" in include, today=today,
                       use_baseline=use_baseline, metrics=snapshot.alerts if snapshot else [])
+    for item in architecture["coverage"]["skipped"]:
+        findings["warnings"].append({
+            "rule": "COVERAGE", "severity": "warning", "file": item["file"], "line": 0,
+            "component": "", "subject": item["reason"], "message": "Source outside policy checks: " + item["reason"],
+            "fix": "Verify the exclusion and language settings before relying on this result."})
     touched_source = only is None or any(not f.endswith(".yml") for f in (only or []))
     return {
+        "architecture": architecture,
         "scope": scope,
         "files_checked": len(graph.files) if only is None else len(set(only) & graph.files),
         **findings,

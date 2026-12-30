@@ -352,6 +352,30 @@ class InstallTest(HomeCase):
                            capture_output=True, text=True, env=env)
         self.assertTrue(json.loads(r.stdout)["running_from_install"], r.stdout + r.stderr)
 
+    def test_active_update_only_refreshes_registered_stock_guidance(self):
+        old = self.home / "versions/0.9.1/cleararch/templates/global-guidance.md"
+        old.parent.mkdir(parents=True)
+        old.write_text(clients.BEGIN + "\nold\n" + clients.END)
+        updates.set_current(self.home, cleararch.__version__)
+        client = clients.by_key("codex")
+        clients.register(client, sys.executable, [str(self.home / install.LAUNCHER), "mcp"])
+        path = client.guidance()
+        path.write_text("before\n" + old.read_text() + "\nafter")
+        self.assertEqual(updates.sync_guidance(), [])  # source checkout
+        with mock.patch.object(updates, "installed_root", return_value=self.home):
+            self.assertTrue(updates.sync_guidance())
+            self.assertIn("arch_check.user_report", path.read_text())
+            self.assertTrue(path.read_text().startswith("before\n"))
+            self.assertTrue(path.read_text().endswith("\nafter"))
+            for override in ("opted out", old.read_text().replace("old", "custom")):
+                path.write_text(override)
+                self.assertEqual(updates.sync_guidance(), [])
+                self.assertEqual(path.read_text(), override)
+            path.write_text(old.read_text())
+            client.config().unlink()
+            self.assertEqual(updates.sync_guidance(), [])
+            self.assertEqual(path.read_text(), old.read_text())
+
     def test_guidance_written_once_and_removed(self):
         (self.user / ".codex").mkdir()
         (self.user / ".codex" / "AGENTS.md").write_text("# Mine\n\nKeep.\n")
@@ -365,6 +389,10 @@ class InstallTest(HomeCase):
         self.assertIn("recheck", text)
         self.assertIn("ask the user", text)
         self.assertIn("without waiting", text)
+        self.assertIn("arch_check.user_report", text)
+        self.assertIn("Never delete or revert", text)
+        self.assertIn("By default, track `arch.yml` and `.cleararch/` in Git", text)
+        self.assertIn(".cleararch/arch.lock", text)
         (self.user / ".kiro").mkdir()
         with mock.patch.object(install, "prepare_python", return_value=sys.executable):
             install.install(self.home)

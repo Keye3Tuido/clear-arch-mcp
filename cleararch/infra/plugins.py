@@ -23,6 +23,7 @@ from cleararch.core.ports import PluginError, Resolution
 from cleararch.core.yamlsubset import YamlError, loads
 from cleararch.domain.model import Violation
 
+from . import storage
 from .plugin_paths import (BUNDLED, PLUGIN_PATH_ENV as PLUGIN_PATH_ENV,
                            project_notes as project_notes, search_path as search_path)
 
@@ -113,6 +114,35 @@ def discover(paths: list[Path] | None = None, *, root: Path | None = None) -> di
             plugin = load_plugin(d)
             found.setdefault(plugin.name, plugin)  # earlier search path entries win
     return found
+
+
+# Recognize source families conservatively. Unknown file types, data and docs are
+# not evidence of a missing adapter. Installed plugins always take precedence.
+_SOURCE_LANGUAGES = {
+    ".py": "Python", ".pyi": "Python", ".java": "Java", ".cpp": "C++", ".c": "C",
+    ".h": "C / C++", ".hpp": "C++", ".mm": "Objective-C++", ".cc": "C++",
+    ".js": "JavaScript", ".ts": "TypeScript", ".jsx": "JavaScript", ".tsx": "TypeScript",
+    ".go": "Go", ".rs": "Rust", ".kt": "Kotlin", ".kts": "Kotlin", ".cs": "C#",
+    ".fs": "F#", ".fsx": "F#", ".vb": "Visual Basic", ".scala": "Scala", ".groovy": "Groovy",
+    ".m": "Objective-C / MATLAB", ".swift": "Swift", ".dart": "Dart", ".lua": "Lua",
+    ".rb": "Ruby", ".php": "PHP", ".pl": "Perl", ".r": "R", ".jl": "Julia",
+    ".sh": "Shell", ".bash": "Shell", ".zsh": "Shell", ".ps1": "PowerShell",
+    ".zig": "Zig", ".hs": "Haskell", ".clj": "Clojure", ".ex": "Elixir", ".exs": "Elixir",
+    ".erl": "Erlang", ".vue": "Vue", ".svelte": "Svelte", ".gd": "GDScript",
+    ".sol": "Solidity", ".sql": "SQL", ".d": "D", ".nim": "Nim", ".cr": "Crystal",
+    ".f90": "Fortran", ".f95": "Fortran", ".pas": "Pascal", ".ml": "OCaml",
+}
+
+
+def source_language(root: Path, path: str) -> str | None:
+    """Name a missing adapter only for recognized source types."""
+    suffix = PurePosixPath(path).suffix.lower()
+    if suffix == ".m":
+        content = storage.source(root, Path(path), 256 * 1024)
+        if any(line.lstrip().startswith((b"#import ", b"@interface ", b"@implementation "))
+               for line in content.splitlines()):
+            return "Objective-C"
+    return _SOURCE_LANGUAGES.get(suffix)
 
 
 def select(available: dict[str, Plugin], root: Path, languages: list[str], files: list[str]) -> list[Plugin]:

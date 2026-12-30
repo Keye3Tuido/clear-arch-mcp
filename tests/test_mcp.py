@@ -180,6 +180,16 @@ class McpProtocolTest(ProjectCase):
                 self.assertFalse(t.annotations.destructive_hint)
                 self.assertTrue(t.description)
 
+    def test_facts_survive_compact_protocol_and_baseline(self):
+        write(self.root, "src/core/entities/order.toy", "use src/web/controller.toy\n")
+        service.write_baseline(self.root)
+        for tool in ("arch_context", "arch_check"):
+            r = self.call(lambda c: c.call_tool(tool, {"project_root": str(self.root)}))
+            facts = r.structured_content["architecture"]
+            self.assertEqual(facts["policy"]["debt"], 1)
+            self.assertIn("1 baseline", r.content[0].text)
+            self.assertIn("order-entities", facts["component_cycles"][0])
+
     def test_check_structured_and_text(self):
         write(self.root, "src/core/entities/order.toy", "class Order\nuse src/web/controller.toy\n")
         r = self.call(lambda c: c.call_tool("arch_check", {"project_root": str(self.root)}))
@@ -310,6 +320,54 @@ class McpProtocolTest(ProjectCase):
                 self.assertEqual([r["line"] for r in rows if r["rule"] == "CUSTOM"], list(range(1, 23)))
                 for v in warnings:
                     self.assertIn(f"{path}:{v.line} {v.message}", result.content[0].text)
+
+    def test_no_adapter_is_not_a_tool_error_or_approval(self):
+        child = self.root / "ruby"
+        write(child, "lib/demo.rb", "puts :hi")
+        git(child, "init", "-q")
+        for name, args in (("arch_context", {"query": "demo"}), ("arch_check", {}),
+                           ("arch_can_depend", {"source": "lib/demo.rb", "targets": ["json"]})):
+            response = self.call(lambda c: c.call_tool(name, {"project_root": str(child), **args}))
+            self.assertFalse(response.is_error)
+            self.assertIn("Ruby", response.content[0].text)
+            self.assertIn("No reply means no adapter", response.content[0].text)
+            data = response.structured_content
+            if name == "arch_check":
+                self.assertIsNone(data["passed"])
+                self.assertEqual(data["blocking"], [])
+            if name == "arch_can_depend":
+                self.assertIsNone(data["results"][0]["allowed"])
+        self.assertFalse((child / "arch.yml").exists())
+
+    def test_unsupported_adapter_question_is_visible_in_context_and_check(self):
+        write(self.root, "client/App.kt", "class App")
+        for tool in ("arch_context", "arch_check"):
+            result = self.call(lambda c: c.call_tool(tool, {"project_root": str(self.root)}))
+            self.assertFalse(result.is_error)
+            coverage = result.structured_content["architecture"]["coverage"]
+            self.assertEqual(coverage["unsupported"][0]["examples"], ["client/App.kt"])
+            self.assertIn("Kotlin", coverage["adapter_question"])
+            self.assertIn(coverage["adapter_question"], result.content[0].text)
+            if tool == "arch_check":
+                self.assertIn("create adapters", result.structured_content["user_report"])
+                self.assertNotIn("toy", coverage["adapter_question"])
+
+    def test_large_result_keeps_exact_counts_and_bounded_evidence(self):
+        from unittest.mock import patch
+        path = "src/core/entities/order.toy"
+        rows = [Violation("CUSTOM", path, n, "item", "a" * 250, severity="warning") for n in range(1, 501)]
+        with patch.object(service.ports.plugins(), "checks", return_value=rows):
+            result = self.call(lambda c: c.call_tool("arch_check", {"project_root": str(self.root)}))
+            data = result.structured_content
+            self.assertIn("CUSTOM × 500", data["user_report"])
+            self.assertIn(data["user_report"], result.content[0].text)
+            self.assertGreaterEqual(data["detail_totals"]["$.standard.findings"], 500)
+            self.assertLess(len(data["standard"]["findings"]), 500)
+            self.assertLess(len(result.content[0].text), 10000)
+            full = self.call(lambda c: c.call_tool("arch_check", {
+                "project_root": str(self.root), "full_assessment": True, "refresh_adr": False}))
+            self.assertEqual(len([v for v in full.structured_content["standard"]["findings"]
+                                  if v["rule"] == "CUSTOM"]), 500)
 
     def test_preflight_fallback_reaches_mcp_text_and_data(self):
         from unittest.mock import patch

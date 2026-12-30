@@ -7,8 +7,25 @@ from pathlib import Path
 
 from cleararch.domain import rules
 
-from . import assess, autoconfig, compliance, config, extraction, measurements, ports
+from . import assess, autoconfig, baseline, compliance, config, configstore, extraction, measurements, observations, ports
 from .graph import Graph
+
+
+def include_edits(cfg: config.Config, paths) -> config.Config:
+    """Run actual policy checks on selected sources under auto-detected exclusions."""
+    if not cfg.auto or not cfg.ignore:
+        return cfg
+    candidates = [p for p in paths if cfg.is_ignored(p)]
+    if not candidates:
+        return cfg
+    _, generated = autoconfig.infer(candidates)
+    # Earlier auto layouts excluded top-level scripts. Honour their stored
+    # filter for discovery, but still check the individual edited scripts.
+    generated.extend(p for p in cfg.ignore if p.lower() == "scripts/**")
+    explicit = set(cfg.ignore) - set(generated)
+    included = frozenset(p for p in candidates if config.matches_ignore(p, generated)
+                         and not config.matches_ignore(p, explicit))
+    return dataclasses.replace(cfg, included_sources=included)
 
 
 def _policy(cfg: config.Config, sources: list[str]) -> tuple[config.Config, list[str]]:
@@ -47,6 +64,46 @@ def _policy(cfg: config.Config, sources: list[str]) -> tuple[config.Config, list
     strict = dataclasses.replace(cfg, confirmed=True, severity=severity, ignore=sorted(allowed_ignore),
                                  exceptions=[], layers=canonical, forbidden=forbidden)
     return strict, weakened
+
+
+def _counts(found, accepted: set[str]) -> dict:
+    blockers = [v for v in found if v.severity == "blocking"]
+    return {"blocking_total": len(blockers), "debt": sum(v.key in accepted for v in blockers)}
+
+
+def preview(root: Path, cfg: config.Config | None = None, selected: set[str] | None = None) -> dict:
+    """Snapshot source evidence and rule counts without updating another project's state."""
+    sources = extraction.sources(root)
+    if cfg is None and not (root / config.CONFIG_NAME).is_file():
+        if not sources:
+            return {"reason": "no recognized sources in checkout. " +
+                        extraction.adapter_question(extraction.unsupported(root))}
+        # No layout: raw file dependencies only, never invent a layer assignment.
+        empty = config.Config(root, [], [])
+        graph = extraction.dependencies(root, empty, sources)
+        return {"policy": None, **observations.inspect(root, empty, graph, sources, None)}
+    layout = cfg or configstore.load(root)
+    if cfg is None:
+        try:
+            selected = set(ports.worktree().changed(root, "HEAD"))
+        except ports.VcsError:
+            selected = None
+    layout = include_edits(layout, selected or ())
+    strict, _ = _policy(layout, sources)
+    graph, extra = extraction.build(root, strict, None)
+    found = rules.evaluate(strict, graph, cycles=True, extra=extra)
+    if cfg is None:
+        facts = observations.inspect(root, layout, graph, sources, selected)
+    else:
+        facts = observations.observe(root, layout, graph, sources, selected, root, preview)
+    try:
+        accepted = baseline.load(root)
+    except ValueError as exc:
+        facts["coverage"]["diagnostics"].append(str(exc))
+        facts["coverage"]["complete"] = False
+        accepted = set()
+    facts["policy"] = {**_counts(found, accepted), "confirmed": layout.confirmed}
+    return facts
 
 
 def _check_layer_names(rep: dict, cfg: config.Config, strict: config.Config, graph: Graph,
@@ -94,6 +151,7 @@ def evaluate(root: Path, cfg: config.Config, graph: Graph | None, extra: list | 
              snapshot: measurements.Snapshot | None = None) -> dict:
     """Reuse the graph only for matching source sets, and plugin results only for matching policies."""
     strict, weakened = _policy(cfg, sources)
+    policy_graph = graph
     if graph is None or extra is None or strict.ignore != cfg.ignore:
         graph, extra = build_graph(root, strict, None)
         snapshot = None  # A different source set can change both fan-in and co-change evidence.
@@ -130,6 +188,16 @@ def evaluate(root: Path, cfg: config.Config, graph: Graph | None, extra: list | 
 
     rep = compliance.report(root, cfg, found, state, sources, strict.ignore, hides, waived,
                              history or root)
+    # Preserve explicitly included sources even when strict policy restores an inferred exclusion.
+    observed = graph
+    if policy_graph is not None and policy_graph.files - graph.files:
+        observed = Graph()
+        observed.merge(graph)
+        observed.merge(policy_graph)
+    facts = observations.observe(root, cfg, observed, sources, changed, history or root, preview, dirty)
+    facts["policy"] = {k: rep[k] for k in ("blocking_total", "debt")}
+    facts["policy"]["confirmed"] = cfg.confirmed
+    rep["architecture"] = facts
     _check_layer_names(rep, cfg, strict, graph, extra, found, today, history or root)
     if weakened:
         rep["weakened_settings"] = weakened

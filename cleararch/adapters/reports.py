@@ -63,3 +63,27 @@ def record_decisions(root: str | Path, items: Iterable[dict]) -> tuple[dict, str
     data = service.record_decisions(root, items, "agent")
     rules = ", ".join(e["rule"] for e in data["recorded_all"])
     return data, f"recorded {rules}; {data['next_step']}"
+
+
+def for_mcp(fn, data: dict, text: str, *, compact: bool) -> tuple[dict, str]:
+    """Put actionable facts before long evidence lists for conversational clients."""
+    if fn in (context, check):
+        summary = output.delivery_summary(data)
+        if fn is context or compact:
+            data, text = output.bounded_report(data, text)
+        keep = ("Keep arch.yml and .cleararch/ (including new baseline and state) in the workspace. "
+                "These are persistent project records, not temporary output. Respect explicit opt-outs.")
+        if data.get("architecture") and data["architecture"].get("policy") is None:
+            keep = "No supported sources. Continue the development task without waiting."
+        if fn is check:
+            data["user_report"] = summary
+            lines = text.splitlines()
+            index = 1 + len(data["blocking"]) if lines and lines[0].startswith("FAILED:") else 0
+            lines.insert(index, "Include these facts in your final answer, translated for the user. Preserve exact "
+                         "counts, rule IDs, coverage limits and submodule results even on pass:\n" + summary + "\n" + keep)
+            text = "\n".join(lines)
+        else:
+            text = keep + "\n" + summary + "\n" + text
+    elif fn is layout:
+        text += "\nRun arch_check again after changing the layout. Keep the updated project records."
+    return data, text

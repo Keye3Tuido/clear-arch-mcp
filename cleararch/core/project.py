@@ -217,15 +217,60 @@ def layout(project_root: str | Path, updates: Iterable[dict] = (), confirm: bool
         return _layout_locked(root, notes, updates, confirm, list(tests))
 
 
+def _review_flat_layout(root: Path, data: dict, updates: list[dict]) -> list[str]:
+    """Check the proposed layout before any write, including confirmation in a later call."""
+    if len(data["components"]) < 2:
+        return []
+    cfg = _config.parse(loads_yaml(autoconfig.dump(data)), root)
+    assigned = {c.layer for c in cfg.components if c.layer != autoconfig.UNCLASSIFIED}
+    if not assigned:
+        return []
+    graph, _ = build_graph(root, cfg, None)
+    connected = set()
+    for dep in graph.deps:
+        if cfg.is_test(dep.src) or cfg.is_test(dep.dst) or dep.dst not in graph.files:
+            continue
+        a, b = cfg.component_of(dep.src), cfg.component_of(dep.dst)
+        if a and b and a.name != b.name and cfg.ranked(a.layer) and cfg.ranked(b.layer):
+            connected.update((a.name, b.name))
+    if len({c.layer for c in cfg.components if c.name in connected}) != 1:
+        return []
+    evidence = {u["component"]: u for u in updates}
+    reviewed = []
+    for name in sorted(connected):
+        entry = evidence.get(name, {})
+        src = entry.get("source") or ""
+        reason = (entry.get("reason") or "").strip()
+        if (not reason or src not in graph.files or cfg.is_test(src)
+                or cfg.component_of(src) != cfg.by_name(name)):
+            raise ServiceError(
+                f"Single-layer evidence missing for {name}. Layer order would check no component edges. "
+                "Keep the layout pending and continue development. Review layout_evidence and source roles. "
+                "For a deliberate single layer, supply source (owned file) and reason for each connected "
+                "component in updates. Do not invent a layer to clear findings.")
+        reviewed.append(f"single-layer evidence for {name} at {src}: {reason}")
+    return reviewed
+
+
 def _layout_locked(root: Path, notes: list[str], updates: list[dict], confirm: bool,
                    tests: list[str]) -> dict:
     data = configstore.load_data(root)
     if not data.get("auto"):
         raise ServiceError("arch.yml is maintained by hand (auto is not true); a person edits it")
+    changed = []
+    # Old auto layouts filtered scripts. Restore them only on explicit ownership review.
+    ignored = data.get("ignore") or []
+    if "scripts/**" in ignored and any(u.get("component") == "scripts" and u.get("layer") for u in updates):
+        data["ignore"] = [pattern for pattern in ignored if pattern != "scripts/**"]
+        if not data["ignore"]:
+            data.pop("ignore")
+        data, added = autoconfig.refresh(data, source_files(root))
+        if not any(c.get("name") == "scripts" and c.get("path") == "scripts" for c in data["components"]):
+            raise ServiceError("no scripts component to restore")
+        changed.extend(["removed legacy scripts/** filter", *added])
     comps = {c.get("name"): c for c in data.get("components") or [] if isinstance(c, dict)}
     original_layer = {n: c.get("layer") for n, c in comps.items()}
     layers = list(data.get("layers") or [])
-    changed = []
     for u in updates:
         name = u.get("component")
         if name not in comps:
@@ -288,6 +333,8 @@ def _layout_locked(root: Path, notes: list[str], updates: list[dict], confirm: b
             raise ServiceError("this layout change would hide problems in files that are not committed: "
                                + "; ".join(hidden) + ". Fix the code, or ask a person for an exception "
                                "with arch_request_exception.")
+    if confirm or (data.get("confirmed") and any(u.get("layer") for u in updates)):
+        changed.extend(_review_flat_layout(root, data, updates))
     if confirm:
         data["confirmed"] = True
         changed.append("layout confirmed: layer rules now block")

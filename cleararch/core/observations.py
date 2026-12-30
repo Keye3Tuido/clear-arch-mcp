@@ -51,6 +51,22 @@ def _topology(cfg: config.Config, graph: Graph, focus: set[str]) -> dict:
     }
 
 
+def _profiles(cfg: config.Config, graph: Graph, focus: set[str], edges: list[dict]) -> list[dict]:
+    """Small, reproducible evidence from the existing graph, including isolated components."""
+    rows = {c.name: {"component": c.name, "layer": c.layer, "files": 0, "examples": [],
+                     "imports": [], "imported_by": []} for c in cfg.components}
+    for path in sorted(graph.files, key=lambda f: (f not in focus, f)):
+        if not cfg.is_test(path) and (owner := cfg.component_of(path)):
+            row = rows[owner.name]
+            row["files"] += 1
+            if len(row["examples"]) < 2:
+                row["examples"].append(path)
+    for edge in edges:
+        rows[edge["from"]]["imports"].append(edge["to"])
+        rows[edge["to"]]["imported_by"].append(edge["from"])
+    return list(rows.values())
+
+
 def inspect(root: Path, cfg: config.Config, graph: Graph, sources: list[str],
             selected: set[str] | None) -> dict:
     known = set(sources)
@@ -73,9 +89,14 @@ def inspect(root: Path, cfg: config.Config, graph: Graph, sources: list[str],
     included = sorted(focus & cfg.included_sources & graph.files)
     unowned = [f for f in included if not cfg.component_of(f) and not cfg.is_test(f)]
     facts = _topology(cfg, graph, focus)
+    if not cfg.confirmed or facts["single_layer"] or any(c.layer == config.UNCLASSIFIED for c in cfg.components):
+        facts["layout_evidence"] = _profiles(cfg, graph, focus, facts["component_edges"])
     gaps = [edge for edge in facts["boundaries"] if edge["file"] in focus]
     unsupported = extraction.unsupported(root, selected)
-    incomplete = skipped or unowned or notes or gaps or any(g["in_scope"] for g in unsupported)
+    pending = any(not cfg.is_test(f) and (owner := cfg.component_of(f))
+                  and owner.layer == config.UNCLASSIFIED for f in focus) if facts.get("layout_evidence") else False
+    incomplete = (skipped or unowned or notes or gaps or pending or (focus and facts["single_layer"])
+                  or any(g["in_scope"] for g in unsupported))
     coverage = {"unsupported": unsupported, "adapter_question": extraction.adapter_question(unsupported),
                 "included": included, "unowned": unowned,
                 "recognized": len(focus), "skipped": skipped, "excluded_total": len(excluded),

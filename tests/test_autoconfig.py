@@ -670,6 +670,8 @@ class AutoProjectTest(AutoProjectCase):
 
     def test_relabel_during_review_meets_standard(self):
         (self.root / "src/domain/order.py").write_text("x = 1\n")
+        # Keep a real inward edge after relabelling. An isolated domain cannot verify order.
+        (self.root / "src/web/page.py").write_text("from domain import order\n")
         (self.root / "src/core").mkdir()
         (self.root / "src/core/c.py").write_text("from web import page\n")
         self.commit()

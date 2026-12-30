@@ -14,7 +14,7 @@ In every project you change, use the cleararch MCP tools; no setup is needed, cl
 - For existing, unrelated or uncertain blockers, architecture decisions or repeated failed fixes, explain the impact and options and ask the user to decide. Pause only the affected work.
 - Report each non-blocking risk to the user with location, possible impact and a suggestion, even on a pass. Group duplicates within the task. Continue without waiting and leave refactoring decisions to the user.
 - `arch_check` also assesses every rule. Judge its `review` items (each names the files it is about) and record all conclusions in one `arch_record_decision` call; a conclusion stays valid until those files change. Answer `checklist` questions in your summary without recording them.
-- If the layout is reported as not confirmed, review the inferred layers and fix or confirm them with `arch_layout`. cleararch does not guess test code from names: mark test directories with `arch_layout(tests=[...])`, and give every `unclassified` component a layer.
 - By default, track `arch.yml` and `.cleararch/` in Git, including archives, unless project policy says otherwise. Exclude `.cleararch/arch.lock`.
 - Do not edit `arch.yml` or `.cleararch/baseline.json` by hand; request waivers with `arch_request_exception`.
+- Review `layout_evidence` with source roles and imports before changing layers. Classify each component once. Do not guess layers or flatten them to clear findings. Leave uncertain roles pending and continue the task. Mark verified tests via `arch_layout(tests=[...])`.
 <!-- cleararch:end -->

@@ -28,6 +28,42 @@ components:
   - {{ name: B, path: right, layer: outer }}
 """)
 
+    def test_flat_layout_needs_source_evidence_and_never_silently_passes(self):
+        (self.root / "arch.yml").unlink()
+        write(self.root, "right/b.h", "int read_value();")
+        service.context(self.root)
+        before = (self.root / "arch.yml").read_bytes()
+        updates = [{"component": n, "layer": "frameworks"} for n in ("left", "right")]
+        with self.assertRaisesRegex(service.ServiceError, "evidence"):
+            service.layout(self.root, updates, confirm=True)
+        self.assertEqual(before, (self.root / "arch.yml").read_bytes())
+        for u, src in zip(updates, ["left/a.cpp", "right/b.h"]):
+            u.update(source=src, reason="device entry" if src.endswith("cpp") else "driver API")
+        updates[1]["source"] = "left/a.cpp"
+        with self.assertRaisesRegex(service.ServiceError, "evidence"):
+            service.layout(self.root, updates, confirm=True)
+        updates[1]["source"] = "right/b.h"
+        self.assertTrue(service.layout(self.root, updates, confirm=True)["confirmed"])
+        d = service.check(self.root, scope="full")
+        self.assertEqual(d["architecture"]["single_layer"], "frameworks")
+        self.assertFalse(d["architecture"]["coverage"]["complete"])
+        self.assertFalse(d["standard"]["meets_standard"])
+        self.assertIn("driver API", (self.root / ".cleararch/layout-log.jsonl").read_text())
+
+    def test_isolated_layer_does_not_verify_layer_order(self):
+        (self.root / "arch.yml").unlink()
+        write(self.root, "right/b.h", "int read_value();")
+        write(self.root, "third/c.cpp", "int isolated;")
+        service.context(self.root)
+        updates = [{"component": n, "layer": "frameworks"} for n in ("left", "right")]
+        updates.append({"component": "third", "layer": "entities"})
+        with self.assertRaisesRegex(service.ServiceError, "evidence"):
+            service.layout(self.root, updates, confirm=True)
+        for u, src in zip(updates, ("left/a.cpp", "right/b.h")):
+            u.update(source=src, reason="driver API")
+        service.layout(self.root, updates, confirm=True)
+        self.assertFalse(service.check(self.root, scope="full")["standard"]["meets_standard"])
+
     def test_inferred_test_header_is_not_a_verified_test_dependency(self):
         src = "left/a.cpp"
         write(self.root, src, '#include "engine.h"\n')
@@ -47,6 +83,17 @@ components:
               '[{"file":"left/a.cpp","arguments":["cc","-Itests/fakes"]}]')
         self.assertEqual(service.check(self.root, scope="full")["standard"]["by_rule"]["TST-01"], 1)
         self.assertFalse(service.can_depend(self.root, src, ["engine.h"])["results"][0]["allowed"])
+
+    def test_group_unclassified_by_owner_without_losing_file_details(self):
+        (self.root / "arch.yml").unlink()
+        for i in range(30):
+            write(self.root, f"left/item{i}.cpp", "int data;")
+        data, text = reports.check(self.root, scope="full", compact=True)
+        self.assertEqual(data["standard"]["by_rule"]["STR-04"], 32)
+        self.assertEqual(len([v for v in data["standard"]["findings"] if v["rule"] == "STR-04"]), 32)
+        self.assertIn("left (31 files)", text)
+        self.assertLess(text.count("which has no layer"), 4)
+        self.assertIn("right/b.h", text)
 
     def test_layer_changes_do_not_change_observed_graph(self):
         flat, text = reports.check(self.root, compact=True)
@@ -182,6 +229,27 @@ components:
             legacy = service.check(root)
             self.assertEqual(legacy["architecture"]["coverage"]["included"], ["scripts/task.py"])
             self.assertEqual(legacy["files_checked"], 1)
+
+    def test_restore_legacy_scripts_only_on_explicit_layer_update(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            git(root, "init", "-q")
+            write(root, "domain/item.py", "value = 1")
+            service.context(root)
+            with (root / "arch.yml").open("a") as f:
+                f.write("ignore: [scripts/**, private/**]\n")
+            write(root, "scripts/build.py", "import os")
+            git(root, "add", "-A")
+            git(root, "commit", "-qm", "legacy layout")
+            before = service.check(root, scope="full")
+            self.assertEqual(before["files_checked"], 1)
+            self.assertFalse(before["standard"]["meets_standard"])
+            service.layout(root, updates=[{"component": "scripts", "layer": "main"}])
+            after = service.check(root, scope="full")
+            self.assertEqual(after["files_checked"], 2)
+            cfg = service._load(root)
+            self.assertEqual(cfg.component_of("scripts/build.py").layer, "main")
+            self.assertTrue(cfg.is_ignored("private/x.py"))
 
     def test_static_plugin_paths_and_cached_resolution(self):
         root = self.root

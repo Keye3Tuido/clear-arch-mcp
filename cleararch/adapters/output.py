@@ -14,6 +14,21 @@ def violation_line(v: dict) -> str:
     return f"{v['rule']} {_loc(v)} {v['message']}.{fix}"
 
 
+def grouped_findings(findings):
+    """Group repetitive layout diagnostics for presentation only. Keep baseline status separate."""
+    groups = {}
+    for v in findings:
+        if v["rule"] != "STR-04" or v.get("subject") != "unclassified" or not v.get("component"):
+            yield v
+            continue
+        groups.setdefault((v["component"], v.get("baseline"), v["severity"]), []).append(v)
+    for (name, _, _), rows in groups.items():
+        if len(rows) == 1:
+            yield rows[0]
+        else:
+            yield {**rows[0], "message": f"{name} ({len(rows)} files) needs one layer review"}
+
+
 def _architecture(data: dict) -> list[str]:
     facts = data.get("architecture")
     if not facts:
@@ -60,6 +75,11 @@ def _architecture(data: dict) -> list[str]:
                 lines.append(prefix + f"observed {label} cycle group: " + ", ".join(members))
         for edge in item["cycle_edges"]:
             lines.append(prefix + f"{edge['kind']} {edge['file']}:{edge['line']} -> {edge['target']}")
+        for row in item.get("layout_evidence", ()):
+            if row["layer"] == "unclassified" or not (item.get("policy") or {}).get("confirmed"):
+                lines.append(prefix + f"Review {row['component']} ({row['files']} files): "
+                             f"{', '.join(row['examples'])}; imports {', '.join(row['imports']) or '-'}; "
+                             f"used by {', '.join(row['imported_by']) or '-'}")
         if item["single_layer"]:
             lines.append(prefix + f"All observed component edges are within {item['single_layer']}. "
                          "Layer order constrains none of them. Review the boundaries.")
@@ -127,7 +147,7 @@ def _alerts(result: dict) -> list[str]:
     standard = result.get("standard") or {}
     assessment = standard.get("assessment") or {}
     lines = []
-    for v in _project_findings(result):
+    for v in grouped_findings(_project_findings(result)):
         label = "baseline" if v["baseline"] else "project"
         if v.get("severity") == "warning":
             label += " warning"
@@ -223,15 +243,19 @@ def check(result: dict, fmt: str) -> str:
     standard = result.get("standard") or {}
     alerts = _alerts(result)
     lines = []
+    if (standard.get("assessment") or {}).get("adr_stale"):
+        lines.append("Saved architecture assessment differs from this check. Refresh with a full check (refresh_adr=true).")
+    if result["passed"] and standard.get("meets_standard") is False:
+        lines.append("Selected scope passed. Whole project standard NOT met.")
     if fmt == "agent":
         if result["blocking"]:
             lines.append(f"FAILED: {len(result['blocking'])} blocking, {len(result['warnings'])} warnings")
         elif not result["passed"]:
             lines.append("FAILED: project does not meet the required standard")
-        lines += [violation_line(v) for v in result["blocking"]]
+        lines += [violation_line(v) for v in grouped_findings(result["blocking"])]
         lines += ["warning: " + violation_line(v) for v in result["warnings"] if v["rule"] == "COVERAGE"]
         lines += _architecture(result)
-        lines += ["warning: " + violation_line(v) for v in result["warnings"] if v["rule"] != "COVERAGE"]
+        lines += ["warning: " + violation_line(v) for v in grouped_findings(result["warnings"]) if v["rule"] != "COVERAGE"]
         lines += [f"note: {n}" for n in result.get("notes", [])]
         a = (result.get("standard") or {}).get("assessment") or {}
         lines.extend(v for k, v in guidance.items() if k != "adapter")
@@ -255,7 +279,7 @@ def check(result: dict, fmt: str) -> str:
     for title, key in (("Blocking", "blocking"), ("Warnings", "warnings")):
         if result[key]:
             lines.append(f"{title} ({len(result[key])}):")
-            lines += ["  " + violation_line(v) for v in result[key]]
+            lines += ["  " + violation_line(v) for v in grouped_findings(result[key])]
     lines += alerts
     lines.extend(_review_lines(standard.get("assessment") or {}))
     for n in result.get("notes", []):
@@ -363,6 +387,15 @@ def delivery_summary(data: dict) -> str:
     for finding in standard.get("findings", []):
         key = finding["rule"]
         groups[key] = groups.get(key, 0) + 1
+    unclassified = {}
+    for v in standard.get("findings", []):
+        if v["rule"] == "STR-04" and v.get("subject") == "unclassified" and v.get("component"):
+            name = v["component"]
+            unclassified[name] = unclassified.get(name, 0) + 1
+    if unclassified:
+        top = sorted(unclassified.items(), key=lambda x: (-x[1], x[0]))[:5]
+        lines.append(f"STR-04: {sum(unclassified.values())} files need {len(unclassified)} component layer reviews "
+                     f"({', '.join(f'{k} ({n} files)' for k, n in top)}). Count each owner once.")
     if groups:
         lines.append("Project findings by rule: " + ", ".join(f"{k} × {v}" for k, v in sorted(groups.items())))
     alerts = [r["id"] for r in _alert_rules(standard.get("assessment") or {}) if r.get("review_state") != "reviewed"]

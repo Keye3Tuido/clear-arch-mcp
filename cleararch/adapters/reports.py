@@ -59,8 +59,8 @@ def request_exception(root: str | Path, rule: str, path: str, reason: str, expir
     return data, f"Request {data['id']} recorded. {data['next_step']}"
 
 
-def record_decisions(root: str | Path, items: Iterable[dict]) -> tuple[dict, str]:
-    data = service.record_decisions(root, items, "agent")
+def record_decisions(root: str | Path, items: Iterable[dict], *, full_project: bool = False) -> tuple[dict, str]:
+    data = service.record_decisions(root, items, "agent", full_project=full_project)
     rules = ", ".join(e["rule"] for e in data["recorded_all"])
     return data, f"recorded {rules}; {data['next_step']}"
 
@@ -78,7 +78,8 @@ def for_mcp(fn, data: dict, text: str, *, compact: bool) -> tuple[dict, str]:
         if fn is check:
             data["user_report"] = summary
             lines = text.splitlines()
-            index = 1 + len(data["blocking"]) if lines and lines[0].startswith("FAILED:") else 0
+            index = (1 + sum(1 for _ in output.grouped_findings(data["blocking"]))
+                     if lines and lines[0].startswith("FAILED:") else 0)
             lines.insert(index, "Include these facts in your final answer, translated for the user. Preserve exact "
                          "counts, rule IDs, coverage limits and submodule results even on pass:\n" + summary + "\n" + keep)
             text = "\n".join(lines)

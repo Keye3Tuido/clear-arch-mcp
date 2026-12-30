@@ -43,7 +43,8 @@ def evaluate(cfg: RulePolicy, graph: RuleGraph, *, only_files: Iterable[str] | N
             found.append(Violation(
                 "STR-04", f, 0, "unclassified",
                 f"{f} is in component {c.name}, which has no layer, so no layer rule checks it",
-                f"Set the layer of {c.name} with arch_layout, or mark it as test code with arch_layout tests."))
+                f"Set the layer of {c.name} with arch_layout, or mark it as test code with arch_layout tests.",
+                component=c.name))
 
     for d in graph.deps:
         if (scope is not None and d.src not in scope) or cfg.is_ignored(d.src) or cfg.is_test(d.src):

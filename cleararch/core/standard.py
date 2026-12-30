@@ -198,6 +198,9 @@ def evaluate(root: Path, cfg: config.Config, graph: Graph | None, extra: list | 
     facts["policy"] = {k: rep[k] for k in ("blocking_total", "debt")}
     facts["policy"]["confirmed"] = cfg.confirmed
     rep["architecture"] = facts
+    if facts["single_layer"] and cfg.auto:
+        rep["meets_standard"] = False
+        rep["problems"].append("all observed component edges share one layer; layer order is unverified")
     ambiguous = sum(n.get("ambiguous_include") is True for n in graph.notes)
     if ambiguous:
         rep["meets_standard"] = False

@@ -77,6 +77,8 @@ INSTRUCTIONS = (
     "and testing the fix, include its review_token and reason in decisions. Keep unresolved risks open. "
     "Answer checklist and batch reviews in arch_record_decision. "
     "By default, track `arch.yml` and `.cleararch/` in Git, including archives, unless project policy says otherwise. Exclude `.cleararch/arch.lock`. "
+    "Review layout_evidence examples and caller directions against source roles. Do not confirm a "
+    "blanket layer or guess roles to clear findings. Leave uncertain components pending and continue. "
     "Use arch_layout for layers and tests, arch_request_exception for waivers. Never edit arch.yml or baseline by hand."
 )
 
@@ -192,6 +194,8 @@ class RuleResult(BaseModel):
 
 class LayoutUpdate(BaseModel):
     component: str
+    source: str | None = Field(None, description="Owned source path supporting a deliberate single layer.")
+    reason: str | None = Field(None, description="Source-based explanation of this component's responsibility.")
     layer: str | None = None
     public: list[str] | None = None
 
@@ -297,6 +301,7 @@ def build() -> MCPServer:
         "adapters, frameworks, main) or public entry, mark directories that hold test code with `tests` "
         "(cleararch never guesses test code from names), and set confirm=true once the layers match the "
         "real design. Code in a component without a layer is reported (STR-04) until you classify it. "
+        "Setting the scripts component layer restores its legacy scripts/** exclusion to coverage. "
         "Until confirmed, layer rules only warn. Existing problems are re-baselined."))
     def arch_layout(project_root: ProjectRoot,
                     updates: Annotated[list[LayoutUpdate], Field(description="Changes per component.")] = [],

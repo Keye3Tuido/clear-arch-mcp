@@ -16,4 +16,5 @@ This project is layered as {layers}. Only outer layers may depend on inner ones.
 - By default, track `arch.yml` and `.cleararch/` in Git, including archives, unless project policy says otherwise. Exclude `.cleararch/arch.lock`.
 - Do not edit `arch.yml` or `.cleararch/baseline.json`. If a rule must be waived, propose the exception to a person.
 - The git pre-commit hook runs the same check on staged files.
+- Review `layout_evidence` with source roles and imports before changing layers. Classify each component once. Do not guess layers or flatten them to clear findings. Leave uncertain roles pending and continue the task. Mark verified tests via `arch_layout(tests=[...])`.
 <!-- cleararch:end -->

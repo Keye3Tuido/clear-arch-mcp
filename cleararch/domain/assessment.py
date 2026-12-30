@@ -449,6 +449,21 @@ def _cls04(ctx: _Ctx) -> dict:
 
 # ---------------------------------------------------------------- structure rules
 
+def _str04(ctx: _Ctx) -> dict:
+    missing = ctx.found.get("STR-04", [])
+    if not missing:
+        return ctx.rule("STR-04", "auto", "pass", "every source file belongs to a classified component")
+    groups = {}
+    for v in missing:
+        key = v.component or str(PurePosixPath(v.file).parent)
+        groups.setdefault((v.subject, key), []).append(v.file)
+    lines = [f"{subject}: {name} ({len(paths)} files), e.g. {paths[0]}"
+             for (subject, name), paths in sorted(groups.items())]
+    return ctx.rule("STR-04", "auto", "fail",
+                    f"{len(missing)} files need layout review in {len(groups)} groups", lines,
+                    files=(v.file for v in missing), components=(v.component for v in missing if v.component))
+
+
 def _str01(ctx: _Ctx) -> dict:
     roots = sorted({c.path.split("/")[-1] for c in ctx.cfg.components if c.path != "."})
     technical = [r for r in roots if r.lower() in TECHNICAL_DIRS or r.lower() in VIEWISH]
@@ -802,7 +817,7 @@ def evaluate(i: Inputs) -> Evaluation:
                     warn=True),
         _cls03(c), _cls04(c),
         _str01(c), _str02(c), _str03(c),
-        _from_found(c, "STR-04", "auto", "every source file belongs to a component", "{n} unregistered source files"),
+        _str04(c),
         _bnd01(c), _bnd02(c), _bnd03(c), _bnd04(c), _bnd05(c),
         _from_found(c, "TST-01", "auto", "production code does not depend on tests", "{n} dependencies on test code"),
         _tst02(c), _tst03(c), _tst04(c), _tst05(c),

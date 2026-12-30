@@ -156,6 +156,14 @@ MCP 和 CLI JSON 的 `guidance` 对象按结果提供处理指引，MCP 文本�
 
 ### 3.6 `arch_layout`
 
+分层待确认、有未分类组件或组件依赖集中在单层时，查看 `architecture.layout_evidence`。每项列出组件、当前层、生产文件数、示例路径（`examples`）、依赖（`imports`）和被依赖方（`imported_by`）。结合示例源码核实职责。证据不足时保持待确认，继续开发。
+
+自动配置中，如果有相互依赖的组件且所有参与依赖的已分层组件都在同一层，确认时需在 `updates` 中为每个参与依赖的已分层组件提供本组件的生产源码路径 `source` 和职责依据 `reason`。即使确认属实，只有孤立组件处在其他层也无法验证依赖方向，严格检查会标明未达标。STR-04 摘要按组件或目录汇总，完整检查保留逐文件记录。
+
+C/C++ 优先按项目根目录或 `build/` 中的 `compile_commands.json` 解析每个编译单元的搜索路径。没有独立命令的头文件可参考同目录直接用引号引用它的源文件。仅靠文件名推断出的生产代码到测试头文件的依赖会列为诊断，依赖预检返回 `allowed=null`，严格检查不达标。已确认的测试依赖仍触发 TST-01。外部目录按搜索顺序参与匹配，外部文件不会记作项目内依赖。多目标解析有歧义时保留诊断，严格检查不达标。
+
+旧版自动配置可能保留 `scripts/**`。核对这些脚本确实是入口后，可传 `updates=[{"component":"scripts","layer":"main"}]` 恢复该目录的检查并登记层级。其他忽略规则保留，常规扫描不主动移除过滤。
+
 输入 `updates`（每项为 `component` 加 `layer` 或 `public`）、`tests`（测试目录或文件模式）和 `confirm`。只用于 `auto: true` 的 `arch.yml`。cleararch 不按名称识别测试代码，由 agent 用 `tests` 标记；被生产代码依赖的目录、有层的组件、覆盖某组件全部文件或全部源码的模式会被拒绝。会让未提交或创建后修改过的文件中的问题消失的修改也会被拒绝。每次修改记入 `.cleararch/layout-log.jsonl`。
 
 ### 3.7 `arch_record_decision`
@@ -193,7 +201,7 @@ MCP 和 CLI JSON 的 `guidance` 对象按结果提供处理指引，MCP 文本�
 2. 新增 import / include 前调用 `arch_can_depend`。
 3. 结束任务前调用 `arch_check`，按照 `guidance` 区分直接修复复检、请求用户决策和继续工作时的风险告知。
 4. 判断 `review` 项并用一次 `arch_record_decision` 记录；`checklist` 和告警写进交付说明。
-5. 分层未确认时用 `arch_layout` 修正和确认，标记测试目录，给每个 unclassified 组件指定层。
+5. 分层未确认时，依据源码用 `arch_layout` 修正能核实的组件和测试目录。保留无法核实的 unclassified 组件，说明缺口，继续任务。
 6. 不要手改 `arch.yml`，需要例外时调用 `arch_request_exception`。
 
 ## 6. 接入方式

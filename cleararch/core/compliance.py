@@ -304,6 +304,7 @@ def report(root: Path, cfg: _config.Config, found: list, state: dict,
         "findings": [
             {"rule": v.rule, "file": v.file, "line": v.line, "subject": v.subject,
              "message": v.message, "fix": v.fix, "severity": v.severity,
+             **({"component": v.component} if v.component else {}),
              "baseline": v.rule != "EXC-01" and v.key in accepted}
             for v in found
         ],

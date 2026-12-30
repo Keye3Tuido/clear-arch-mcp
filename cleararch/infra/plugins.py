@@ -224,8 +224,11 @@ def parse_graph(root: Path, data: Any) -> Graph:
                           tuple(map(str, ext))))
     for n in data.get("notes", []):
         if isinstance(n, dict) and n.get("message"):
-            g.notes.append({"file": _rel(root, n.get("file"), "notes[].file"), "line": int(n.get("line", 0)),
-                            "message": str(n["message"])})
+            note = {"file": _rel(root, n.get("file"), "notes[].file"), "line": int(n.get("line", 0)),
+                    "message": str(n["message"])}
+            if n.get("ambiguous_include") is True:
+                note["ambiguous_include"] = True
+            g.notes.append(note)
     for e in data.get("external", []):
         g.external.append(External(_rel(root, e.get("from"), "external[].from"), str(e.get("name", "")),
                                    int(e.get("line", 0))))
@@ -353,9 +356,13 @@ def resolve(plugin: Plugin, root: Path, src: str, specs: list[str],
                                            inferred=item.get("inferred") is True)
         elif "ambiguous" in item:
             paths = item["ambiguous"]
-            if not isinstance(paths, list) or len(paths) < 2:
+            external = item.get("external_variant") is True
+            if not isinstance(paths, list) or len(paths) < (1 if external else 2):
                 raise PluginError("ambiguous resolution needs at least two paths")
-            out[item["spec"]] = Resolution(candidates=tuple(_rel(root, p, "resolve[].ambiguous") for p in paths))
+            candidates = tuple(_rel(root, p, "resolve[].ambiguous") for p in paths)
+            if external:
+                candidates += ("<external or unresolved>",)
+            out[item["spec"]] = Resolution(candidates=candidates)
         else:
             names = item.get("external") or []
             if not isinstance(names, list) or not all(isinstance(n, str) for n in names):

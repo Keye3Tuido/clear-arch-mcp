@@ -83,6 +83,80 @@ class HeaderSearchTest(Case):
         self.assertEqual(self.verdicts(root, src, ["device.h"]), [(True, None)])
         self.assertFalse(self.blocking(root))
 
+    def test_compile_paths_are_specific_to_each_translation_unit(self):
+        src = "src/core/prod.cpp"
+        other = "src/core/probe.cpp"
+        root = self.make("cpp", {
+            src: '#include "device.h"\n', other: '#include "device.h"\n',
+            "src/core/engine/device.h": "", "src/web/stubs/device.h": "",
+            "compile_commands.json": (
+                '[{"file":"src/core/probe.cpp","arguments":["cc","-Isrc/web/stubs"]},'
+                '{"file":"src/core/prod.cpp","arguments":["cc","-Isrc/core/engine"]}]'),
+        })
+        self.assertEqual(self.verdicts(root, src, ["device.h"]), [(True, None)])
+        self.assertEqual(self.verdicts(root, other, ["device.h"]), [(False, "DEP-01")])
+        self.assertEqual(self.blocking(root), {("DEP-01", other, 1)})
+
+    def test_sibling_header_follows_direct_consumers_and_discloses_conflict(self):
+        src = "src/core/entry.h"
+        root = self.make("cpp", {
+            src: '#include "engine.h"\n', "src/web/fakes/engine.h": "", "src/core/real/engine.h": "",
+            "src/core/actual.cpp": '#include "entry.h"\n', "src/core/other.cpp": '// #include "entry.h"\n',
+            "compile_commands.json": (
+                '[{"file":"src/core/other.cpp","arguments":["cc","-Isrc/web/fakes"]},'
+                '{"file":"src/core/actual.cpp","arguments":["cc","-Isrc/core/real"]}]'),
+        })
+        self.assertEqual(service.can_depend(root, src, ["engine.h"])["results"][0]["resolved"],
+                         "src/core/real/engine.h")
+        (root / "src/core/other.cpp").write_text('#include "entry.h"\n')
+        self.assertIn("ambiguous", service.can_depend(root, src, ["engine.h"])["results"][0]["reason"])
+
+    def test_unattached_header_never_uses_quote_only_path_for_angle_include(self):
+        src = "src/core/standalone.h"
+        root = self.make("cpp", {
+            src: '#include <device.h>\n', "src/web/quote/device.h": "", "src/core/other.cpp": "",
+            "compile_commands.json": (
+                '[{"file":"src/core/other.cpp","arguments":["cc","-iquotesrc/web/quote"]}]'),
+        })
+        # Exercise both cache orders. Quoted candidates must not leak into angle includes.
+        for specs in (['"device.h"', '<device.h>'], ['<device.h>', '"device.h"']):
+            answers = service.can_depend(root, src, specs)["results"]
+            by_name = {a["target"]: a for a in answers}
+            self.assertNotIn("resolved", by_name["<device.h>"])
+            self.assertEqual(by_name['"device.h"']["resolved"], "src/web/quote/device.h")
+        self.assertFalse(self.blocking(root))
+
+    def test_quote_paths_and_conflicting_build_variants(self):
+        src = "src/core/a.cpp"
+        root = self.make("cpp", {
+            src: '#include <device.h>\n', "src/web/stubs/device.h": "", "src/core/engine/device.h": "",
+            "compile_commands.json": (
+                '[{"file":"src/core/a.cpp","arguments":["cc","-Isrc/core/engine","-iquotesrc/web/stubs"]}]'),
+        })
+        self.assertEqual(self.verdicts(root, src, ['"device.h"', '<device.h>']), [(False, "DEP-01"), (True, None)])
+        (root / "compile_commands.json").write_text(
+            '[{"file":"src/core/a.cpp","arguments":["cc","-Isrc/core/engine"]},'
+            '{"file":"src/core/a.cpp","arguments":["cc","-Isrc/web/stubs"]}]')
+        self.assertIn("ambiguous", service.can_depend(root, src, ["device.h"])["results"][0]["reason"])
+        self.assertFalse(self.blocking(root))
+        self.assertFalse(service.check(root, scope="full")["standard"]["meets_standard"])
+
+    def test_sdk_shadow_and_conflicting_local_target(self):
+        src = "src/core/a.cpp"
+        root = self.make("cpp", {src: '#include <device.h>\n', "src/web/device.h": ""})
+        with tempfile.TemporaryDirectory() as sdk:
+            (Path(sdk) / "device.h").touch()
+            db = root / "compile_commands.json"
+            external = '{"file":"src/core/a.cpp","arguments":["cc","-I' + Path(sdk).as_posix() + '","-Isrc/web"]}'
+            local = '{"file":"src/core/a.cpp","arguments":["cc","-Isrc/web"]}'
+            db.write_text('[' + external + ']')
+            self.assertFalse(self.blocking(root))
+            self.assertNotIn("resolved", service.can_depend(root, src, ["<device.h>"])["results"][0])
+            db.write_text('[' + external + ',' + local + ']')
+            result = service.check(root, scope="full")
+            self.assertFalse(result["standard"]["meets_standard"])
+            self.assertIn("ambiguous", service.can_depend(root, src, ["<device.h>"])["results"][0]["reason"])
+
     def test_two_inferred_include_dirs_do_not_pick_first(self):
         src = "src/core/a.cpp"
         root = self.make("cpp", {src: '#include "api.h"\n', "src/web/include/api.h": "",

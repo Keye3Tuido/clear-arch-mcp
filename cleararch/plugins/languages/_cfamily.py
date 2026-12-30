@@ -66,25 +66,31 @@ def _compile_db(root: Path) -> Path | None:
     return None
 
 
-def _flags_dirs(args: list[str], cwd: Path) -> list[Path]:
-    out = []
+def _flags_dirs(args: list[str], cwd: Path) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
+    quote, normal, system = [], [], []
     i = 0
     while i < len(args):
         a = args[i]
         for flag in ("-I", "-iquote", "-isystem", "/I"):
             if a == flag and i + 1 < len(args):
-                out.append(cwd / args[i + 1])
+                value = args[i + 1]
                 i += 1
-                break
-            if a.startswith(flag) and len(a) > len(flag):
-                out.append(cwd / a[len(flag):])
-                break
+            elif a.startswith(flag) and len(a) > len(flag):
+                value = a[len(flag):]
+            else:
+                continue
+            bucket = quote if flag == "-iquote" else system if flag == "-isystem" else normal
+            bucket.append(cwd / value)
+            break
         i += 1
-    return out
+    return tuple(quote + normal + system), tuple(normal + system)
 
 
-def include_dirs(root: Path) -> tuple[list[Path], list[Path], bool]:
+def include_dirs(root: Path):
+    """Keep compiler search orders separate, sharing normalized directories and command variants."""
+    commands = {}
     dirs: list[Path] = []
+    angle_dirs: set[Path] = set()
     db = _compile_db(root)
     if db:
         try:
@@ -97,22 +103,36 @@ def include_dirs(root: Path) -> tuple[list[Path], list[Path], bool]:
             try:
                 args = e.get("arguments") or shlex.split(e.get("command") or "")
                 if isinstance(args, list) and all(isinstance(arg, str) for arg in args):
-                    dirs.extend(_flags_dirs(args, root / (e.get("directory") or ".")))
-            except (TypeError, ValueError):
+                    cwd = root / (e.get("directory") or ".")
+                    quoted, angled = _flags_dirs(args, cwd)
+                    dirs.extend(quoted)
+                    angle_dirs.update(angled)
+                    if e.get("file"):
+                        unit = (cwd / e["file"]).resolve().relative_to(root).as_posix()
+                        commands.setdefault((unit, True), set()).add(quoted)
+                        commands.setdefault((unit, False), set()).add(angled)
+            except (TypeError, ValueError, OSError, RuntimeError):
                 continue
-    out = []
+    valid = {}
     for d in dict.fromkeys(dirs):
         try:
             r = d.resolve()
-            r.relative_to(root)
-            if r.is_dir() and r not in out:
-                out.append(r)
+            if r.is_dir():
+                valid[d] = r
         except (OSError, ValueError):
             continue
+    out = [d for d in dict.fromkeys(valid.values()) if d.is_relative_to(root)]
+    orders = {order: tuple(dict.fromkeys(valid[d] for d in order if d in valid))
+              for order in {order for group in commands.values() for order in group}}
+    per_file = {f: tuple(sorted({orders[order] for order in group})) for f, group in commands.items()}
     configured = bool(out)
-    out.extend(d for d in (root / "src", root) if d.is_dir() and d not in out)
+    # A directory used exclusively with -iquote cannot resolve <...>, even
+    # when we have no command for this particular header.
+    angled = {valid[d] for d in angle_dirs if d in valid}
+    defaults = [d for d in (root / "src", root) if d.is_dir() and d not in out]
+    search = {True: out + defaults, False: [d for d in out if d in angled] + defaults}
     inferred = sorted(p for p in root.rglob("include") if p.is_dir() and not _hidden(root, p) and p not in out)
-    return out, inferred, configured
+    return search, inferred, configured, per_file
 
 
 def _hidden(root: Path, p: Path) -> bool:
@@ -196,31 +216,85 @@ def _blank_if0(code: str) -> str:
                    + m.group(0)[m.group(0).rfind("#"):], code)
 
 
+# Internal marker only. Do not expose external paths as project files.
+_EXTERNAL = "<external or unresolved>"
+
 class HeaderSearch:
     """Use the same search order for extraction and preflight, even for a single changed file."""
 
     def __init__(self, root: Path):
         self.root = root
-        self.dirs, self.inferred_dirs, self.configured = include_dirs(root)
+        self.dirs, self.inferred_dirs, self.configured, self.units = include_dirs(root)
         self.headers: dict[str, list[str]] | None = None
-        self.cache: dict[tuple[str, str], tuple[list[str], bool]] = {}
+        self.cache: dict[tuple, tuple[list[str], bool]] = {}
+
+        self.by_directory: dict[Path, list[str]] = {}
+        self.inherited: dict[tuple[str, bool], set] = {}
+        self.candidates: dict[tuple[bool, str], list[str]] = {}
+        for src, quoted in self.units:
+            if quoted:
+                self.by_directory.setdefault(Path(src).parent, []).append(src)
+
+    def _header_orders(self, src: str, quoted: bool):
+        """Propagate only literal, direct sibling includes. Index each directory at most once."""
+        folder = Path(src).parent
+        for unit in self.by_directory.pop(folder, ()):
+            path = self.root / unit
+            if not C.rel(self.root, path):
+                continue
+            text = _blank_if0(C.strip_c_like(C.read_text(path), keep_strings=True))
+            for match in INCLUDE.finditer(text):
+                name = match.group(2).strip()
+                if match.group(1) != '"' or "/" in name or "\\" in name:
+                    continue
+                header = (folder / name).as_posix()
+                for style in (True, False):
+                    self.inherited.setdefault((header, style), set()).update(self.units[unit, style])
+        orders = self.inherited.get((src, quoted))
+        return tuple(sorted(orders)) if orders else None
 
     def lookup(self, src: str, kind: str, name: str) -> tuple[list[str], bool]:
         name = name.replace("\\", "/")
         quoted = kind == '"'
         directory = (self.root / src).parent if quoted else None
-        key = (str(directory) if directory else "", name)
+        variants = self.units.get((src, quoted))
+        if variants is None and self.units and Path(src).suffix.lower() in (".h", ".hpp", ".hh", ".hxx", ".inl", ".ipp"):
+            variants = self._header_orders(src, quoted)
+        key = (directory, name, variants)
         if key not in self.cache:
-            self.cache[key] = self._resolve(directory, name)
+            self.cache[key] = self._resolve(directory, name, variants)
         return self.cache[key]
 
-    def _resolve(self, directory: Path | None, name: str) -> tuple[list[str], bool]:
+    def _resolve(self, directory: Path | None, name: str, variants) -> tuple[list[str], bool]:
         quoted = directory is not None
-        search = ([directory] if directory else []) + self.dirs
-        for directory in search:
-            hit = C.rel(self.root, directory / name)
-            if hit:
-                return [hit], False
+        if variants:
+            # Different targets may compile the same file with different flags.
+            # Keep conflicting hits ambiguous instead of letting database order decide.
+            hits = set()
+            for order in variants:
+                for base in ((directory,) if directory else ()) + order:
+                    path = base / name
+                    if path.is_file():
+                        hits.add(C.rel(self.root, path) or _EXTERNAL)
+                        break
+                else:
+                    hits.add(_EXTERNAL)
+            return ([] if hits == {_EXTERNAL} else sorted(hits)), False
+        if directory and (hit := C.rel(self.root, directory / name)):
+            return [hit], False
+        # A header often has no command of its own. Other units' paths are
+        # candidates only. Never select a test target just because it appears first.
+        if self.units:
+            key = (quoted, name)
+            if key not in self.candidates:
+                self.candidates[key] = sorted({hit for base in self.dirs[quoted] if (base / name).is_file()
+                                                and (hit := C.rel(self.root, base / name))})
+            if self.candidates[key]:
+                return self.candidates[key], True
+        else:
+            for base in self.dirs[quoted]:
+                if hit := C.rel(self.root, base / name):
+                    return [hit], False
         candidates = {hit for directory in self.inferred_dirs if (hit := C.rel(self.root, directory / name))}
         if candidates:
             return sorted(candidates), True
@@ -262,6 +336,7 @@ def extract(root: Path, files: list[str], _req: dict) -> dict:
             matches, inferred = search.lookup(f, kind, name)
             if len(matches) > 1:
                 out["notes"].append({"file": f, "line": line,
+                                     "ambiguous_include": True,
                                      "message": f"ambiguous include {name}: {', '.join(matches)}. "
                                                 "Specify the include path in compile_commands.json."})
                 continue
@@ -311,7 +386,8 @@ def resolve(root: Path, src: str, specs: list[str]) -> list[dict]:
                      ('"', s[1:-1]) if s.startswith('"') and s.endswith('"') else ('"', s)
         matches, inferred = search.lookup(src, kind, name.strip())
         if len(matches) > 1:
-            out.append({"spec": spec, "ambiguous": matches})
+            out.append({"spec": spec, "ambiguous": [p for p in matches if p != _EXTERNAL],
+                        "external_variant": _EXTERNAL in matches})
             continue
         target = matches[0] if matches else None
         out.append({"spec": spec, "file": target, "inferred": inferred} if target else

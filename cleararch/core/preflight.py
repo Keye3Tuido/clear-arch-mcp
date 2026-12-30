@@ -21,7 +21,7 @@ def can_depend(project_root: str | Path, src: str, targets: Iterable[str]) -> di
     except NoAdapter as gap:
         root, notes = gap.root, []
     src = relative(root, inputs(project_root, root, [src])[0])
-    host = ports.plugins()
+    host: ports.PluginCatalog = ports.plugins()
     if host.source_language(root, src) and not any(p.handles(src) for p in host.discover(root=root).values()):
         groups = extraction.unsupported(root, paths=[src])
         return {"from": src, "notes": [*notes, extraction.adapter_question(groups)], "results": [
@@ -98,6 +98,9 @@ def _judge(root: Path, cfg: _config.Config, src: str, t: str, res: ports.Resolut
                 "reason": "ambiguous target: " + ", ".join(res.candidates),
                 "fix": "Specify the exact project path or configure the search path."}
     if res and res.file:
+        if res.inferred and cfg.is_test(res.file) and not cfg.is_test(src):
+            return {"target": t, "allowed": None, "reason": (
+                f"unverified test header candidate {res.file}; check include paths in compile_commands.json")}
         result = verdict(rules.dependency_violation(cfg, src, res.file), {"resolved": res.file})
         if res.inferred:
             result["reason"] = f"Inferred path {res.file}. " + result.get("reason", "Verify against build settings.")

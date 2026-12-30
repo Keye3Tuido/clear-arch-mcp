@@ -35,7 +35,7 @@ def sources(root: Path) -> list[str]:
     return [f for f in ports.files().list_files(root) if any(p.handles(f) for p in available)]
 
 
-def _selection(host: ports.Plugins, root: Path, cfg: Config, files: list[str]):
+def _selection(host: ports.PluginCatalog, root: Path, cfg: Config, files: list[str]):
     """Preflight and extraction must pick the same owner for overlapping languages."""
     project = _project(root)
     available = host.discover(root=project)
@@ -70,7 +70,7 @@ def settings(cfg: Config) -> dict:
             "components": [{"name": c.name, "layer": c.layer, "path": c.path} for c in cfg.components]}
 
 
-def _assign(host: ports.Plugins, root: Path, cfg: Config, files: list[str] | None):
+def _assign(host: ports.PluginCatalog, root: Path, cfg: Config, files: list[str] | None):
     listed = ports.files().list_files(root) if files is None else [f for f in files if (root / f).is_file()]
     plugins, parts = _selection(host, root, cfg, [f for f in listed if not cfg.is_ignored(f)])
     for plugin in plugins:
@@ -85,6 +85,24 @@ def recheck(root: Path, cfg: Config) -> list[Violation]:
             for v in host.checks(plugin, root, files, policy)]
 
 
+def _verify_includes(graph: Graph, cfg: Config) -> Graph:
+    """A suffix match in a test tree is not evidence of a production dependency."""
+    if not cfg.tests:
+        return graph
+    uncertain = set()
+    for dep in graph.deps:
+        if dep.kind == "inferred_include" and cfg.is_test(dep.dst) and not cfg.is_test(dep.src):
+            uncertain.add((dep.src, dep.dst))
+            graph.notes.append({"file": dep.src, "line": dep.line, "candidate": dep.dst,
+                                "message": f"unverified test header candidate {dep.dst}; "
+                                           "check include paths in compile_commands.json"})
+    if uncertain:
+        graph.deps = [d for d in graph.deps if d.kind != "inferred_include" or (d.src, d.dst) not in uncertain]
+        uncertain.difference_update((d.src, d.dst) for d in graph.deps)
+        graph.uses = [u for u in graph.uses if (u.src, u.dst) not in uncertain]
+    return graph
+
+
 def build(root: Path, cfg: Config, files: list[str] | None) -> tuple[Graph, list[Violation]]:
     host = ports.plugins()
     policy = settings(cfg)
@@ -97,7 +115,7 @@ def build(root: Path, cfg: Config, files: list[str] | None) -> tuple[Graph, list
             graph.notes.append({"file": path, "line": 0,
                                 "message": f"plugin {plugin.name} omitted this file. Analysis may be incomplete."})
         extra.extend(host.checks(plugin, root, assigned, policy))
-    return graph, extra
+    return _verify_includes(graph, cfg), extra
 
 
 def dependencies(root: Path, cfg: Config, files: list[str]) -> Graph:
@@ -107,7 +125,7 @@ def dependencies(root: Path, cfg: Config, files: list[str]) -> Graph:
     for plugin, assigned in _assign(host, root, cfg, files):
         if assigned:
             graph.merge(host.extract(plugin, root, assigned))
-    return graph
+    return _verify_includes(graph, cfg)
 
 
 def disabled_owners(root: Path, cfg: Config, paths: set[str]) -> dict[str, list[str]]:
@@ -124,7 +142,7 @@ def disabled_owners(root: Path, cfg: Config, paths: set[str]) -> dict[str, list[
 
 def unsupported(root: Path, selected: set[str] | None = None, *, paths: list[str] | None = None) -> list[dict]:
     """Inventory uncovered languages independent of a project's enabled subset."""
-    host = ports.plugins()
+    host: ports.PluginCatalog = ports.plugins()
     available = host.discover(root=_project(root)).values()
     groups = {}
     for path in ports.files().list_files(root) if paths is None else paths:

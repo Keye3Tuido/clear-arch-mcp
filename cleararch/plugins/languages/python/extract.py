@@ -59,6 +59,27 @@ def _source_roots(root: Path, src: str) -> tuple[str, ...]:
     return ROOTS if base == "." or base in ROOTS else (*ROOTS, base)
 
 
+def _insertions(src: str, tree: ast.Module, notes: list[dict]) -> list[tuple[int, str]]:
+    """Only unconditional, project-local paths. Never evaluate the script."""
+    roots = []
+    for stmt in tree.body:
+        if not isinstance(stmt, ast.Expr) or not isinstance(stmt.value, ast.Call):
+            continue
+        call = stmt.value
+        if _name(call.func) != "sys.path.insert":
+            continue
+        if len(call.args) == 2 and not call.keywords and ast.unparse(call.args[0]) == "0":
+            path = ast.unparse(call.args[1])
+            for depth, parent in enumerate(Path(src).parents, 1):
+                if path == "str(Path(__file__).resolve()" + ".parent" * depth + ")":
+                    roots.insert(0, (stmt.lineno, parent.as_posix()))
+                    break
+            else:
+                notes.append({"file": src, "line": stmt.lineno,
+                              "message": "computed sys.path entry; import resolution may be incomplete"})
+    return roots
+
+
 def _resolve(root: Path, dotted: str, bases: tuple[str, ...]) -> str | None:
     parts = dotted.split(".")
     for base in bases:
@@ -150,7 +171,7 @@ def _dynamic(node) -> tuple[str | None, bool]:
 
 def _extract(sources) -> dict:
     out: dict[str, list[dict]] = {"files": [], "deps": [], "symbols": [], "external": [], "uses": [], "notes": []}
-    for f, text, resolve in sources:
+    for f, text, lookup in sources:
         out["files"].append({"path": f})
         try:
             tree = ast.parse(text, filename=f)
@@ -158,6 +179,11 @@ def _extract(sources) -> dict:
             out["notes"].append({"file": f, "line": e.lineno or 0,
                                  "message": f"could not parse this file ({e.msg}); its imports were not checked"})
             continue
+        insertions = _insertions(f, tree, out["notes"])
+
+        def resolve(name, line):
+            return lookup(name, tuple(base for start, base in insertions if start < line))
+
         pkg = _strip_root(_package_of(f))
         refs: list[tuple[str, int]] = []
         bound: dict[str, str] = {}  # local name -> dotted origin ("shop.web.views.View")
@@ -182,7 +208,7 @@ def _extract(sources) -> dict:
                 # "from pkg import mod" may name a submodule; prefer it when it exists.
                 for a in node.names:
                     sub = f"{mod}.{a.name}" if mod else a.name
-                    refs.append((sub if resolve(sub) else mod, node.lineno))
+                    refs.append((sub if resolve(sub, node.lineno) else mod, node.lineno))
                     bound[a.asname or a.name] = sub
             elif isinstance(node, ast.ClassDef):
                 methods = [n for n in node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
@@ -204,7 +230,7 @@ def _extract(sources) -> dict:
             if not dotted:
                 return
             parts = dotted.split(".")
-            hit = next((h for i in range(len(parts), 0, -1) if (h := resolve(".".join(parts[:i])))), None)
+            hit = next((h for i in range(len(parts), 0, -1) if (h := resolve(".".join(parts[:i]), line))), None)
             item = {"from": f, "line": line, "kind": kind, "name": parts[-1]}
             if hit:
                 if hit == f:
@@ -239,7 +265,7 @@ def _extract(sources) -> dict:
             if not mod or (mod, line) in seen:
                 continue
             seen.add((mod, line))
-            target = resolve(mod)
+            target = resolve(mod, line)
             if target and target != f:
                 out["deps"].append({"from": f, "to": target, "line": line, "kind": "import"})
             elif not target:
@@ -259,10 +285,10 @@ def extract(root: Path, files: list[str], request: dict) -> dict:
     def resolver_for(src):
         bases = _source_roots(root, src)
 
-        def resolve(name):
-            key = bases, name
+        def resolve(name, extra):
+            key = extra + bases, name
             if key not in resolved:
-                resolved[key] = _resolve(root, name, bases)
+                resolved[key] = _resolve(root, name, key[0])
             return resolved[key]
 
         return resolve
@@ -285,18 +311,18 @@ def extract(root: Path, files: list[str], request: dict) -> dict:
         resolve = resolver_for(f)
         previous = cached.get(f)
         if previous and digest == previous[0] and all(
-            resolve(name) == target for name, target in previous[1].items()
+            resolve(name, tuple(extra)) == target for name, extra, target in previous[1]
         ):
             continue
 
         probes = {}
 
-        def record(name):
-            probes[name] = resolve(name)
-            return probes[name]
+        def record(name, extra):
+            probes[name, extra] = resolve(name, extra)
+            return probes[name, extra]
 
         graph = _extract([(f, source, record)])
-        result[f] = [digest, probes, graph]
+        result[f] = [digest, [(name, extra, dst) for (name, extra), dst in probes.items()], graph]
     return {"python_cache_updates": result}
 
 
@@ -304,6 +330,12 @@ def resolve_specs(root: Path, src: str, specs: list[str]) -> list[dict]:
     """Dotted module names (``shop.db``) or relative ones (``..db``), as written in an import."""
     pkg = _strip_root(_package_of(src))
     bases = _source_roots(root, src)
+    if C.rel(root, root / src):
+        try:
+            tree = ast.parse(C.read_text(root / src))
+            bases = tuple(base for _, base in _insertions(src, tree, [])) + bases
+        except SyntaxError:
+            pass
     out = []
     for spec in specs:
         s = spec.strip()

@@ -198,6 +198,14 @@ def evaluate(root: Path, cfg: config.Config, graph: Graph | None, extra: list | 
     facts["policy"] = {k: rep[k] for k in ("blocking_total", "debt")}
     facts["policy"]["confirmed"] = cfg.confirmed
     rep["architecture"] = facts
+    ambiguous = sum(n.get("ambiguous_include") is True for n in graph.notes)
+    if ambiguous:
+        rep["meets_standard"] = False
+        rep["problems"].append(f"{ambiguous} ambiguous includes; verify the build search paths")
+    candidates = {n["candidate"] for n in graph.notes if n.get("candidate")}
+    if candidates:
+        rep["meets_standard"] = False
+        rep["problems"].append(f"{len(candidates)} unverified test header candidates; verify the build search path")
     _check_layer_names(rep, cfg, strict, graph, extra, found, today, history or root)
     if weakened:
         rep["weakened_settings"] = weakened

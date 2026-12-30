@@ -28,6 +28,26 @@ components:
   - {{ name: B, path: right, layer: outer }}
 """)
 
+    def test_inferred_test_header_is_not_a_verified_test_dependency(self):
+        src = "left/a.cpp"
+        write(self.root, src, '#include "engine.h"\n')
+        write(self.root, "tests/fakes/engine.h", "struct Engine {};")
+        with (self.root / "arch.yml").open("a") as f:
+            f.write("tests: [tests/**]\n")
+        for scope in ("full", "files"):
+            data = service.check(self.root, scope=scope, files=[src])
+            self.assertNotIn("TST-01", data["standard"]["by_rule"])
+            self.assertFalse(data["standard"]["meets_standard"])
+            coverage = data["architecture"]["coverage"]
+            self.assertFalse(coverage["complete"])
+            self.assertIn("tests/fakes/engine.h", str(coverage["diagnostics"]))
+        verdict = service.can_depend(self.root, src, ["engine.h"])["results"][0]
+        self.assertIsNone(verdict["allowed"])
+        write(self.root, "compile_commands.json",
+              '[{"file":"left/a.cpp","arguments":["cc","-Itests/fakes"]}]')
+        self.assertEqual(service.check(self.root, scope="full")["standard"]["by_rule"]["TST-01"], 1)
+        self.assertFalse(service.can_depend(self.root, src, ["engine.h"])["results"][0]["allowed"])
+
     def test_layer_changes_do_not_change_observed_graph(self):
         flat, text = reports.check(self.root, compact=True)
         self.assertTrue(flat["passed"])
@@ -162,6 +182,30 @@ components:
             legacy = service.check(root)
             self.assertEqual(legacy["architecture"]["coverage"]["included"], ["scripts/task.py"])
             self.assertEqual(legacy["files_checked"], 1)
+
+    def test_static_plugin_paths_and_cached_resolution(self):
+        root = self.root
+        src = "left/lang/task.py"
+        write(root, "left/shared.py", "value = 1")
+        write(root, "left/before.py", "value = 2")
+        write(root, "shared.py", "value = 3")
+        write(root, src, "import sys, before\nfrom pathlib import Path\n"
+              "sys.path.insert(0, str(Path(__file__).resolve().parent.parent))\n"
+              "from shared import value\nraise RuntimeError('must not execute')\n")
+
+        def targets():
+            graph, _ = service.build_graph(root, service._load(root), None)
+            return {d.dst for d in graph.deps if d.src == src}
+
+        self.assertEqual(targets(), {"left/shared.py"})
+        self.assertEqual(targets(), {"left/shared.py"})
+        self.assertEqual(service.can_depend(root, src, ["shared"])["results"][0]["resolved"], "left/shared.py")
+        (root / "left/shared.py").unlink()
+        self.assertEqual(targets(), {"shared.py"})
+        write(root, src, "import sys\nsys.path.insert(0, computed())\nimport before\n")
+        graph, _ = service.build_graph(root, service._load(root), None)
+        self.assertTrue(any("computed sys.path" in n["message"] for n in graph.notes))
+        self.assertFalse(any(d.src == src for d in graph.deps))
 
     def test_unsupported_languages_use_plugin_ownership_and_real_paths(self):
         write(self.root, "backend/server.go", "package main")

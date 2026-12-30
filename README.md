@@ -8,7 +8,7 @@
 - **语言插件化**：核心不认识任何语言，各语言通过子进程和 JSON 协议提供依赖图。
 - **核心零依赖**：只用 Python 3.10+ 标准库。MCP 服务是可选功能。
 
-> 当前状态：0.8.0 预览版，通过 GitHub Releases、PyPI 和 npm 发布。核心、CLI、pre-commit hook、MCP 服务以及 C、C++、Python、Java、JavaScript、TypeScript 六个内置语言插件已实现并有测试。其他语言可按[插件协议](docs/plugins.md)自行编写。项目里没有 `arch.yml` 时，cleararch 在第一次被调用时自动扫描并生成，之后随源码目录自动维护，不需要手动执行任何命令。
+> 当前状态：0.9.0 预览版，通过 GitHub Releases、PyPI 和 npm 发布。核心、CLI、pre-commit hook、MCP 服务以及 C、C++、Python、Java、JavaScript、TypeScript 六个内置语言插件已实现并有测试。其他语言可按[插件协议](docs/plugins.md)自行编写。项目里没有 `arch.yml` 时，cleararch 在第一次被调用时自动扫描并生成，之后随源码目录自动维护，不需要手动执行任何命令。
 
 ## 安装
 
@@ -49,7 +49,7 @@ pip install -e '.[mcp]'      # 不需要 MCP 服务时去掉 [mcp]
 
 检查发现阻断项时，AI 先核实来源。只对本次引入、与任务直接相关且无需改变架构就能安全处理的问题自主修复并复检。其余阻断项交由用户决定，不受影响的工作继续。对于非阻断告警，AI 会向用户说明位置、潜在影响和建议，是否调整由用户决定。详见[处理规则](docs/workflow.md#44-任务结束前检查)。
 
-`arch.yml` 和 `.cleararch/` 目录（基线 `baseline.json`、创建时的提交 `state.json`、分层修改记录 `layout-log.jsonl`）需要随代码提交。架构评估文档 `docs/adr/architecture-assessment.md` 最多 16 KiB。决策和分层日志每卷最多 64 KiB，分卷后请将 `.cleararch/archive/` 随日志一起提交。日常 MCP 检查保留重复告警的摘要及证据示例，默认不改写 ADR。用 `refresh_adr: true` 更新快照，或用 `full_assessment: true` 查看完整规则明细。查找相关代码时可给 `arch_context` 传入 `query` 标识符。详见[记录与复核](docs/mcp.md#33-arch_check)。
+`arch.yml` 和 `.cleararch/` 目录（基线 `baseline.json`、创建时的提交 `state.json`、分层修改记录 `layout-log.jsonl`、复核决定 `decisions.jsonl`）需要随代码提交。架构评估文档 `docs/adr/architecture-assessment.md` 最多 16 KiB。决策和分层日志每卷最多 64 KiB，分卷后请将 `.cleararch/archive/` 随日志一起提交。日常 MCP 检查逐条列出告警证据，重复告警也会显示，默认不改写 ADR。用 `refresh_adr: true` 更新快照，或用 `full_assessment: true` 查看完整规则明细。查找相关代码时可给 `arch_context` 传入 `query` 标识符。详见[记录与复核](docs/mcp.md#33-arch_check)。
 
 为防止 agent 掩盖自己引入的问题，自动重建基线时只接受已提交且未改动的文件中的问题；确认分层时，只接受 `arch.yml` 创建前就存在的问题；会让未提交文件中的问题消失的分层或公开入口修改会被拒绝。
 
@@ -117,7 +117,6 @@ CI 中可用 `cleararch check --require-standard`，不达标即失败。
 
 ## 文档
 
-- [docs/adr/architecture-assessment.md](docs/adr/architecture-assessment.md)：本项目的逐条规则评估（自动生成）
 - [docs/how-it-works.md](docs/how-it-works.md)：工作原理：什么时候生效、对什么项目、检查范围、用哪些检查评估、哪些规则不自动检查及原因
 - [docs/workflow.md](docs/workflow.md)：AI 编码时的检查流程、pre-commit、CI 和接入步骤
 - [docs/mcp.md](docs/mcp.md)：MCP 服务设计
@@ -127,6 +126,8 @@ CI 中可用 `cleararch check --require-standard`，不达标即失败。
 - [docs/sources.md](docs/sources.md)：来源、版权说明和贡献约定
 
 ## 开发
+
+开发 ClearArch 本身时，无需对本仓库运行架构检查。需要验证检查行为时，可使用临时项目运行测试。本仓库自检生成的配置、记录和报告仅供开发使用，发布时排除。
 
 ```bash
 python -m unittest discover -s tests -t .

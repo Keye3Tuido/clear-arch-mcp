@@ -1,0 +1,5 @@
+# Repository self-check data is for development only.
+/.cleararch export-ignore
+/arch.yml export-ignore
+/docs/adr/architecture-assessment.md export-ignore
+/AGENTS.md export-ignore

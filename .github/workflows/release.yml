@@ -23,6 +23,20 @@ jobs:
       - run: python scripts/build_release.py --tag "$GITHUB_REF_NAME"
       - run: python -m build --outdir dist/pypi
       - run: python scripts/build_npm.py
+      - name: Keep repository self-check files out of releases
+        shell: bash
+        run: |
+          set -eo pipefail
+          manifest="$RUNNER_TEMP/release-files.txt"
+          git archive --format=tar HEAD | tar -tf - > "$manifest"
+          unzip -Z1 dist/cleararch.zip >> "$manifest"
+          unzip -Z1 dist/pypi/*.whl >> "$manifest"
+          tar -tzf dist/pypi/*.tar.gz >> "$manifest"
+          find dist/npm -print >> "$manifest"
+          if grep -E '(^|/)(\.cleararch(/|$)|arch\.yml$|docs/adr/architecture-assessment\.md$)' "$manifest"; then
+            echo "Repository self-check files found in release contents" >&2
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: dist

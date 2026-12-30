@@ -254,6 +254,20 @@ class AutoProjectTest(AutoProjectCase):
         r = service.context(self.root)
         self.assertFalse(any("generated" in n for n in r["notes"]), r["notes"])
 
+    def test_project_can_ignore_cleararch_state(self):
+        (self.root / ".gitignore").write_text("/.cleararch/\n")
+        service.context(self.root)
+        self.assertTrue((self.root / ".cleararch/state.json").is_file())
+        git(self.root, "check-ignore", "-q", ".cleararch/state.json")
+
+    def test_project_state_is_tracked_by_default_without_runtime_lock(self):
+        service.context(self.root)
+        (self.root / ".cleararch/arch.lock").touch()
+        self.commit()
+        for path in ("arch.yml", ".cleararch/.gitignore", ".cleararch/baseline.json", ".cleararch/state.json"):
+            git(self.root, "cat-file", "-e", "HEAD:" + path)
+        git(self.root, "check-ignore", "-q", ".cleararch/arch.lock")
+
     def test_lock_serialises_writers(self):
         import threading
         service.context(self.root)

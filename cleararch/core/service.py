@@ -296,17 +296,17 @@ def record_decision(project_root: str | Path, rule: str, decision: str, reason: 
     return {"recorded": out["recorded"], "adr": out["adr"], "next_step": out["next_step"]}
 
 
-def _review_files(project_root: str | Path, rules_wanted: set[str], tokens: dict[str, str]) -> dict[str, list[str]]:
-    """Evidence files per rule, computed now: the change first, then the whole project
-    (only when some wanted rule has no evidence in the change)."""
+def _review_files(project_root: str | Path, rules_wanted: set[str], tokens: dict[str, str], *,
+                  full_project: bool) -> dict[str, list[str]]:
+    """A full review binds all evidence. Otherwise prefer the change, falling back to full."""
     out: dict[str, list[str]] = {}
-    for scope in ("changed", "full"):
-        if scope == "full" and rules_wanted <= set(out) | tokens.keys():
+    for scope in (("full",) if full_project else ("changed", "full")):
+        if not full_project and scope == "full" and rules_wanted <= set(out) | tokens.keys():
             break
         try:
             a = check(project_root, scope=scope, refresh_adr=False)["standard"].get("assessment") or {}
         except ServiceError:
-            if tokens:
+            if tokens or full_project:
                 raise
             continue
         if tokens:
@@ -321,7 +321,8 @@ def _review_files(project_root: str | Path, rules_wanted: set[str], tokens: dict
     return out
 
 
-def record_decisions(project_root: str | Path, items: Iterable[dict], by: str = "agent") -> dict:
+def record_decisions(project_root: str | Path, items: Iterable[dict], by: str = "agent",
+                     *, full_project: bool = False) -> dict:
     """Record several conclusions in one call. All are validated before any is written."""
     root, _ = prepare(project_root)
     items = list(items)
@@ -347,7 +348,7 @@ def record_decisions(project_root: str | Path, items: Iterable[dict], by: str = 
     if any(sum(r == rule for r, _, _ in clean) != 1 for rule in tokens):
         raise ServiceError("provide one review per history rule")
     # Bind each decision to the rule's evidence as computed now, not to an earlier check.
-    files = _review_files(root, {r for r, _, _ in clean}, tokens)
+    files = _review_files(root, {r for r, _, _ in clean}, tokens, full_project=full_project)
     try:
         entries = [_assess.decision_entry(root, r, d, why, by, files.get(r, [])) for r, d, why in clean]
         for entry in entries:

@@ -31,6 +31,10 @@ def _decision_summary(root: Path, journal_root: Path, evidence: dict, *, write: 
         rid = d.get("rule")
         if isinstance(rid, str) and rid and d.get("decision") and rid not in latest:
             latest[rid] = {k: v for k, v in d.items() if k != "files"}
+            # A decision may still be useful as history even when its evidence changed.
+            latest[rid]["evidence_state"] = (
+                "evidence matches" if pending.get(rid) and pending[rid] == d.get("files")
+                else "historical")
         if index >= assessment.ADR_WINDOW or len(latest) == assessment.ADR_DECISIONS:
             break
     settled = []
@@ -39,7 +43,7 @@ def _decision_summary(root: Path, journal_root: Path, evidence: dict, *, write: 
         if reviews is not None:
             reviews.update(decisions.get("@risk", {}))
         settled = [rule for rule, files in pending.items() if any(
-            files.items() <= saved.items() for saved in decisions.get(rule, {}).values())]
+            files == saved for saved in decisions.get(rule, {}).values())]
     return list(latest.values()), sorted(settled)
 
 
@@ -118,14 +122,15 @@ def run(root: Path, strict, graph: Graph, found: list, changed: set[str] | None,
     found = [*found, *snapshot.alerts]
     repository = decisions_root or root
     staged = repository != root
-    added = set(ports.vcs().added_files(repository, staged=staged)) if changed else set()
+    touched = changed if changed is not None else set(dirty) & graph.files
+    added = set(ports.vcs().added_files(repository, staged=staged)) if touched else set()
     all_files = ports.files().list_files(root)
     links, targets = ports.files().build_links(root, all_files)
     inputs = assessment.Inputs(
         cfg=cfg, graph=graph, found=found, metrics=snapshot.table, summary=snapshot.summary,
         test_graph=test_graph,
         test_error=test_error,
-        changed=changed, modified=(changed - added) if changed is not None else set(),
+        changed=changed, modified=touched - added,
         co_change=activity.pairs, change_rate=activity.rates, window_days=cfg.volatility_days,
         history_available=activity.volatile is not None,
         build_links=links, build_targets=targets,
@@ -161,17 +166,22 @@ def run(root: Path, strict, graph: Graph, found: list, changed: set[str] | None,
         checklist = [r for r in checklist if r["id"] in active or
                      (r["status"] in ("warn", "fail") and r["id"] not in repeated)]
     adr_file = None
-    if write:
-        path = root / ADR_PATH
+    path = root / ADR_PATH
+    adr_stale = None
+    if write or (not routine and not staged and not verification_errors and path.is_file()):
         try:
-            text = assessment.adr(results, root.name, recent)
+            text = assessment.adr(results, root.name, recent, full_project=changed is None)
             old = ports.storage().text(path) if path.is_file() else None
-            if old != text:
-                history.atomic_write(path, text.encode())
-            adr_file = str(path)
+            if write:
+                if old != text:
+                    history.atomic_write(path, text.encode())
+                adr_file = str(path)
+                adr_stale = False
+            else:
+                adr_stale = old != text
         except (OSError, ValueError) as exc:
             verification_errors.append(f"cannot update {ADR_PATH.as_posix()}: {exc}")
-    return {"overview": overview, "rules": results, "adr": adr_file, "settled": settled,
+    return {"overview": overview, "rules": results, "adr": adr_file, "adr_stale": adr_stale, "settled": settled,
             "analysis_notes": notes + verification_errors,
             "verification_errors": verification_errors,
             "unchanged": repeated,

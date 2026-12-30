@@ -308,11 +308,13 @@ def build() -> MCPServer:
                              rule: Annotated[str, Field(description="Single rule id (when not using decisions).")] = "",
                              decision: Annotated[str, Field(description="Single conclusion.")] = "",
                              reason: Annotated[str, Field(description="Evidence or reasoning.")] = "",
+                             full_project: Annotated[bool, Field(description=(
+                                 "Set true after reviewing scope=full to bind the entire evidence set."))] = False,
                              ) -> Annotated[CallToolResult, DecisionResult]:
         items = [d.model_dump() for d in decisions] or [{"rule": rule, "decision": decision, "reason": reason}]
         if not decisions and not rule.strip():
             raise ToolError("pass decisions (a list of {rule, decision, reason}) or rule and decision")
-        return _report(reports.record_decisions, project_root, items)
+        return _report(reports.record_decisions, project_root, items, full_project=full_project)
 
     @srv.resource("cleararch://rules", mime_type="text/markdown",
                   description="Full architecture rules document.")

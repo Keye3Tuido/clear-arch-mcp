@@ -127,6 +127,8 @@ MET-05 结合窗口内变更和本次改动判断，无法读取历史时明确�
 
 MCP 日常检查（`changed` 和 `files`）默认不改写 ADR。要保持此前的每次刷新行为，请传 `refresh_adr: true`。全量检查和 `full_assessment: true` 默认刷新，`refresh_adr: false` 可关闭。暂存区快照不写 ADR。CLI 保留原有刷新行为。
 
+关闭刷新并执行完整评估时，若已有 ADR，`standard.assessment.adr_stale` 表示保存内容是否与本次渲染一致。未比较时为 `null`。历史决策标出证据是否匹配，只有文件集合和文件摘要均一致才复用语义复核。普通增量检查不为比较快照额外扫描项目。
+
 每次检查都展示失败和告警规则的摘要及逐条证据。`unchanged` 只标记重复告警。即使本次没有改动，`standard.findings` 也列出全项目严格检查发现的阻断项、告警和基线遗留，包含插件自定义规则。每项提供 `severity`、文件、行号、原因、修复建议和基线标记。相同文件和行号上的不同违规会分别显示。文本用 `baseline` 标出遗留问题，用 `project` 标出其他未在本次范围中列出的问题。
 
 如果插件无法读取源码、遗漏已分配的文件或无法解析依赖，检查会在 `notes` 标明分析缺口。测试依赖图构建失败时，无法判断的测试规则会标为 `n/a`，已查明的其他风险仍会显示。命令行和 MCP 的依赖预检及指标输出也展示诊断信息。
@@ -157,6 +159,8 @@ MCP 和 CLI JSON 的 `guidance` 对象按结果提供处理指引，MCP 文本�
 输入 `updates`（每项为 `component` 加 `layer` 或 `public`）、`tests`（测试目录或文件模式）和 `confirm`。只用于 `auto: true` 的 `arch.yml`。cleararch 不按名称识别测试代码，由 agent 用 `tests` 标记；被生产代码依赖的目录、有层的组件、覆盖某组件全部文件或全部源码的模式会被拒绝。会让未提交或创建后修改过的文件中的问题消失的修改也会被拒绝。每次修改记入 `.cleararch/layout-log.jsonl`。
 
 ### 3.7 `arch_record_decision`
+
+复核 `scope=full` 的所有证据后，传 `full_project=true` 直接绑定全量证据。默认优先绑定本次改动，缺失的规则再查全量。
 
 输入 `decisions`（每项为 `rule`、`decision`、可选的 `reason`），也可以只传一条 `rule` 和 `decision`。全部校验通过后一次写入 `.cleararch/decisions.jsonl`，有一条不合法就都不写。每条结论绑定该规则证据文件的当前摘要，证据文件改动后才重新要求复核。返回 `recorded`（第一条）和 `recorded_all`。
 

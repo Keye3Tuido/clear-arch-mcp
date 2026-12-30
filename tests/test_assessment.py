@@ -86,6 +86,9 @@ class AssessmentTest(unittest.TestCase):
         self.assertIn("CMP-01", review.keys() | checklist)
         text = __import__("cleararch.adapters.output", fromlist=["x"]).check(r, "agent")
         self.assertIn("review CLS-01", text)
+        (root / "src/domain/new.py").write_text("x = 3\n")
+        full = service.check(root, scope="full")["standard"]["assessment"]
+        self.assertEqual(full["evidence_files"]["CLS-01"], ["src/domain/a.py"])
         self.assertIn("checklist", text)
 
     def test_change_coupling_from_history(self):
@@ -131,8 +134,15 @@ class AssessmentTest(unittest.TestCase):
         self.assertTrue(adr.is_file())
         first = adr.read_text()
         self.assertIn("| CMP-01 | semantic | review |", first)
+        self.assertIn("| CLS-01 | semantic | pass |", first)
         service.check(root, scope="full")
         self.assertEqual(adr.read_text(), first)  # deterministic: no churn between checks
+        adr.write_text("older report")
+        check = service.check(root, scope="full", refresh_adr=False)
+        self.assertTrue(check["standard"]["assessment"]["adr_stale"])
+        self.assertEqual(adr.read_text(), "older report")
+        service.check(root, scope="full")
+        self.assertEqual(adr.read_text(), first)
         service.record_decision(root, "CMP-01", "a.py serves one actor (ordering)", "single use case")
         service.check(root, scope="full")
         self.assertIn("**CMP-01**", adr.read_text())
@@ -210,18 +220,27 @@ class AssessmentTest(unittest.TestCase):
 
         def check(scope="full"):
             a = service.check(root, scope=scope, refresh_adr=False)["standard"]["assessment"]
-            self.assertEqual(a["evidence_files"]["BND-01"], sorted(files))
+            self.assertEqual(a["evidence_files"]["BND-01"], sorted(f for f in files if (root / f).exists()))
             return "BND-01" in a["settled"]
 
         self.assertFalse(check())
         recorded = service.record_decision(root, "BND-01", "verified all views")
         self.assertEqual(sorted(recorded["recorded"]["files"]), sorted(files))
+        (root / files[0]).write_text(view(15))
+        reviewed = service.record_decisions(root, [{"rule": "BND-01", "decision": "reviewed all"}],
+                                            full_project=True)
+        self.assertEqual(sorted(reviewed["recorded"]["files"]), sorted(files))
+        self.assertTrue(check())
         (root / "tax.py").write_text("x = 2\n")
         self.assertTrue(check())
         for path in files[-3:]:
             (root / path).write_text(view(19))
             self.assertFalse(check())
             (root / path).write_text(view(12))
+        # A shrinking evidence set also invalidates the previous assessment.
+        (root / files[-1]).unlink()
+        self.assertFalse(check())
+        (root / files[-1]).write_text(view(12))
         (root / files[-2]).write_text(view(19))
         git(root, "add", files[-2])
         (root / files[-2]).write_text(view(12))

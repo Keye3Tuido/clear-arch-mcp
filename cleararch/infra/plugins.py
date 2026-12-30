@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import fnmatch
 import json
-import os
 import shlex
 import subprocess
 import sys
@@ -24,9 +23,11 @@ from cleararch.core.ports import PluginError, Resolution
 from cleararch.core.yamlsubset import YamlError, loads
 from cleararch.domain.model import Violation
 
+from .plugin_paths import (BUNDLED, PLUGIN_PATH_ENV as PLUGIN_PATH_ENV,
+                           project_notes as project_notes, search_path as search_path)
+
 API_VERSION = 1
 DEFAULT_TIMEOUT = 60
-PLUGIN_PATH_ENV = "CLEARARCH_PLUGIN_PATH"
 
 
 @dataclass(frozen=True)
@@ -51,11 +52,16 @@ class Plugin:
 
 def _command(raw: Any, directory: Path, what: str) -> tuple[str, ...]:
     if isinstance(raw, str):
-        parts = shlex.split(raw)
+        try:
+            parts = shlex.split(raw)
+        except ValueError as exc:
+            raise PluginError(f"{directory}/plugin.yml: invalid {what}: {exc}") from exc
     elif isinstance(raw, list) and raw and all(isinstance(x, str) for x in raw):
         parts = list(raw)
     else:
         raise PluginError(f"{directory}/plugin.yml: {what} must be a command string or list")
+    if not parts or not parts[0]:
+        raise PluginError(f"{directory}/plugin.yml: empty {what} command")
     first = parts[0]
     if first.startswith("./") or first.startswith("../"):
         target = (directory / first).resolve()
@@ -72,7 +78,7 @@ def load_plugin(directory: Path) -> Plugin:
     manifest = directory / "plugin.yml"
     try:
         data = loads(manifest.read_text(encoding="utf-8"))
-    except (OSError, YamlError) as e:
+    except (OSError, UnicodeError, YamlError) as e:
         raise PluginError(f"{manifest}: {e}") from e
     if not isinstance(data, dict) or not isinstance(data.get("name"), str):
         raise PluginError(f"{manifest}: name is required")
@@ -81,28 +87,29 @@ def load_plugin(directory: Path) -> Plugin:
     files = data.get("files") or []
     if not isinstance(files, list) or not files:
         raise PluginError(f"{manifest}: files must list at least one pattern")
+    try:
+        priority = int(data.get("priority", 0))
+    except (TypeError, ValueError) as exc:
+        raise PluginError(f"{manifest}: priority must be an integer") from exc
     return Plugin(
         name=data["name"], version=str(data.get("version", "0")), directory=directory,
         files=tuple(map(str, files)), detect=tuple(map(str, data.get("detect") or [])),
         extract=_command(data.get("extract"), directory, "extract"),
         checks=_command(data["checks"], directory, "checks") if data.get("checks") else None,
         resolve=_command(data["resolve"], directory, "resolve") if data.get("resolve") else None,
-        priority=int(data.get("priority", 0)))
+        priority=priority)
 
 
-def search_path() -> list[Path]:
-    """Plugin directories: CLEARARCH_PLUGIN_PATH entries first, then the bundled plugins."""
-    paths = [Path(p) for p in os.environ.get(PLUGIN_PATH_ENV, "").split(os.pathsep) if p]
-    bundled = Path(__file__).resolve().parent.parent / "plugins" / "languages"
-    return [*paths, bundled]
-
-
-def discover(paths: list[Path] | None = None) -> dict[str, Plugin]:
+def discover(paths: list[Path] | None = None, *, root: Path | None = None) -> dict[str, Plugin]:
     found: dict[str, Plugin] = {}
-    for base in paths if paths is not None else search_path():
+    for base in paths if paths is not None else search_path(root):
         if not base.is_dir():
             continue
-        for d in sorted(p for p in base.iterdir() if (p / "plugin.yml").is_file()):
+        try:
+            directories = sorted(p for p in base.iterdir() if (p / "plugin.yml").is_file())
+        except OSError as exc:
+            raise PluginError(f"cannot list plugins at {base}: {exc}") from exc
+        for d in directories:
             plugin = load_plugin(d)
             found.setdefault(plugin.name, plugin)  # earlier search path entries win
     return found
@@ -210,7 +217,7 @@ def parse_checks(root: Path, data: Any) -> list[Violation]:
     return out
 
 
-BUNDLED_PYTHON = Path(__file__).resolve().parent.parent / "plugins" / "languages" / "python"
+BUNDLED_PYTHON = BUNDLED / "python"
 PYTHON_CACHE_MAX_FILES = 8192
 PYTHON_CACHE_MAX_BYTES = 16 * 1024 * 1024
 

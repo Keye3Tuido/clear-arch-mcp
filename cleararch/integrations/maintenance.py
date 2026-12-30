@@ -22,7 +22,8 @@ def add(sub) -> None:
     sp.add_argument("--no-clients", action="store_true", help="install only, do not touch agent configs")
     sp.add_argument("--list-clients", action="store_true", help="list known and detected clients")
     sp = command("uninstall", help="Remove cleararch from agent configs (and with --purge, its home).")
-    sp.add_argument("--purge", action="store_true")
+    sp.add_argument("--purge", action="store_true",
+                    help="delete the entire ClearArch home, including user plugins and project trust")
     sp = command("update", help="Check GitHub Releases now and install a newer version.")
     sp.add_argument("--check-only", action="store_true")
     command("status", help="Show installed version, update state and client registrations.")

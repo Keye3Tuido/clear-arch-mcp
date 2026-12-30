@@ -20,7 +20,8 @@ def cache_dir() -> Path:
 
 def list_files(root: Path) -> list[str]:
     try:
-        return sorted(p for p in gitchanges.all_files(root) if (root / p).is_file())
+        return sorted(p for p in gitchanges.all_files(root)
+                      if not p.startswith(".cleararch/plugins/") and (root / p).is_file())
     except gitchanges.GitError:
         return walk(root)
 

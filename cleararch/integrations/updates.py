@@ -35,6 +35,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from cleararch.infra.storage import default_home as default_home
+
 from . import __version__, running_package
 
 REPOSITORY = "Keye3Tuido/clear-arch-mcp"
@@ -68,15 +70,6 @@ class UpdateError(RuntimeError):
 
 
 # ---------------------------------------------------------------- locations
-
-def default_home() -> Path:
-    env = os.environ.get("CLEARARCH_HOME")
-    if env:
-        return Path(env).expanduser()
-    if os.name == "nt":
-        return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "cleararch"
-    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "cleararch"
-
 
 def installed_root(home: Path) -> Path | None:
     """Version directory the running code came from, when it runs from ``home``."""

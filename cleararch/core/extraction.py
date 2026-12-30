@@ -1,6 +1,8 @@
 """Route files through the language plugins independently of check scope and delivery."""
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from cleararch.domain.model import Violation
@@ -10,14 +12,40 @@ from .config import Config
 from .graph import Graph
 
 
+_SNAPSHOT: ContextVar[tuple[Path, Path] | None] = ContextVar("plugin_snapshot", default=None)
+
+
+@contextmanager
+def snapshot_plugins(tree: Path, project: Path):
+    """Use tools from the checkout, never execute code from the exported index."""
+    token = _SNAPSHOT.set((tree, project))
+    try:
+        yield
+    finally:
+        _SNAPSHOT.reset(token)
+
+
+def _project(root: Path) -> Path:
+    snapshot = _SNAPSHOT.get()
+    return snapshot[1] if snapshot and snapshot[0] == root else root
+
+
 def sources(root: Path) -> list[str]:
-    available = ports.plugins().discover().values()
+    available = ports.plugins().discover(root=_project(root)).values()
     return [f for f in ports.files().list_files(root) if any(p.handles(f) for p in available)]
 
 
 def _selection(host: ports.Plugins, root: Path, cfg: Config, files: list[str]):
     """Preflight and extraction must pick the same owner for overlapping languages."""
-    plugins = host.select(host.discover(), root, cfg.languages, files)
+    project = _project(root)
+    available = host.discover(root=project)
+    try:
+        plugins = host.select(available, root, cfg.languages, files)
+    except ports.PluginError as exc:
+        notes = host.project_notes(project)
+        if notes:
+            raise ports.PluginError(f"{exc}. {' '.join(notes)}") from exc
+        raise
     return plugins, host.partition(plugins, files)
 
 

@@ -11,6 +11,15 @@ from typing import Iterator
 from cleararch.core.ports import LockTimeout
 
 
+def default_home() -> Path:
+    env = os.environ.get("CLEARARCH_HOME")
+    if env:
+        return Path(env).expanduser()
+    if os.name == "nt":
+        return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "cleararch"
+    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "cleararch"
+
+
 def text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 

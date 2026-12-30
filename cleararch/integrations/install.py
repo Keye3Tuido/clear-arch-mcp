@@ -8,6 +8,8 @@ Layout of the home (``updates.default_home()``)::
     bin/cleararch             shell shim for PATH and git hooks
     venv/                     Python with the MCP SDK (unless --python is given)
     python.json               {"python": "..."}: interpreter used by the shim and clients
+    plugins/                  user-supplied language plugins, independent of versions
+    plugin-trust/             local project grants, created on first use
 
 The launcher reads ``current.json`` on every start. A managed MCP connection also
 switches its worker after an update, without changing client configuration.
@@ -144,7 +146,7 @@ def install(home: Path | None = None, *, client_keys: list[str] | None = None,
             python: str | None = None, register_clients: bool = True) -> list[str]:
     """Install the running version and register it. ``client_keys`` None means all detected clients."""
     home = home or updates.default_home()
-    home.mkdir(parents=True, exist_ok=True)
+    (home / "plugins").mkdir(parents=True, exist_ok=True)
     out = []
     version = copy_running(home)
     updates.set_current(home, version)

@@ -77,6 +77,7 @@ CI 中可用 `cleararch check --require-standard`，不达标即失败。
 | `cleararch baseline` | 记录当前全部违规为基线 |
 | `cleararch exception list\|approve\|reject` | 由人处理 agent 提交的例外申请 |
 | `cleararch setup` | 安装 pre-commit hook，写入 `AGENTS.md` 片段 |
+| `cleararch plugins` | 查看用户目录、项目信任状态和生效的[语言插件](docs/plugins.md#自定义插件)。用 `plugins trust` 授权当前项目，用 `plugins untrust` 撤销。 |
 | `cleararch mcp` | 启动本地 stdio MCP 服务。通过安装器安装后，默认在后台检查、安装新版并自动重启服务，客户端连接保持打开。详见[自动更新](docs/clients.md#自动更新)。 |
 | `cleararch install` / `uninstall` / `status` | 用户级安装、登记到 agent、查看状态 |
 | `cleararch update` | 立即检查并安装新版 |

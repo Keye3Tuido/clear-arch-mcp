@@ -7,7 +7,7 @@ from pathlib import Path
 
 from cleararch.domain import rules
 
-from . import assess, autoconfig, compliance, config, extraction, measurements
+from . import assess, autoconfig, compliance, config, extraction, measurements, ports
 from .graph import Graph
 
 
@@ -139,7 +139,7 @@ def evaluate(root: Path, cfg: config.Config, graph: Graph | None, extra: list | 
         rep["weakened_settings"] = []
     # A clean worktree still has a full dependency graph. Surface incomplete analysis
     # there too, with notes for the current files first.
-    rep["analysis_notes"] = graph.analysis_notes(changed)
+    rep["analysis_notes"] = ports.plugins().project_notes(history or root) + graph.analysis_notes(changed)
     if commits is None:
         rep["analysis_notes"].append("Git history unavailable. Change coupling and frequency could not be assessed.")
     try:

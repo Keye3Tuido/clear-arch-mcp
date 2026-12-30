@@ -87,7 +87,7 @@ class Config:
         return next((c for c in self.components if c.name == name), None)
 
     def is_ignored(self, file: str) -> bool:
-        return matches_ignore(file, self.ignore)
+        return file.startswith(".cleararch/plugins/") or matches_ignore(file, self.ignore)
 
     def exception_for(self, rule: str, file: str, today: _dt.date) -> Exception_ | None:
         for e in self.exceptions:

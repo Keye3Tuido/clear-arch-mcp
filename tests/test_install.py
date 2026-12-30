@@ -334,6 +334,7 @@ class InstallTest(HomeCase):
         (self.user / ".cursor").mkdir()
         with mock.patch.object(install, "prepare_python", return_value=sys.executable):
             lines = install.install(self.home)
+        self.assertTrue((self.home / "plugins").is_dir())
         self.assertTrue(any(l.startswith("Codex: added") for l in lines), lines)
         self.assertTrue(any(l.startswith("Cursor: added") for l in lines), lines)
         self.assertFalse((self.user / ".claude.json").exists())  # not detected, not touched

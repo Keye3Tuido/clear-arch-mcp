@@ -130,7 +130,7 @@ def prepare(project_root: str | Path) -> tuple[Path, list[str]]:
     (plus a baseline of existing problems) when the project has none, and keep an
     auto-maintained one in step with the source tree. Returns (root, notes)."""
     root = find_root(project_root)
-    notes: list[str] = []
+    notes = ports.plugins().project_notes(root)
     path = root / _config.CONFIG_NAME
     if not path.is_file():
         if not ports.repository().is_project_root(root):
@@ -143,7 +143,8 @@ def prepare(project_root: str | Path) -> tuple[Path, list[str]]:
             hint = (" Its code is in git submodules, which are separate projects; pass one as project_root: "
                     + ", ".join(subs)) if subs else ""
             raise ServiceError(f"no source files to check under {root} (outside test, vendor, tool and docs "
-                               f"folders), so no {_config.CONFIG_NAME} was created.{hint}")
+                               f"folders), so no {_config.CONFIG_NAME} was created.{hint}"
+                               + (" " + " ".join(notes) if notes else ""))
         created_elsewhere = False
         with config_lock(root):
             created_elsewhere = (root / _config.CONFIG_NAME).is_file()  # another call won the race

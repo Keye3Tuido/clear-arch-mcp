@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Iterable, get_args
 
 from . import DEFAULT_INCLUDE, Include, Scope, ServiceError
-from . import configstore, measurements, ports
+from . import configstore, extraction, measurements, ports
 from . import assess as _assess
 from .checks import build_graph, finding, scoped
 from . import config as _config
@@ -119,7 +119,7 @@ def _check_staged(root: Path, include: set[str], use_baseline: bool, today: _dt.
     worktree = ports.worktree()
     try:
         selected = worktree.staged(root)
-        with worktree.staged_tree(root) as tree:
+        with worktree.staged_tree(root) as tree, extraction.snapshot_plugins(tree, root):
             notes = ["checked the staged (index) version of each file"]
             if not (tree / _config.CONFIG_NAME).is_file():
                 _, local_notes = prepare(root)
@@ -171,11 +171,12 @@ def _check_tree(root: Path, tree: Path, scope: str, selected: list[str] | None, 
                          today, history=root, changed=None if only is None else set(only),
                          commits=commits, dirty=dirty, snapshot=snapshot,
                          routine=routine, refresh_adr=refresh_adr)
+    notes = list(dict.fromkeys([*notes, *standard["analysis_notes"]]))
     metrics_out = snapshot.payload() if snapshot is not None else None
     if only == []:
         return {"scope": scope, "files_checked": 0, "blocking": [], "warnings": [],
                 "baseline_hits": 0, "self_review": [], "metrics": metrics_out,
-                "notes": notes + standard["analysis_notes"], "standard": standard}
+                "notes": notes, "standard": standard}
 
     assert graph is not None and extra is not None
     findings = scoped(tree, cfg, graph, extra, only, cycles="cycles" in include, today=today,
@@ -187,7 +188,7 @@ def _check_tree(root: Path, tree: Path, scope: str, selected: list[str] | None, 
         **findings,
         "self_review": _self_review(standard) if touched_source else [],
         "metrics": metrics_out,
-        "notes": notes + standard["analysis_notes"],
+        "notes": notes,
         "standard": standard,
     }
 

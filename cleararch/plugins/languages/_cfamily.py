@@ -203,11 +203,20 @@ class HeaderSearch:
         self.root = root
         self.dirs, self.inferred_dirs, self.configured = include_dirs(root)
         self.headers: dict[str, list[str]] | None = None
+        self.cache: dict[tuple[str, str], tuple[list[str], bool]] = {}
 
     def lookup(self, src: str, kind: str, name: str) -> tuple[list[str], bool]:
         name = name.replace("\\", "/")
         quoted = kind == '"'
-        search = ([(self.root / src).parent] if quoted else []) + self.dirs
+        directory = (self.root / src).parent if quoted else None
+        key = (str(directory) if directory else "", name)
+        if key not in self.cache:
+            self.cache[key] = self._resolve(directory, name)
+        return self.cache[key]
+
+    def _resolve(self, directory: Path | None, name: str) -> tuple[list[str], bool]:
+        quoted = directory is not None
+        search = ([directory] if directory else []) + self.dirs
         for directory in search:
             hit = C.rel(self.root, directory / name)
             if hit:
@@ -246,6 +255,7 @@ def extract(root: Path, files: list[str], _req: dict) -> dict:
         text = C.read_text(root / f, notes=out["notes"])
         out["files"].append({"path": f})
         with_strings = _blank_if0(C.strip_c_like(text, keep_strings=True))
+        included = []
         for m in INCLUDE.finditer(with_strings):
             kind, name = m.group(1), m.group(2).strip()
             line = C.line_of(text, m.start())
@@ -257,6 +267,7 @@ def extract(root: Path, files: list[str], _req: dict) -> dict:
                 continue
             target = matches[0] if matches else None
             if target and target != f:
+                included.append(target)
                 out["deps"].append({"from": f, "to": target, "line": line,
                                     "kind": "inferred_include" if inferred else "include"})
             elif not target:
@@ -273,7 +284,6 @@ def extract(root: Path, files: list[str], _req: dict) -> dict:
         for m in MACRO_INCLUDE.finditer(bare):
             out["notes"].append({"file": f, "line": C.line_of(bare, m.start()),
                                  "message": f"#include {m.group(1)} uses a macro; its target is not checked"})
-        included = [d["to"] for d in out["deps"] if d["from"] == f]
 
         def use(kind: str, qname: str, line: int) -> None:
             name = qname.split("::")[-1]

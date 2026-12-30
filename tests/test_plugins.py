@@ -141,6 +141,15 @@ class CppTest(PluginCase):
         self.assertEqual([(v["file"], v["line"]) for v in cycle], [("src/web/a/x.hpp", 1)])
         self.assertIn("src/web/b/y.hpp:1 -> src/web/a/x.hpp", cycle[0]["message"])
 
+    def test_header_lookup_cache_respects_relative_paths_and_angle_brackets(self):
+        for folder in ("core", "web"):
+            (self.root / f"src/{folder}/local.h").write_text("// local")
+            (self.root / f"src/{folder}/a.cpp").write_text('#include "local.h"\n#include <local.h>\n')
+        graph, _ = service.build_graph(self.root, service._load(self.root), None)
+        self.assertEqual({(d.src, d.dst) for d in graph.deps if d.src.endswith("/a.cpp")},
+                         {(f"src/{f}/a.cpp", f"src/{f}/local.h") for f in ("core", "web")})
+        self.assertEqual(sum(e.name == "local.h" for e in graph.external), 2)
+
     def test_platform_macro(self):
         (self.root / "src/core/platform.cpp").write_text("#if defined(_WIN32)\nint x;\n#endif\n")
         result = service.check(self.root, scope="files", files=["src/core/platform.cpp"])

@@ -29,7 +29,7 @@ STATE = Path(".cleararch") / "state.json"
 
 def digest(path: Path) -> str | None:
     try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
+        return hashlib.sha256(ports.storage().binary(path)).hexdigest()
     except OSError:
         return None
 
@@ -81,7 +81,7 @@ def changed_since(root: Path, commit: str | None) -> set[str] | None:
     if not commit:
         return None
     try:
-        return set(ports.vcs().changed(root, commit))
+        return set(ports.worktree().changed(root, commit))
     except ports.VcsError:
         return None
 
@@ -190,7 +190,7 @@ def unlogged_config_changes(root: Path, sources: list[str], inferred_ignore: lis
 
     from cleararch.domain.yamlsubset import YamlError, loads
     try:
-        work = loads((root / _config.CONFIG_NAME).read_text(encoding="utf-8"))
+        work = loads(ports.storage().text(root / _config.CONFIG_NAME))
     except (OSError, YamlError):
         work = None
     versions = [(c[:12], v) for c in commits if (v := _config_at(hist, c))]  # skip unparseable versions
@@ -227,7 +227,7 @@ def unapproved_exceptions(root: Path, cfg: _config.Config) -> list[dict]:
     d = root / ".cleararch" / "requests"
     for p in sorted(d.glob("*.yml")) if d.is_dir() else []:
         try:
-            data = loads(p.read_text(encoding="utf-8"))
+            data = loads(ports.storage().text(p))
         except (OSError, YamlError):
             continue
         if isinstance(data, dict) and data.get("status") == "approved":

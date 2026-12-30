@@ -2,10 +2,9 @@
 from __future__ import annotations
 
 import re
-import stat
 from pathlib import Path
 
-from .ports import files
+from .ports import files, storage
 
 _SOURCE_SUFFIXES = frozenset("""
     .py .pyi .js .jsx .mjs .cjs .ts .tsx .c .h .cc .cpp .hpp .m .mm
@@ -50,24 +49,6 @@ def _candidate(relative: Path) -> str | None:
     return None
 
 
-def _read_source(root: Path, relative: Path) -> bytes:
-    """Read a small regular file, rejecting symlinks in its relative path."""
-    path = root
-    try:
-        for part in relative.parts[:-1]:
-            path /= part
-            if not stat.S_ISDIR(path.lstat().st_mode):
-                return b""
-        path /= relative.name
-        info = path.lstat()
-        if not stat.S_ISREG(info.st_mode) or info.st_size > _FILE_LIMIT:
-            return b""
-        with path.open("rb") as source:
-            return source.read(_FILE_LIMIT + 1)
-    except OSError:
-        return b""
-
-
 def _pattern(term: str, tests: bool = False) -> re.Pattern[str]:
     symbol = re.sub(r"[-_]", "[-_]", term)
     if tests:
@@ -99,7 +80,7 @@ def locate(root: Path, query: str) -> list[str]:
         kind = _candidate(relative)
         if not kind:
             continue
-        data = _read_source(root, relative)
+        data = storage().source(root, relative, _FILE_LIMIT)
         consumed += len(data)
         if consumed > _SCAN_LIMIT:
             break

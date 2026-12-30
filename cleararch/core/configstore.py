@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from . import ports
 from cleararch.domain.config import CONFIG_NAME, Config, ConfigError, parse
 from cleararch.domain.yamlsubset import YamlError, loads
 
@@ -25,7 +26,7 @@ def load_data(root: Path) -> dict:
     if not path.is_file():
         raise ConfigError(f"{CONFIG_NAME} not found in {root}")
     try:
-        data = loads(path.read_text(encoding="utf-8"))
+        data = loads(ports.storage().text(path))
     except YamlError as e:
         raise ConfigError(f"{CONFIG_NAME}: {e}") from e
     if not isinstance(data, dict):

@@ -1,14 +1,13 @@
-"""Interfaces the use cases need from the outside world, and the errors they raise.
+"""Narrow interfaces used by checks. The composition root supplies immutable defaults.
 
-Use cases never import git or plugin code. ``cleararch/wiring.py`` (the main component)
-plugs implementations from ``cleararch.infra`` in with ``configure`` when the package is
-imported; tests may plug in fakes the same way.
+A test or embedding application can override them for its own execution context.
 """
 from __future__ import annotations
 
+from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, ContextManager, Iterator, Protocol
 
 from cleararch.domain.model import Graph, Violation
 
@@ -21,20 +20,38 @@ class PluginError(RuntimeError):
     """A language plugin could not be run or returned invalid output."""
 
 
-class Vcs(Protocol):
-    def run(self, root: Path, *args: str) -> str: ...
+class Repository(Protocol):
     def in_work_tree(self, root: Path) -> bool: ...
     def has_commits(self, root: Path) -> bool: ...
     def repo_top(self, root: Path) -> Path: ...
+    def submodules(self, root: Path) -> list[str]: ...
+    def is_project_root(self, root: Path) -> bool: ...
+
+
+class Worktree(Protocol):
     def changed(self, root: Path, base: str = "HEAD") -> list[str]: ...
     def staged(self, root: Path) -> list[str]: ...
-    def all_files(self, root: Path) -> list[str]: ...
-    def submodules(self, root: Path) -> list[str]: ...
     def snapshot_index(self, root: Path, dest: Path) -> Path: ...
-    def is_project_root(self, root: Path) -> bool: ...
+
+
+class RevisionHistory(Protocol):
+    def run(self, root: Path, *args: str) -> str: ...
     def commits(self, root: Path, days: int) -> list[list[str]] | None: ...
     def added_files(self, root: Path, base: str = "HEAD") -> list[str]: ...
     def tags(self, root: Path) -> list[tuple[str, str]]: ...
+
+
+class Storage(Protocol):
+    def text(self, path: Path) -> str: ...
+    def binary(self, path: Path) -> bytes: ...
+    def lines(self, path: Path) -> Iterator[bytes]: ...
+    def source(self, root: Path, relative: Path, limit: int) -> bytes: ...
+    def atomic_write(self, path: Path, data: bytes | str) -> None: ...
+    def config_lock(self, root: Path, wait: float) -> ContextManager: ...
+
+
+class LockTimeout(TimeoutError):
+    """A concurrent configuration update did not finish in time."""
 
 
 class Plugins(Protocol):
@@ -53,34 +70,53 @@ class Files(Protocol):
     def deploy_units(self, files: list[str]) -> list[str]: ...
 
 
-@dataclass
+@dataclass(frozen=True)
 class Ports:
-    vcs: Vcs
+    repository: Repository
+    worktree: Worktree
+    history: RevisionHistory
     plugins: Plugins
     files: Files
+    storage: Storage
 
 
-_ports: Ports | None = None
+# Initialized once during package import. New threads always have a usable default.
+DEFAULT: Ports
+_OVERRIDE: ContextVar[Ports | None] = ContextVar("cleararch_ports", default=None)
 
 
-def configure(ports: Ports) -> None:
-    global _ports
-    _ports = ports
+def configure(ports: Ports) -> Token:
+    """Use this binding in the current context until reset with its returned token."""
+    return _OVERRIDE.set(ports)
 
 
-def _get() -> Ports:
-    if _ports is None:
-        raise RuntimeError("cleararch ports are not configured; import the cleararch package")
-    return _ports
+def reset(token: Token) -> None:
+    _OVERRIDE.reset(token)
 
 
-def vcs() -> Vcs:
-    return _get().vcs
+def current() -> Ports:
+    return _OVERRIDE.get() or DEFAULT
+
+
+def repository() -> Repository:
+    return current().repository
+
+
+def worktree() -> Worktree:
+    return current().worktree
+
+
+def vcs() -> RevisionHistory:
+    return current().history
 
 
 def plugins() -> Plugins:
-    return _get().plugins
+    return current().plugins
 
 
 def files() -> Files:
-    return _get().files
+    return current().files
+
+
+def storage() -> Storage:
+    return current().storage

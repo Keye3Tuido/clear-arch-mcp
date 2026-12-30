@@ -34,6 +34,23 @@ class CliTest(ProjectCase):
             os.chdir(cwd)
         return code, out.getvalue(), err.getvalue()
 
+    def test_maintenance_dispatch_and_exit_codes(self):
+        from unittest.mock import patch
+        from cleararch.integrations import install, updates
+        with patch.object(install, "status", return_value={"installed": True}):
+            code, out, _ = self.run_cli("status")
+            self.assertEqual(code, 0)
+            self.assertIn('"installed": true', out)
+        with patch.object(updates, "check", return_value={"status": "error"}) as check:
+            code, out, _ = self.run_cli("update", "--check-only")
+            self.assertEqual(code, 2)
+            self.assertIn('"status": "error"', out)
+            check.assert_called_once_with(force=True, apply=False)
+        with patch.object(install, "install", side_effect=install.InstallError("cannot install")):
+            code, _, err = self.run_cli("install", "--no-clients")
+            self.assertEqual(code, 2)
+            self.assertIn("cannot install", err)
+
     def test_check_exit_codes_and_agent_format(self):
         self.assertEqual(self.run_cli("check")[0], 0)
         write(self.root, "src/core/entities/order.toy", "class Order\nuse src/web/controller.toy\n")

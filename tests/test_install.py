@@ -69,6 +69,19 @@ class HomeCase(unittest.TestCase):
 
 
 class UpdateCheckTest(HomeCase):
+    def test_each_provider_closes_the_error_response_before_fallback(self):
+        responses = []
+
+        def missing(url, allowed, limit):
+            error = HTTPError(url, 404, "Not Found", {}, io.BytesIO(b"missing"))
+            responses.append(error)  # keep a reference so GC cannot close it for us
+            raise error
+
+        result = updates.check(self.home, force=True, get=missing)
+        self.assertEqual(result["status"], "no_release")
+        self.assertEqual(len(responses), 3)
+        self.assertTrue(all(error.closed for error in responses))
+
     def test_version_order(self):
         v = updates.parse_version
         self.assertLess(v("0.1.0.dev0"), v("0.1.0"))

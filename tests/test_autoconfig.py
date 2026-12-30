@@ -35,11 +35,15 @@ class InferTest(unittest.TestCase):
         self.assertFalse(cfg.confirmed)
 
 
-class AutoProjectTest(unittest.TestCase):
+class AutoProjectCase(unittest.TestCase):
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self._tmp.name).resolve()
         self._env = os.environ.pop("CLEARARCH_PLUGIN_PATH", None)
+        self._new_project()
+
+    def _new_project(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
         for rel, text in {"src/domain/order.py": "from web import page\n", "src/domain/__init__.py": "",
                           "src/web/page.py": "x = 1\n", "src/web/__init__.py": ""}.items():
             (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -54,8 +58,15 @@ class AutoProjectTest(unittest.TestCase):
     def tearDown(self):
         if self._env is not None:
             os.environ["CLEARARCH_PLUGIN_PATH"] = self._env
-        self._tmp.cleanup()
 
+    def _confirmed(self):
+        service.check(self.root, scope="full")
+        self.commit()
+        service.layout(self.root, confirm=True)
+        self.commit()
+
+
+class AutoProjectTest(AutoProjectCase):
     def test_first_call_creates_config_and_baseline(self):
         r = service.check(self.root / "src", scope="full")  # any directory inside the project
         self.assertTrue((self.root / "arch.yml").is_file())
@@ -129,20 +140,6 @@ class AutoProjectTest(unittest.TestCase):
         r = service.check(self.root, scope="staged")
         self.assertEqual([v for v in r["blocking"] if v["rule"] == "STR-04"], [])
         self.assertTrue(any("stage it" in n for n in r["notes"]), r["notes"])
-
-    def test_cli_creates_config_without_root_argument(self):
-        import io
-        from contextlib import redirect_stdout
-        from cleararch.adapters import cli
-        cwd = os.getcwd()
-        os.chdir(self.root / "src")
-        try:
-            with redirect_stdout(io.StringIO()):
-                code = cli.main(["check", "--format", "agent"])
-        finally:
-            os.chdir(cwd)
-        self.assertEqual(code, 0)
-        self.assertTrue((self.root / "arch.yml").is_file())
 
     def test_confirmed_layout_adds_new_components_unclassified(self):
         service.check(self.root, scope="full")
@@ -418,12 +415,6 @@ class AutoProjectTest(unittest.TestCase):
         r = service.check(self.root)
         self.assertEqual(r["files_checked"], 1)
 
-    def test_setup_in_fresh_project(self):
-        from cleararch.integrations import setup
-        lines = setup.run(self.root)
-        self.assertTrue((self.root / "arch.yml").is_file())
-        self.assertTrue(any("pre-commit" in l for l in lines), lines)
-
     def test_layer_change_cannot_hide_violation_committed_past_hook(self):
         service.check(self.root, scope="full")
         self.commit()
@@ -433,21 +424,6 @@ class AutoProjectTest(unittest.TestCase):
         self.commit()  # e.g. --no-verify
         with self.assertRaisesRegex(service.ServiceError, "would hide problems"):
             service.layout(self.root, [{"component": "src-domain", "layer": "frameworks"}])
-
-    def test_can_depend_survives_resolve_failure(self):
-        from unittest import mock
-        from cleararch.infra import plugins as plugin_host
-        service.context(self.root)
-        with mock.patch.object(plugin_host, "resolve", side_effect=plugin_host.PluginError("boom")):
-            r = service.can_depend(self.root, "src/web/page.py", ["json"])
-        self.assertTrue(r["results"][0]["allowed"])
-        self.assertTrue(any("could not resolve" in n for n in r["notes"]))
-
-    def _confirmed(self):
-        service.check(self.root, scope="full")
-        self.commit()
-        service.layout(self.root, confirm=True)
-        self.commit()
 
     def test_standard_met_on_clean_project(self):
         (self.root / "src/domain/order.py").write_text("x = 1\n")
@@ -517,15 +493,6 @@ class AutoProjectTest(unittest.TestCase):
         self.assertEqual(s["unlogged_config_changes"], [])
         self.assertTrue(s["meets_standard"], s)
 
-    def test_cli_require_standard(self):
-        import io
-        from contextlib import redirect_stdout
-        from cleararch.adapters import cli
-        self._confirmed()  # one baselined problem: incremental passes, standard does not
-        with redirect_stdout(io.StringIO()):
-            self.assertEqual(cli.main(["check", "--root", str(self.root)]), 0)
-            self.assertEqual(cli.main(["check", "--root", str(self.root), "--require-standard"]), 1)
-
     def test_known_cycle_stays_known_when_its_anchor_moves(self):
         for i in range(3):
             (self.root / f"src/m{i}").mkdir()
@@ -571,7 +538,7 @@ class AutoProjectTest(unittest.TestCase):
     def test_hand_weakened_settings_do_not_meet_standard(self):
         for extra in ("rules:\n  DEP-01: off\n", 'ignore: ["src/domain/**"]\n'):
             with self.subTest(extra=extra):
-                self.setUp()
+                self._new_project()
                 (self.root / "src/domain/order.py").write_text("x = 1\n")
                 self._confirmed()
                 (self.root / "src/domain/late.py").write_text("from web import page\n")
@@ -599,7 +566,7 @@ class AutoProjectTest(unittest.TestCase):
         }
         for name, edit in cases.items():
             with self.subTest(name):
-                self.setUp()
+                self._new_project()
                 (self.root / "src/domain/order.py").write_text("x = 1\n")
                 self._confirmed()
                 p = self.root / "arch.yml"

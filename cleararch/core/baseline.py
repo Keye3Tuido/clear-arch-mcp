@@ -7,11 +7,10 @@ entries that no longer occur, and adding entries is an explicit, human-run step.
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 from collections.abc import Iterable
 from pathlib import Path
 
+from . import ports
 from cleararch.domain.model import Violation
 
 BASELINE_PATH = Path(".cleararch") / "baseline.json"
@@ -23,7 +22,7 @@ def load(root: Path) -> set[str]:
     if not path.is_file():
         return set()
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(ports.storage().text(path))
     except json.JSONDecodeError as e:
         raise ValueError(f"{path}: invalid JSON ({e})") from e
     if not isinstance(data, dict) or data.get("format") != FORMAT or not isinstance(data.get("entries"), list):
@@ -33,16 +32,8 @@ def load(root: Path) -> set[str]:
 
 def save(root: Path, keys: Iterable[str]) -> Path:
     path = root / BASELINE_PATH
-    path.parent.mkdir(parents=True, exist_ok=True)
     body = json.dumps({"format": FORMAT, "entries": sorted(set(keys))}, indent=2, ensure_ascii=False) + "\n"
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".baseline.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(body)
-        os.replace(tmp, path)
-    except BaseException:
-        os.unlink(tmp)
-        raise
+    ports.storage().atomic_write(path, body)
     return path
 
 

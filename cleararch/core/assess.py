@@ -66,7 +66,7 @@ def _digests(root: Path, files) -> dict[str, str | None]:
     out = {}
     for f in sorted(set(files)):
         try:
-            out[f] = hashlib.sha256((root / f).read_bytes()).hexdigest()
+            out[f] = hashlib.sha256(ports.storage().binary(root / f)).hexdigest()
         except OSError:
             out[f] = None
     return out
@@ -172,7 +172,7 @@ def _unchanged(root, results, evidence, changed, cfg):
         path = ports.files().cache_dir() / "cleararch" / "alerts" / (key + ".json")
         today = _dt.date.today().isoformat()
         try:
-            saved = json.loads(path.read_bytes())
+            saved = json.loads(ports.storage().binary(path))
         except (ValueError, OSError):
             saved = {}
         old = saved.get("rules") if isinstance(saved, dict) and saved.get("day") == today else {}
@@ -250,7 +250,7 @@ def run(root: Path, strict, graph: Graph, found: list, changed: set[str] | None,
         text = assessment.adr(results, root.name, recent)
         path = root / ADR_PATH
         try:
-            old = path.read_text(encoding="utf-8") if path.is_file() else None
+            old = ports.storage().text(path) if path.is_file() else None
             if old != text:
                 history.atomic_write(path, text.encode())
             adr_file = str(path)

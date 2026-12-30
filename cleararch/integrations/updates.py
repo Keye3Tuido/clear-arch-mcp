@@ -34,7 +34,7 @@ import tempfile
 import time
 import zipfile
 from pathlib import Path, PurePosixPath
-from typing import Callable
+from typing import Protocol
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -55,7 +55,15 @@ THROTTLE_SECONDS = 600
 DOWNLOAD_HOSTS = {"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
 _VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)(?:[.-]?(dev|a|b|rc)\.?(\d+)?)?$")
 
-Fetch = Callable[[str, set, int], bytes]
+
+class Fetch(Protocol):
+    """Transport shared by the release providers and their offline test doubles.
+
+    Redirects must stay on allowed HTTPS hosts. Reject responses larger than limit
+    bytes instead of returning truncated metadata or packages.
+    """
+
+    def __call__(self, url: str, allowed: set[str], limit: int, /) -> bytes: ...
 
 
 class UpdateError(RuntimeError):
@@ -146,6 +154,15 @@ def fetch(url: str, allowed: set, limit: int) -> bytes:
     return data
 
 
+def _download(get: Fetch, url: str, allowed: set[str], limit: int) -> bytes:
+    try:
+        return get(url, allowed, limit)
+    except HTTPError as exc:
+        # HTTPError owns the response stream even when a provider falls back on 404.
+        exc.close()
+        raise
+
+
 def _gh_api(endpoint: str) -> dict | None:
     gh = shutil.which("gh")
     if not gh:
@@ -167,7 +184,7 @@ def latest_release(repository: str, get: Fetch = fetch) -> dict | None:
     """Release metadata, or None when the repository has no release yet."""
     endpoint = f"repos/{repository}/releases/latest"
     try:
-        return json.loads(get(f"https://api.github.com/{endpoint}", {"api.github.com"}, 1024 * 1024))
+        return json.loads(_download(get, f"https://api.github.com/{endpoint}", {"api.github.com"}, 1024 * 1024))
     except HTTPError as e:
         if e.code == 404:
             return None
@@ -341,7 +358,7 @@ def install_bundle(home: Path, data: bytes) -> str:
 
 def _pypi(get: Fetch) -> dict | None:
     try:
-        data = json.loads(get(f"https://pypi.org/pypi/{PACKAGE}/json", PYPI_HOSTS, 4 * 1024 * 1024))
+        data = json.loads(_download(get, f"https://pypi.org/pypi/{PACKAGE}/json", PYPI_HOSTS, 4 * 1024 * 1024))
     except HTTPError as e:
         if e.code == 404:
             return None
@@ -359,7 +376,7 @@ def _pypi(get: Fetch) -> dict | None:
 
 def _npm(get: Fetch) -> dict | None:
     try:
-        data = json.loads(get(f"https://registry.npmjs.org/{PACKAGE}/latest", NPM_HOSTS, 1024 * 1024))
+        data = json.loads(_download(get, f"https://registry.npmjs.org/{PACKAGE}/latest", NPM_HOSTS, 1024 * 1024))
     except HTTPError as e:
         if e.code == 404:
             return None
@@ -389,7 +406,7 @@ def _github(repo: str, get: Fetch) -> dict | None:
 
 def _verified(get: Fetch, rel: dict) -> dict[str, bytes]:
     hosts = {"pypi": PYPI_HOSTS, "npm": NPM_HOSTS, "github": DOWNLOAD_HOSTS}[rel["source"]]
-    data = get(rel["url"], hosts, MAX_BYTES)
+    data = _download(get, rel["url"], hosts, MAX_BYTES)
     algo, expected = rel["check"]
     if algo == "sha256":
         ok = hashlib.sha256(data).hexdigest() == expected

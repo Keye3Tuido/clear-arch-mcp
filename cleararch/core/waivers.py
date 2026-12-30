@@ -8,12 +8,11 @@ from __future__ import annotations
 
 import datetime as _dt
 import hashlib
-import os
 import re
-import tempfile
 from pathlib import Path, PurePosixPath
 
 from cleararch.domain import config as _config
+from . import ports
 from cleararch.domain.yamlsubset import YamlError, loads
 
 REQUESTS_DIR = Path(".cleararch") / "requests"
@@ -29,18 +28,6 @@ class WaiverError(ValueError):
 def _q(value: str) -> str:
     """Double-quoted scalar that the YAML subset parser reads back unchanged."""
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t") + '"'
-
-
-def _atomic_write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-        os.replace(tmp, path)
-    except BaseException:
-        os.unlink(tmp)
-        raise
 
 
 def _norm_path(root: Path, path: str) -> str:
@@ -85,7 +72,7 @@ def request(root: Path, rule: str, path: str, reason: str, expires: str,
     rid = f"{today:%Y%m%d}-{rule}-{digest}"
     target = root / REQUESTS_DIR / f"{rid}.yml"
     if not target.exists():
-        _atomic_write(target, "".join([
+        ports.storage().atomic_write(target, "".join([
             f"id: {_q(rid)}\n", "status: pending\n", f"rule: {_q(rule)}\n", f"path: {_q(rel)}\n",
             f"reason: {_q(reason)}\n", f"expires: {exp.isoformat()}\n", f"requested: {today.isoformat()}\n"]))
     return {"id": rid, "status": "pending", "file": str(target),
@@ -99,7 +86,7 @@ def _read(root: Path, rid: str) -> tuple[Path, dict]:
     if not path.is_file():
         raise WaiverError(f"no such request: {rid}")
     try:
-        data = loads(path.read_text(encoding="utf-8"))
+        data = loads(ports.storage().text(path))
     except YamlError as e:
         raise WaiverError(f"{path}: {e}") from e
     if not isinstance(data, dict):
@@ -155,13 +142,13 @@ def approve(root: Path, rid: str, owner: str, today: _dt.date | None = None) -> 
     entry = (f"{{rule: {_q(str(data['rule']))}, path: {_q(str(data['path']))}, "
              f"reason: {_q(str(data['reason']))}, owner: {_q(owner)}, expires: {expires}}}")
     cfg_path = root / _config.CONFIG_NAME
-    old = cfg_path.read_text(encoding="utf-8")
+    old = ports.storage().text(cfg_path)
     new = _insert_exception(old, entry)
     try:
         _config.parse(loads(new), root)
     except (YamlError, _config.ConfigError) as e:
         raise WaiverError(f"arch.yml would become invalid, nothing changed: {e}") from e
-    _atomic_write(cfg_path, new)
+    ports.storage().atomic_write(cfg_path, new)
     _set_status(path, "approved", owner)
     return {"id": rid, "status": "approved", "config": str(cfg_path)}
 
@@ -175,5 +162,5 @@ def reject(root: Path, rid: str, by: str) -> dict:
 
 
 def _set_status(path: Path, status: str, by: str) -> None:
-    text = path.read_text(encoding="utf-8").replace("status: pending\n", f"status: {status}\n", 1)
-    _atomic_write(path, text + f"decided_by: {_q(by)}\n")
+    text = ports.storage().text(path).replace("status: pending\n", f"status: {status}\n", 1)
+    ports.storage().atomic_write(path, text + f"decided_by: {_q(by)}\n")

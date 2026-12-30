@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 import re
-import tempfile
 import zlib
 from pathlib import Path
 
@@ -33,19 +32,11 @@ def save(root: Path, version: str, metrics: dict[str, ComponentMetrics]) -> Path
 
 
 def atomic_write(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        os.replace(tmp, path)
-    except BaseException:
-        os.unlink(tmp)
-        raise
+    ports.storage().atomic_write(path, data)
 
 
 def load(root: Path, version: str) -> dict[str, float | None]:
-    data = json.loads(_history_path(root, version).read_text(encoding="utf-8"))
+    data = json.loads(ports.storage().text(_history_path(root, version)))
     return {n: c.get("distance") for n, c in data["components"].items()}
 
 
@@ -89,10 +80,9 @@ def append(path: Path, entries: list[dict]) -> bytes:
         page.extend(line)
 
     if path.exists():
-        with path.open("rb") as old:
-            for line in old:
-                for row in _rows(line.rstrip(b"\r\n") + b"\n"):
-                    add(row)
+        for line in ports.storage().lines(path):
+            for row in _rows(line.rstrip(b"\r\n") + b"\n"):
+                add(row)
     for entry in entries:
         for row in _rows(_line(entry)):
             add(row)
@@ -103,7 +93,7 @@ def append(path: Path, entries: list[dict]) -> bytes:
 
 def journal_head(path: Path) -> bytes:
     try:
-        return path.read_bytes()
+        return ports.storage().binary(path)
     except FileNotFoundError:
         return b""
 
@@ -135,7 +125,7 @@ def newest(path: Path, head: bytes | None = None):
                 continue  # tolerate malformed legacy lines
         if not previous:
             return
-        page = _archive(path, previous).read_bytes().replace(b"\r\n", b"\n")
+        page = ports.storage().binary(_archive(path, previous)).replace(b"\r\n", b"\n")
         if hashlib.sha256(page).hexdigest() != previous:
             raise ValueError("journal page checksum mismatch")
 
@@ -164,7 +154,7 @@ def decision_index(path: Path, head: bytes, *, write: bool) -> dict:
     if cached is not None and cached[:2] == (key, pages):
         return cached[2]
     try:
-        record = json.loads(gzip.decompress(cache.read_bytes()))
+        record = json.loads(gzip.decompress(ports.storage().binary(cache)))
         if record["format"] == 1 and record["head"] == key and record["pages"] == pages:
             index = record["rules"]
             if isinstance(index, dict) and all(

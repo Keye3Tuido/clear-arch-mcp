@@ -335,11 +335,7 @@ class AssessmentTest(unittest.TestCase):
         r = service.check(root, scope="full")
         self.assertTrue(r["standard"]["meets_standard"], r["standard"]["problems"])
         self.assertEqual(r["blocking"], [])
-        from cleararch.core import configstore
-        from cleararch.domain import metrics
-        cfg = configstore.load(root)
-        graph, _ = service.build_graph(root, cfg, None)
-        self.assertEqual(metrics.compute(cfg, graph)["src-domain"].fan_out, 0)  # test deps do not count
+        self.assertEqual(service.metrics(root)["components"]["src-domain"]["fan_out"], 0)  # test deps do not count
 
     def test_unclassified_dirs_are_not_a_way_around_can_depend(self):
         root = mk({"src/domain/a.py": "x = 1\n", "src/web/b.py": "x = 1\n"})

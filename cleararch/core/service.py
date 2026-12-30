@@ -9,6 +9,7 @@ import datetime as _dt
 import re as _re
 import shutil
 import tempfile
+from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path, PurePosixPath
 from typing import Iterable, Literal
@@ -79,96 +80,31 @@ def _source_files(root: Path) -> list[str]:
     return [f for f in ports.files().list_files(root) if any(p.handles(f) for p in plugins)]
 
 
-class _ConfigLock:
-    """Serialises read-modify-write of arch.yml and the baseline across processes.
-
-    The lock file holds the owner's pid and a random token. It is broken only when that
-    pid no longer runs, and released only by the owner whose token is still in it, so a
-    slow holder can never lose the lock to a waiter or delete someone else's lock.
-    """
-
-    def __init__(self, root: Path, wait: float = 60.0):
-        self.path = root / ".cleararch" / "arch.lock"
-        self.wait = wait
-
-    @staticmethod
-    def _alive(pid: int) -> bool:
-        import os
-        if os.name == "nt":  # os.kill would terminate the process on Windows
-            import ctypes
-            k32 = ctypes.windll.kernel32
-            handle = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-            if not handle:
-                return k32.GetLastError() == 5  # access denied: it exists
-            code = ctypes.c_ulong()
-            ok = k32.GetExitCodeProcess(handle, ctypes.byref(code))
-            k32.CloseHandle(handle)
-            return bool(ok) and code.value == 259  # STILL_ACTIVE
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return False
-        except OSError:
-            return True
-        return True
-
-    def __enter__(self):
-        import os
-        import time
-        import uuid
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        gi = self.path.parent / ".gitignore"
-        lines = gi.read_text(encoding="utf-8").splitlines() if gi.exists() else []
-        if "arch.lock" not in lines:  # a lock left by a crash must never be committed
-            gi.write_text("\n".join([*lines, "arch.lock"]) + "\n", encoding="utf-8")
-        import socket
-        self.token = f"{os.getpid()} {socket.gethostname()} {uuid.uuid4().hex}"
-        deadline = time.time() + self.wait
-        while True:
-            try:
-                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                with os.fdopen(fd, "w") as f:
-                    f.write(self.token)
-                return self
-            except FileExistsError:
-                try:
-                    owner = self.path.read_text().split()
-                    same_host = len(owner) >= 2 and owner[1] == socket.gethostname()
-                    gone = (same_host and owner[0].isdigit() and not self._alive(int(owner[0]))) or \
-                        (not same_host and time.time() - self.path.stat().st_mtime > 3600)
-                    if gone:  # owner process ended, or a lock from another host is an hour old
-                        self.path.unlink()
-                        continue
-                except (OSError, ValueError):
-                    pass
-                if time.time() > deadline:
-                    raise ServiceError("another cleararch call is updating arch.yml; try again") from None
-                time.sleep(0.05)
-
-    def __exit__(self, *exc):
-        try:
-            if self.path.read_text() == self.token:
-                self.path.unlink()
-        except OSError:
-            pass
+@contextmanager
+def _ConfigLock(root: Path, wait: float = 60.0):
+    try:
+        with ports.storage().config_lock(root, wait) as lock:
+            yield lock
+    except ports.LockTimeout as exc:
+        raise ServiceError(str(exc)) from exc
 
 
 def _state(root: Path) -> dict:
     import json
     try:
-        return json.loads((root / ".cleararch" / "state.json").read_text(encoding="utf-8"))
+        return json.loads(ports.storage().text(root / ".cleararch" / "state.json"))
     except (OSError, ValueError):
         return {}
 
 
 def _save_state(root: Path, state: dict) -> None:
     import json
-    _waivers._atomic_write(root / ".cleararch" / "state.json", json.dumps(state, indent=2) + "\n")
+    ports.storage().atomic_write(root / ".cleararch" / "state.json", json.dumps(state, indent=2) + "\n")
 
 
 def _head(root: Path) -> str | None:
     try:
-        return ports.vcs().run(root, "rev-parse", "HEAD").strip() if ports.vcs().has_commits(root) else None
+        return ports.vcs().run(root, "rev-parse", "HEAD").strip() if ports.repository().has_commits(root) else None
     except ports.VcsError:
         return None
 
@@ -187,13 +123,13 @@ def _creation(root: Path) -> str:
 
 def _write_config(root: Path, data: dict) -> None:
     path = root / _config.CONFIG_NAME
-    old = path.read_text(encoding="utf-8") if path.is_file() else ""
+    old = ports.storage().text(path) if path.is_file() else ""
     text = autoconfig.dump(data, autoconfig.user_comments(old))
     try:
         _config.parse(loads_yaml(text), root)
     except (_config.ConfigError, ValueError) as e:
         raise ServiceError(f"generated arch.yml would be invalid, nothing written: {e}") from e
-    _waivers._atomic_write(root / _config.CONFIG_NAME, text)
+    ports.storage().atomic_write(root / _config.CONFIG_NAME, text)
     _record_hashes(root)
 
 
@@ -205,17 +141,17 @@ def prepare(project_root: str | Path) -> tuple[Path, list[str]]:
     root = configstore.find_root(given)
     if root is None:
         try:
-            root = ports.vcs().repo_top(given)  # a directory inside a work tree: use its top
+            root = ports.repository().repo_top(given)  # a directory inside a work tree: use its top
         except ports.VcsError:
             root = given
     notes: list[str] = []
     path = root / _config.CONFIG_NAME
     if not path.is_file():
-        if not ports.vcs().is_project_root(root):
+        if not ports.repository().is_project_root(root):
             raise ServiceError(f"{root} has no {_config.CONFIG_NAME} and is not a project root (no git "
                                "work tree top or build file); pass the project's top directory")
         files = _source_files(root)
-        subs = [str(root / s) for s in ports.vcs().submodules(root)]
+        subs = [str(root / s) for s in ports.repository().submodules(root)]
         data = autoconfig.generate(files) if files else None
         if not data or not data["components"]:
             hint = (" Its code is in git submodules, which are separate projects; pass one as project_root: "
@@ -585,9 +521,9 @@ def _scope_files(root: Path, scope: Scope, base: str, files: Iterable[str]) -> l
         if scope == "full":
             return None
         if scope == "staged":
-            return ports.vcs().staged(root)
+            return ports.worktree().staged(root)
         if scope == "changed":
-            return ports.vcs().changed(root, base)
+            return ports.worktree().changed(root, base)
         if scope == "files":
             out = set()
             for f in files:
@@ -617,7 +553,7 @@ def check(project_root: str | Path, scope: Scope = "changed", base: str = "HEAD"
         raise ServiceError(f"unknown include values: {', '.join(sorted(unknown))}")
     _load(root)
     files = _inputs(project_root, root, files)
-    if scope in ("changed", "staged") and not ports.vcs().in_work_tree(root):
+    if scope in ("changed", "staged") and not ports.repository().in_work_tree(root):
         prep_notes = [*prep_notes, f"{root} is not a git work tree, so the whole project was checked"]
         scope = "full"
     selected = _scope_files(root, scope, base, files)
@@ -636,7 +572,7 @@ def check(project_root: str | Path, scope: Scope = "changed", base: str = "HEAD"
     tmp = Path(tempfile.mkdtemp(prefix="cleararch-index-"))
     try:
         try:
-            snap = ports.vcs().snapshot_index(root, tmp)
+            snap = ports.worktree().snapshot_index(root, tmp)
         except ports.VcsError as e:
             raise ServiceError(f"git: {e}") from e
         for keep in (_config.CONFIG_NAME, str(_baseline.BASELINE_PATH)):
@@ -649,7 +585,8 @@ def check(project_root: str | Path, scope: Scope = "changed", base: str = "HEAD"
             auto = configstore.load_data(root).get("auto")
         except _config.ConfigError:
             auto = False
-        if auto and (root / _config.CONFIG_NAME).read_bytes() != (snap / _config.CONFIG_NAME).read_bytes():
+        if auto and (ports.storage().binary(root / _config.CONFIG_NAME) !=
+                     ports.storage().binary(snap / _config.CONFIG_NAME)):
             shutil.copy2(root / _config.CONFIG_NAME, snap / _config.CONFIG_NAME)
             prep_notes = [*prep_notes, "arch.yml was updated for new source directories; stage it "
                                        "(git add arch.yml) so the commit includes the new layout"]
@@ -661,7 +598,7 @@ def check(project_root: str | Path, scope: Scope = "changed", base: str = "HEAD"
 
 def _dirty(root):
     try:
-        return ports.vcs().changed(root)
+        return ports.worktree().changed(root)
     except ports.VcsError:
         return []
 
@@ -731,7 +668,7 @@ def _untrusted(root: Path) -> set[str] | None:
     since = _creation(root)
     if since:
         try:
-            dirty |= set(ports.vcs().changed(root, since))
+            dirty |= set(ports.worktree().changed(root, since))
         except ports.VcsError:
             dirty |= set(ports.files().list_files(root))
     return dirty
@@ -740,7 +677,7 @@ def _untrusted(root: Path) -> set[str] | None:
 def _uncommitted(root: Path) -> set[str] | None:
     """Files that differ from HEAD (or are untracked); None outside git."""
     try:
-        return set(ports.vcs().changed(root, "HEAD"))
+        return set(ports.worktree().changed(root, "HEAD"))
     except ports.VcsError:
         return None
 
@@ -766,12 +703,12 @@ def rebaseline_safely(root: Path, initial: bool = False, since: str | None = Non
     if since is not None and dirty is not None:
         if since:
             try:
-                dirty |= set(ports.vcs().changed(root, since))
+                dirty |= set(ports.worktree().changed(root, since))
             except ports.VcsError:
                 dirty |= set(ports.files().list_files(root))
         else:  # arch.yml was created before the first commit: every file is newer
             dirty |= set(ports.files().list_files(root))
-    if initial and dirty is not None and not ports.vcs().has_commits(root):
+    if initial and dirty is not None and not ports.repository().has_commits(root):
         dirty = None  # no commit yet: nothing tells old problems from new ones
     def accept(v) -> bool:
         if v.key in before:
@@ -1003,7 +940,7 @@ def decide_exception(project_root: str | Path, request_id: str, approve: bool, b
 def rules_document() -> str:
     for p in _RULES_DOC_CANDIDATES:
         if p.is_file():
-            return p.read_text(encoding="utf-8")
+            return ports.storage().text(p)
     raise ServiceError("rules document not found; reinstall cleararch")
 
 
@@ -1027,7 +964,7 @@ def rule(rule_id: str) -> dict:
 def _rule_examples() -> dict:
     import json
     p = _PKG / "data" / "rule-examples.json"
-    return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+    return json.loads(ports.storage().text(p)) if p.is_file() else {}
 
 
 def self_review(rule_ids: Iterable[str] = SELF_REVIEW) -> dict:

@@ -5,6 +5,8 @@ Requires the optional ``mcp`` extra. Every tool takes an explicit absolute
 """
 from __future__ import annotations
 
+import os
+import sys
 import threading
 from typing import Annotated, Any
 
@@ -314,6 +316,11 @@ def build() -> MCPServer:
 
 
 def main() -> int:
-    _check_updates_in_background()
+    if not os.environ.get("CLEARARCH_NO_UPDATE"):
+        home = updates.default_home()
+        if updates.installed_root(home) and updates.settings(home).get("auto"):
+            from .mcp_runtime import Supervisor
+            return Supervisor(home, sys.stdout.buffer).run()
+        _check_updates_in_background()
     build().run("stdio")
     return 0

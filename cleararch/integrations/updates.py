@@ -1,15 +1,11 @@
-"""Check GitHub Releases for a newer cleararch and install it into the user-level home.
+"""Check release channels and install verified versions into the user-level home.
 
 An installed copy lives under ``<home>/versions/<version>/`` and ``<home>/current.json``
-names the active one; the launcher reads it at every start. An update downloads the
-release asset, verifies its SHA-256 (GitHub's asset digest) and its contents, extracts it
-next to the running version and then switches ``current.json`` atomically. The running
-process keeps its code; the new version takes effect the next time an agent starts the
-MCP server. A copy run from source is never modified: it only reports a newer release.
+names the active one. The MCP supervisor stages the new version alongside the running
+one and checks the replacement server before switching. Source checkouts only report.
 
-Sources are tried in order: PyPI, then npm, then GitHub Releases. The first source that
-answers decides whether a newer version exists; when downloading or verifying from it
-fails, the next source is tried. Every source publishes a digest that is checked: the
+Use the newest available version, preferring PyPI, npm and GitHub in that order
+for the same version. Every source publishes a digest that is checked: the
 SHA-256 of the PyPI wheel, the npm ``integrity`` (SHA-512) and the GitHub asset digest.
 
 Settings (``<home>/updates.json``): ``{"repository": "owner/name", "auto": true,
@@ -52,6 +48,7 @@ NPM_HOSTS = {"registry.npmjs.org"}
 MAX_BYTES = 16 * 1024 * 1024
 MAX_ENTRIES = 2000
 THROTTLE_SECONDS = 600
+RETRY_SECONDS = 30
 DOWNLOAD_HOSTS = {"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
 _VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)(?:[.-]?(dev|a|b|rc)\.?(\d+)?)?$")
 
@@ -90,7 +87,8 @@ def installed_root(home: Path) -> Path | None:
 
 def current_version(home: Path) -> str | None:
     try:
-        return json.loads((home / "current.json").read_text(encoding="utf-8"))["version"]
+        version = json.loads((home / "current.json").read_text(encoding="utf-8"))["version"]
+        return version if isinstance(version, str) and _VERSION.fullmatch(version) else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -308,11 +306,16 @@ def check_files(files: dict[str, bytes], version: str) -> dict[str, bytes]:
     return files
 
 
-def install_files(home: Path, files: dict[str, bytes]) -> str:
-    """Write verified package files to ``versions/<version>`` and make it current."""
+def install_files(home: Path, files: dict[str, bytes], *, stage_only: bool = False) -> str:
+    """Write verified files. Managed MCP workers must pass startup before activation."""
     version = files["VERSION"].decode("utf-8").strip()
+    parse_version(version)
     target = home / "versions" / version
-    if not (target / "cleararch" / "__init__.py").is_file():
+    if target.is_symlink():
+        raise UpdateError("version directory may not be a link")
+    # An interrupted or failed staging attempt can leave an incomplete copy.
+    if not all((target / rel).is_file() and (target / rel).read_bytes() == data
+               for rel, data in files.items()):
         tmp = Path(tempfile.mkdtemp(dir=_mk(home / "versions"), prefix=f".{version}."))
         try:
             for rel, data in files.items():
@@ -325,8 +328,9 @@ def install_files(home: Path, files: dict[str, bytes]) -> str:
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
-    set_current(home, version)
-    prune(home, keep=2)
+    if not stage_only:
+        set_current(home, version)
+        prune(home, keep=2)
     return version
 
 
@@ -452,14 +456,26 @@ class _Lock:
 
 # ---------------------------------------------------------------- check
 
+def activate(home: Path, version: str) -> None:
+    """Commit a tested replacement without undoing a concurrent newer update."""
+    with _Lock(home / ".update.lock"):
+        current = current_version(home)
+        if current and parse_version(current) > parse_version(version):
+            raise UpdateError(f"another server already installed {current}")
+        if current != version:
+            set_current(home, version)
+        _remember(home / "update-state.json", version)
+        prune(home)
+
+
 def check(home: Path | None = None, *, apply: bool | None = None, force: bool = False,
-          get: Fetch = fetch) -> dict:
+          get: Fetch = fetch, stage_only: bool = False) -> dict:
     """Check for a newer release; install it when running from an installed copy.
 
     Returns ``{"status": ..., "current": ..., ...}`` with status one of ``disabled``,
     ``skipped`` (checked recently), ``no_release``, ``up_to_date``, ``available`` (newer
-    release, not installed: running from source or auto updates off), ``updated``
-    (installed; restart the MCP server to use it) or ``error``.
+    release, not installed: running from source or auto updates off), ``staged``
+    (awaiting worker startup), ``updated`` (activated) or ``error``.
     """
     home = home or default_home()
     running = __version__
@@ -474,46 +490,65 @@ def check(home: Path | None = None, *, apply: bool | None = None, force: bool = 
         return {**base, "status": "error", "error": "updates.json repository must be owner/name"}
     if apply is None:
         apply = bool(cfg.get("auto", True)) and installed_root(home) is not None
+    installed = current_version(home)
+    if installed and installed != running:
+        base["installed"] = installed
+    newest_local = max([v for v in (running, installed) if v], key=parse_version)
     state_path = home / "update-state.json"
     try:
         state = json.loads(state_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        state = {}
-    if not force and time.time() - float(state.get("checked_at", 0)) < THROTTLE_SECONDS:
-        return {**base, "status": "skipped", "latest": state.get("latest")}
+        age = time.time() - float(state["checked_at"])
+        pending = state.get("latest") and parse_version(state["latest"]) > parse_version(newest_local)
+        if not force and not pending and 0 <= age < THROTTLE_SECONDS:
+            return {**base, "status": "skipped", "latest": state.get("latest"),
+                    "retry_after": THROTTLE_SECONDS - age}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, UpdateError):
+        pass
     sources = [s for s in cfg.get("sources") or SOURCES if s in SOURCES]
+    if not sources:
+        return {**base, "status": "error", "error": "no supported release sources configured"}
     errors: list[str] = []
     found: list[dict] = []
     for name in sources:
         try:
             rel = _pypi(get) if name == "pypi" else _npm(get) if name == "npm" else _github(repo, get)
-        except (UpdateError, KeyError, TypeError, ValueError, OSError) as e:
+            if rel is not None:
+                parse_version(rel["version"])
+        except (UpdateError, KeyError, TypeError, ValueError, AttributeError, OSError) as e:
             errors.append(f"{name}: {e}")
             continue
         if rel is not None:
             found.append(rel)
     if not found:
-        _remember(state_path, None)
-        if errors and len(errors) == len(sources):
+        if errors:
+            _remember(state_path, None, retry=True)
             return {**base, "status": "error", "error": "; ".join(errors)}
-        return {**base, "status": "no_release", **({"errors": errors} if errors else {})}
+        _remember(state_path, None)
+        return {**base, "status": "no_release"}
     latest = max(found, key=lambda r: parse_version(r["version"]))["version"]
-    _remember(state_path, latest)
-    installed = current_version(home)
-    newest_local = max([v for v in (running, installed) if v], key=parse_version)
     if parse_version(latest) <= parse_version(newest_local):
+        _remember(state_path, latest, retry=bool(errors))
         return {**base, "status": "up_to_date", "latest": latest,
                 "sources": {r["source"]: r["version"] for r in found},
-                **({"errors": errors} if errors else {}),
-                **({"installed": installed} if installed and installed != running else {})}
+                **({"errors": errors} if errors else {})}
+    # A forced check may have found a new release inside the previous success window.
+    # Until installation succeeds it must not suppress the next automatic attempt.
+    _remember(state_path, latest, retry=True)
     if not apply:
         return {**base, "status": "available", "latest": latest, **({"errors": errors} if errors else {}),
                 "how": "run: cleararch update (installed copy) or pip install -U cleararch"}
     # Prefer the source order (PyPI, npm, GitHub) among sources that have the newest version.
     for rel in [r for r in found if parse_version(r["version"]) == parse_version(latest)]:
         try:
+            files = _verified(get, rel)
             with _Lock(home / ".update.lock"):
-                version = install_files(home, _verified(get, rel))
+                current = current_version(home)
+                if current and parse_version(current) >= parse_version(latest):
+                    return {**base, "status": "up_to_date", "latest": latest, "installed": current}
+                version = install_files(home, files, stage_only=stage_only)
+            if stage_only:
+                return {**base, "status": "staged", "latest": version, "source": rel["source"]}
+            _remember(state_path, version)
             return {**base, "status": "updated", "latest": latest, "installed": version, "source": rel["source"],
                     "how": "restart the MCP server (or the agent) to use the new version"}
         except (UpdateError, KeyError, TypeError, ValueError, OSError) as e:
@@ -521,9 +556,9 @@ def check(home: Path | None = None, *, apply: bool | None = None, force: bool = 
     return {**base, "status": "error", "latest": latest, "error": "; ".join(errors)}
 
 
-def _remember(path: Path, latest: str | None) -> None:
+def _remember(path: Path, latest: str | None, *, retry: bool = False) -> None:
     try:
-        atomic_write(path, json.dumps({"checked_at": time.time(), "latest": latest,
+        atomic_write(path, json.dumps({"checked_at": 0 if retry else time.time(), "latest": latest,
                                        "at": _dt.datetime.now(_dt.timezone.utc).isoformat()}) + "\n")
     except OSError:
         pass
@@ -532,8 +567,14 @@ def _remember(path: Path, latest: str | None) -> None:
 def summary(result: dict) -> str | None:
     """One line for agents and people, or None when there is nothing to say."""
     s = result.get("status")
+    if s == "error":
+        return f"cleararch update failed: {result.get('error', 'unknown error')}"
+    if s in ("skipped", "up_to_date") and result.get("installed") and result["installed"] != result["current"]:
+        return f"cleararch {result['installed']} installed; restart pending (running {result['current']})."
     if s == "updated":
         return f"cleararch {result['installed']} was installed; restart the MCP server to use it."
     if s == "available":
         return f"cleararch {result['latest']} is available (running {result['current']})."
+    if result.get("errors"):
+        return "cleararch update check incomplete: " + "; ".join(result["errors"])
     return None

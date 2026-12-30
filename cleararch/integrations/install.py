@@ -9,9 +9,8 @@ Layout of the home (``updates.default_home()``)::
     venv/                     Python with the MCP SDK (unless --python is given)
     python.json               {"python": "..."}: interpreter used by the shim and clients
 
-Because clients start the launcher, which reads ``current.json`` on every start, an
-update installed by ``updates.check`` takes effect the next time an agent starts the
-server, without touching any client config again.
+The launcher reads ``current.json`` on every start. A managed MCP connection also
+switches its worker after an update, without changing client configuration.
 """
 from __future__ import annotations
 

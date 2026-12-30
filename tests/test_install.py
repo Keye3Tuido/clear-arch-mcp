@@ -132,6 +132,46 @@ class UpdateCheckTest(HomeCase):
         r = updates.check(self.home, force=True, get=boom)
         self.assertEqual(r["status"], "error")
 
+    def test_failed_or_check_only_does_not_delay_installation(self):
+        good = fake_github("v9.0.0", bundle("9.0.0"))
+        bad = fake_github("v9.0.0", b"invalid")
+        for case, get, apply in [("failed", bad, True), ("check-only", good, False)]:
+            with self.subTest(case=case):
+                home = self.home / case
+                updates.check(home, get=fake_github(cleararch.__version__))
+                result = updates.check(home, apply=apply, force=True, get=get)
+                self.assertIn(result["status"], ("error", "available"))
+                self.assertIsNotNone(updates.summary(result))
+                self.assertEqual(updates.check(home, apply=True, get=good)["status"], "updated")
+                again = updates.check(home, apply=True, get=good)
+                self.assertIn("9.0.0", updates.summary(again))
+
+    def test_retry_after_offline_and_malformed_cache(self):
+        self.home.mkdir()
+        state = self.home / "update-state.json"
+        state.write_text('{"checked_at": "broken"}')
+        failed = updates.check(self.home, get=mock.Mock(side_effect=OSError("offline")))
+        self.assertIn("offline", updates.summary(failed))
+        self.assertEqual(updates.check(self.home, get=fake_github(cleararch.__version__))["status"], "up_to_date")
+
+    def test_staging_does_not_activate_an_unproven_version(self):
+        get = fake_github("v9.0.0", bundle("9.0.0"))
+        result = updates.check(self.home, get=get, apply=True, stage_only=True)
+        self.assertEqual(result["status"], "staged")
+        self.assertIsNone(updates.current_version(self.home))
+        self.assertTrue((self.home / "versions/9.0.0/cleararch/__init__.py").is_file())
+        damaged = self.home / "versions/9.0.0/cleararch/core/service.py"
+        damaged.unlink()
+        self.assertEqual(updates.check(self.home, get=get, apply=True, stage_only=True)["status"], "staged")
+        self.assertTrue(damaged.is_file())
+        self.assertIsNone(updates.current_version(self.home))
+
+    def test_slow_session_never_overwrites_a_newer_installation(self):
+        updates.set_current(self.home, "9.1.0")
+        with self.assertRaises(updates.UpdateError):
+            updates.activate(self.home, "9.0.0")
+        self.assertEqual(updates.current_version(self.home), "9.1.0")
+
 
 def wheel(version: str) -> bytes:
     buf = io.BytesIO()

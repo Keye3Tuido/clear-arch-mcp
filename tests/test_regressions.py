@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 from cleararch.core import service
-from tests.test_core import git
+from tests.test_core import git, make_symlink
 
 ARCH = """\
 version: 1
@@ -165,14 +165,19 @@ class HeaderSearchTest(Case):
         self.assertFalse(result["blocking"])
         self.assertIn("ambiguous include api.h", " ".join(result["notes"]))
 
-    def test_no_guess_for_external_relative_or_outside_files(self):
+    def test_no_guess_for_external_or_relative_files(self):
         src = "src/core/a.cpp"
         root = self.make("cpp", {src: "", "src/web/real.h": "", "src/web/windows.h": ""},
                          forbidden='"windows.h"')
-        (root / "src/web/escape.h").symlink_to(Path(__file__).resolve())
-        results = service.can_depend(root, src, ["<windows.h>", "missing/real.h", "escape.h"])["results"]
+        results = service.can_depend(root, src, ["<windows.h>", "missing/real.h"])["results"]
         self.assertEqual(results[0]["rule"], "DEP-05")
         self.assertTrue(all("resolved" not in r for r in results))
+
+    def test_no_guess_for_outside_symlinks(self):
+        src = "src/core/a.cpp"
+        root = self.make("cpp", {src: "", "src/web/real.h": ""})
+        make_symlink(root / "src/web/escape.h", Path(__file__).resolve())
+        self.assertNotIn("resolved", service.can_depend(root, src, ["escape.h"])["results"][0])
 
 
 class CFamilyTest(Case):

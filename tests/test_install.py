@@ -16,6 +16,7 @@ from urllib.error import HTTPError
 
 import cleararch
 from cleararch.integrations import clients, install, updates
+from tests.test_core import environment
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -59,12 +60,12 @@ class HomeCase(unittest.TestCase):
         self.home = Path(self._tmp.name) / "home"
         self.user = Path(self._tmp.name) / "user"
         self.user.mkdir()
-        self._env = mock.patch.dict(os.environ, {"CLEARARCH_HOME": str(self.home), "HOME": str(self.user)})
-        self._env.start()
-        os.environ.pop("CLEARARCH_NO_UPDATE", None)
+        self._env = environment(CLEARARCH_HOME=str(self.home), HOME=str(self.user),
+                                CLEARARCH_NO_UPDATE=None, CLEARARCH_PLUGIN_PATH=None)
+        self._env.__enter__()
+        self.addCleanup(self._env.__exit__, None, None, None)
 
     def tearDown(self):
-        self._env.stop()
         self._tmp.cleanup()
 
 
@@ -110,7 +111,7 @@ class UpdateCheckTest(HomeCase):
         get = fake_github(cleararch.__version__)
         updates.check(self.home, force=True, get=get)
         self.assertEqual(updates.check(self.home, get=get)["status"], "skipped")
-        with mock.patch.dict(os.environ, {"CLEARARCH_NO_UPDATE": "1"}):
+        with environment(CLEARARCH_NO_UPDATE="1"):
             self.assertEqual(updates.check(self.home, force=True, get=get)["status"], "disabled")
 
     def test_rejects_bad_packages(self):
@@ -340,7 +341,8 @@ class InstallTest(HomeCase):
         self.assertFalse((self.user / ".claude.json").exists())  # not detected, not touched
         self.assertEqual(updates.current_version(self.home), cleararch.__version__)
         launcher = self.home / install.LAUNCHER
-        self.assertIn(str(launcher), (self.user / ".codex" / "config.toml").read_text())
+        self.assertIn(json.dumps(str(launcher), ensure_ascii=False),
+                      (self.user / ".codex" / "config.toml").read_text(encoding="utf-8"))
         env = {**os.environ, "CLEARARCH_NO_UPDATE": "1"}
         env.pop("PYTHONPATH", None)
         r = subprocess.run([sys.executable, "-I", str(launcher), "--version"], capture_output=True, text=True, env=env)

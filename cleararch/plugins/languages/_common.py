@@ -30,7 +30,8 @@ def fail(message: str) -> None:
 
 
 def emit(data: Any) -> None:
-    json.dump(data, sys.stdout, ensure_ascii=False)
+    # Isolated plugin interpreters may have a different stdio code page than the host.
+    json.dump(data, sys.stdout, ensure_ascii=True)
     sys.stdout.write("\n")
 
 

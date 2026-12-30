@@ -14,7 +14,7 @@ from pathlib import Path
 
 from cleararch.core import configstore, service, waivers
 from cleararch.domain.model import Violation
-from tests.test_core import ProjectCase, git, write
+from tests.test_core import ProjectCase, environment, git, write
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -284,7 +284,8 @@ class McpProtocolTest(ProjectCase):
 
     def test_default_check_shows_every_candidate_and_long_evidence(self):
         from unittest.mock import patch
-        long_path = "src/web/" + "nested/" * 38 + "last.toy"
+        segment = "嵌套/" if os.name == "nt" else "nested/"
+        long_path = "src/web/" + segment * 38 + "last.toy"
         write(self.root, long_path, "class Last\n")
         paths = ["src/core/entities/order.toy", "src/core/usecases/place.toy", long_path, "src/main/main.toy"]
         with patch.object(service.ports.vcs(), "commits", return_value=[paths] * 3):
@@ -387,11 +388,10 @@ class McpProtocolTest(ProjectCase):
 
     def test_guidance_maintenance_is_deferred_and_failure_does_not_stop_checks(self):
         from unittest.mock import patch
-        with patch.dict(mcp_server._UPDATE, clear=True), patch.dict(os.environ), \
+        with patch.dict(mcp_server._UPDATE, clear=True), environment(CLEARARCH_NO_UPDATE=None), \
                 patch.object(mcp_server, "_GUIDANCE_NOTES", []), \
                 patch.object(mcp_server.threading, "Thread") as worker, \
                 patch.object(mcp_server.updates, "sync_guidance", side_effect=OSError("busy")) as sync:
-            os.environ.pop("CLEARARCH_NO_UPDATE", None)
             self.assertEqual(mcp_server._update_note(), [])
             sync.assert_not_called()
             worker.call_args.kwargs["target"]()

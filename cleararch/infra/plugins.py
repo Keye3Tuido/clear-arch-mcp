@@ -187,12 +187,12 @@ def _rel(root: Path, path: Any, what: str) -> str:
     if not isinstance(path, str) or not path:
         raise PluginError(f"plugin output: {what} must be a non-empty string")
     p = PurePosixPath(path.replace("\\", "/"))
-    if p.is_absolute():
+    if p.is_absolute() or Path(path).is_absolute():
         try:
             p = PurePosixPath(Path(path).resolve().relative_to(root.resolve()).as_posix())
         except ValueError as e:
             raise PluginError(f"plugin output: {what} {path!r} is outside the project") from e
-    if ".." in p.parts:
+    if ".." in p.parts or (Path(path).drive and not Path(path).is_absolute()):
         raise PluginError(f"plugin output: {what} {path!r} escapes the project")
     return str(p)
 

@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest import mock
 
 from cleararch.core import assess, history
+from tests.test_core import make_symlink
 
 
 class DecisionIndexTests(unittest.TestCase):
@@ -52,7 +53,7 @@ class DecisionIndexTests(unittest.TestCase):
             path = Path(folder) / assess.DECISIONS
             archive = path.parent / "archive" / "decisions"
             archive.mkdir(parents=True)
-            (archive / "orphan.jsonl").symlink_to("missing")
+            make_symlink(archive / "orphan.jsonl", "missing")
             entry = {"rule": "A", "decision": "yes", "files": {"one": "hash"}}
             assess.append_decisions(Path(folder), [entry])
             index = history.decision_index(path, history.journal_head(path), write=True)

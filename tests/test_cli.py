@@ -103,7 +103,7 @@ class CliTest(ProjectCase):
         code, out, _ = self.run_cli("can-depend", "src/core/usecases/place.toy",
                                     "src/core/entities/order.toy", "sqlite3")
         self.assertEqual(code, 1)
-        self.assertIn("src/core/entities/order.toy: allowed", out)
+        self.assertIn("src/core/entities/order.toy: allowed", out.replace(os.sep, "/"))
         self.assertIn("sqlite3: denied by DEP-05", out)
 
     def test_standard_failure_matches_exit_status_in_every_format(self):

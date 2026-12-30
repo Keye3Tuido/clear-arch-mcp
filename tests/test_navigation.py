@@ -3,6 +3,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from cleararch.core.navigation import locate
+from tests.test_core import make_symlink
 
 
 class NavigationTests(TestCase):
@@ -35,18 +36,21 @@ class NavigationTests(TestCase):
             "src/worker.go:1",
         ])
 
-    def test_skips_secrets_non_source_files_and_symlinks(self):
+    def test_skips_secrets_and_non_source_files(self):
         self.write("dev.yaml", "fetch_records: ignored\n")
         self.write("secrets/env.py", "fetch_records()\n")
         self.write("dev.config.ts", "fetch_records()\n")
         self.write(".private/local.py", "fetch_records()\n")
+        self.assertEqual(locate(self.root, "fetch_records"), [])
+        self.assertEqual(locate(self.root, "./*"), [])
+
+    def test_skips_symlinks(self):
         with TemporaryDirectory() as outside:
             external = Path(outside) / "external.py"
             external.write_text("fetch_records()\n", encoding="utf-8")
-            (self.root / "external.py").symlink_to(external)
-            (self.root / "external-dir").symlink_to(outside, target_is_directory=True)
+            make_symlink(self.root / "external.py", external)
+            make_symlink(self.root / "external-dir", outside, directory=True)
             self.assertEqual(locate(self.root, "fetch_records"), [])
-        self.assertEqual(locate(self.root, "./*"), [])
 
     def test_returns_bounded_output(self):
         for index in range(32):

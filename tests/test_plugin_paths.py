@@ -1,17 +1,15 @@
 """Custom plugins are tools belonging to a user or an explicitly trusted checkout."""
 import asyncio
 import io
-import os
 import shutil
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from unittest.mock import patch
 
 from cleararch.adapters import cli
 from cleararch.core import service
 from cleararch.infra import plugins
 from cleararch.integrations import updates
-from tests.test_core import ARCH_YML, FIXTURE_PLUGINS, git, write
+from tests.test_core import ARCH_YML, FIXTURE_PLUGINS, environment, git, write
 from tests.test_install import HomeCase, bundle
 
 
@@ -25,7 +23,6 @@ except ImportError:
 class PluginPathsTest(HomeCase):
     def setUp(self):
         super().setUp()
-        os.environ.pop("CLEARARCH_PLUGIN_PATH", None)
         self.root = (self.user / "shop").resolve()
         self.root.mkdir()
         self.personal = self.home / "plugins"
@@ -55,7 +52,7 @@ class PluginPathsTest(HomeCase):
         other = self.user / "other"
         shutil.copytree(self.local, other / ".cleararch/plugins")
         self.assertEqual(owner(other), (self.personal / "toy").resolve())
-        with patch.dict(os.environ, {"CLEARARCH_PLUGIN_PATH": str(FIXTURE_PLUGINS)}):
+        with environment(CLEARARCH_PLUGIN_PATH=str(FIXTURE_PLUGINS)):
             self.assertEqual(owner(self.root), (FIXTURE_PLUGINS / "toy").resolve())
         self.command("untrust")
         self.assertEqual(owner(self.root), (self.personal / "toy").resolve())
@@ -118,7 +115,7 @@ class PluginPathsTest(HomeCase):
 
     def test_project_local_home_is_not_implicit_trust(self):
         shutil.copytree(FIXTURE_PLUGINS, self.local)
-        with patch.dict(os.environ, {"CLEARARCH_HOME": str(self.root / ".cleararch")}):
+        with environment(CLEARARCH_HOME=str(self.root / ".cleararch")):
             self.assertNotIn("toy", plugins.discover(root=self.root))
 
     def test_autoconfiguration_ignores_plugin_implementation_and_uses_custom_sources(self):

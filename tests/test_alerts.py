@@ -1,4 +1,5 @@
 """Default rule checks, change history and developer-facing signals."""
+import os
 import unittest
 from unittest.mock import patch
 
@@ -283,7 +284,7 @@ class Alerts(unittest.TestCase):
         self.assertFalse((self.root / ".cleararch/metrics/v2.json").exists())
 
     def test_git_history_keeps_unusual_paths(self):
-        name = "src/domain/test\r文件.py"
+        name = "src/domain/test　文件.py" if os.name == "nt" else "src/domain/test\r文件.py"
         (self.root / name).write_text("x = 1")
         git(self.root, "add", "src")
         git(self.root, "commit", "-qm", "add")

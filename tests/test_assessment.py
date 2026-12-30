@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import tempfile
 import textwrap
 import unittest
@@ -15,8 +14,10 @@ from cleararch.domain import assessment
 from tests.test_core import git
 
 
-def mk(files: dict[str, str]) -> Path:
-    root = Path(tempfile.mkdtemp()).resolve()
+def mk(files: dict[str, str], *, cleanup=unittest.addModuleCleanup) -> Path:
+    folder = tempfile.TemporaryDirectory()
+    cleanup(folder.cleanup)
+    root = Path(folder.name).resolve()
     for rel, text in files.items():
         p = root / rel
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -215,8 +216,7 @@ class AssessmentTest(unittest.TestCase):
 
         files = [f"src/views/view{i}.py" for i in range(11)] + [
             "src/views/订单 + tax.py", "src/views/price+tax.py", "src/views/item[1].py"]
-        root = mk({**{path: view(12) for path in files}, "tax.py": "x = 1\n"})
-        self.addCleanup(shutil.rmtree, root)
+        root = mk({**{path: view(12) for path in files}, "tax.py": "x = 1\n"}, cleanup=self.addCleanup)
 
         def check(scope="full"):
             a = service.check(root, scope=scope, refresh_adr=False)["standard"]["assessment"]
@@ -251,8 +251,8 @@ class AssessmentTest(unittest.TestCase):
         root = mk({"src/domain/model.py": "class Entity: pass",
                    "src/web/page.py": "class Page: pass",
                    "src/usecases/bad.py": "from web.page import Page\ndef use(p: Page): pass",
-                   "src/usecases/read + save.py": "from domain.model import Entity\ndef save(e: Entity): pass"})
-        self.addCleanup(shutil.rmtree, root)
+                   "src/usecases/read + save.py": "from domain.model import Entity\ndef save(e: Entity): pass"},
+                  cleanup=self.addCleanup)
         a = service.check(root, scope="full")["standard"]["assessment"]
         rule = next(r for r in a["rules"] if r["id"] == "DEP-07")
         self.assertEqual(rule["status"], "fail")
@@ -260,8 +260,7 @@ class AssessmentTest(unittest.TestCase):
         self.assertIn("src/usecases/bad.py", a["evidence_files"]["DEP-07"])
 
     def test_deleted_file_is_not_missing_review_evidence(self):
-        root = mk({"src/domain/gone.py": "a = 1", "src/domain/keep.py": "b = 1"})
-        self.addCleanup(shutil.rmtree, root)
+        root = mk({"src/domain/gone.py": "a = 1", "src/domain/keep.py": "b = 1"}, cleanup=self.addCleanup)
         (root / "src/domain/gone.py").unlink()
         (root / "src/domain/keep.py").write_text("b = 2")
         a = service.check(root, refresh_adr=False)["standard"]["assessment"]

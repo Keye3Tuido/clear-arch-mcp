@@ -184,7 +184,7 @@ class AutoProjectTest(AutoProjectCase):
             top.mkdir()
             git(top, "init", "-q")
             git(top, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "Libraries/code")
-            with self.assertRaisesRegex(service.ServiceError, "submodules.*Libraries/code"):
+            with self.assertRaisesRegex(service.ServiceError, r"submodules.*Libraries[/\\]code"):
                 service.check(top)
             self.assertFalse((top / "arch.yml").exists())
 

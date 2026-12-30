@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import textwrap
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -42,6 +43,33 @@ def git(root: Path, *args: str) -> None:
                         "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"})
 
 
+@contextmanager
+def environment(**settings):
+    """Restore only keys we touch. Clearing os.environ loses empty Git values on Windows."""
+    def apply(values):
+        for key, value in values.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+    old = {key: os.environ.get(key) for key in settings}
+    try:
+        apply(settings)
+        yield
+    finally:
+        apply(old)
+
+
+def make_symlink(path: Path, target: str | Path, *, directory: bool = False) -> None:
+    try:
+        path.symlink_to(target, target_is_directory=directory)
+    except OSError as exc:
+        if os.name == "nt" and getattr(exc, "winerror", None) == 1314:
+            raise unittest.SkipTest("Windows did not grant permission to create symlinks") from exc
+        raise
+
+
 class ProjectCase(unittest.TestCase):
     """A clean sample project committed to a throwaway git repository."""
 
@@ -57,6 +85,8 @@ class ProjectCase(unittest.TestCase):
         write(self.root, "src/web/controller.toy", "class Controller\nuse src/core/usecases/api/port.toy\nlib sqlite3\n")
         write(self.root, "src/main/main.toy", "class Main\nuse src/web/controller.toy\n")
         git(self.root, "init", "-q")
+        # Staged content and working-tree fixtures must have the same bytes.
+        git(self.root, "config", "--local", "core.autocrlf", "false")
         git(self.root, "add", "-A")
         git(self.root, "commit", "-q", "-m", "init")
 

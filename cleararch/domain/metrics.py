@@ -6,17 +6,32 @@ toward Fan-out when it lies inside and depends on a file outside.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 
-from .config import Config
-from .model import ComponentMetrics, Graph, Violation
+from . import changes
+from .config import Component, Layout, MetricPolicy
+from .model import ComponentMetrics, DependencyGraph, MetricGraph, Violation
 from .rules import component_edges
 
 PAIN_MAX = 0.3      # zone of pain: A and I both below this
 USELESS_MIN = 0.7   # zone of uselessness: A and I both above this
 
 
-def compute(cfg: Config, graph: Graph) -> dict[str, ComponentMetrics]:
-    comp_of = {f: cfg.component_of(f) for f in graph.files if not cfg.is_ignored(f) and not cfg.is_test(f)}
+def measure(cfg: MetricPolicy, graph: MetricGraph, commits: Iterable[Sequence[str]] | None,
+            changed: Iterable[str] = (), *, include_pairs: bool = False
+            ) -> tuple[dict[str, ComponentMetrics], list[Violation], changes.Activity]:
+    """Use one production file map for structural metrics and change history."""
+    owners = changes.production_components(cfg, graph)
+    table = _compute(cfg, graph, owners)
+    activity = changes.analyze(owners, commits, changed, include_pairs=include_pairs)
+    return table, violations(cfg, graph, table, activity.volatile), activity
+
+
+def compute(cfg: Layout, graph: MetricGraph) -> dict[str, ComponentMetrics]:
+    return _compute(cfg, graph, changes.production_components(cfg, graph))
+
+
+def _compute(cfg: Layout, graph: MetricGraph, comp_of: dict[str, Component]) -> dict[str, ComponentMetrics]:
     fan_in: dict[str, set[str]] = {c.name: set() for c in cfg.components}
     fan_out: dict[str, set[str]] = {c.name: set() for c in cfg.components}
     for d in graph.deps:
@@ -66,7 +81,7 @@ def summary(metrics: dict[str, ComponentMetrics]) -> dict[str, float | list[str]
     return {"mean": round(mean, 3), "variance": round(var, 3), "outliers": outliers}
 
 
-def violations(cfg: Config, graph: Graph, metrics: dict[str, ComponentMetrics],
+def violations(cfg: MetricPolicy, graph: DependencyGraph, metrics: dict[str, ComponentMetrics],
                volatile: set[str] | None = None) -> list[Violation]:
     """MET-01, MET-03, MET-05, MET-06 as warnings (severity may be overridden in config).
 
@@ -112,7 +127,7 @@ def violations(cfg: Config, graph: Graph, metrics: dict[str, ComponentMetrics],
 
 # ---------------------------------------------------------------- history comparison (MET-07)
 
-def compare(cfg: Config, current: dict[str, ComponentMetrics], previous: dict[str, float | None],
+def compare(cfg: MetricPolicy, current: dict[str, ComponentMetrics], previous: dict[str, float | None],
             version: str) -> list[dict]:
     """Components whose D rose by more than ``d_jump`` since ``version``."""
     out = []

@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import os
 import subprocess
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
-from cleararch.domain.autoconfig import PROJECT_MARKERS
+from cleararch.core.autoconfig import PROJECT_MARKERS
 
 
 from cleararch.core.ports import VcsError as GitError  # noqa: E402  (the port's error type)
@@ -91,6 +94,13 @@ def snapshot_index(root: Path, dest: Path) -> Path:
     return dest.resolve() / root.resolve().relative_to(top)
 
 
+@contextmanager
+def staged_tree(root: Path) -> Iterator[Path]:
+    """Own the lifetime of the exported index, including failed checks."""
+    with tempfile.TemporaryDirectory(prefix="cleararch-index-") as dest:
+        yield snapshot_index(root, Path(dest))
+
+
 def submodules(root: Path) -> list[str]:
     """Paths (relative to ``root``) of git submodules checked out below ``root``."""
     try:
@@ -136,8 +146,12 @@ def commits(root: Path, days: int) -> list[list[str]] | None:
     return result
 
 
-def added_files(root: Path, base: str = "HEAD") -> list[str]:
-    """Files that are new relative to ``base`` (added or untracked)."""
+def added_files(root: Path, base: str = "HEAD", *, staged: bool = False) -> list[str]:
+    """New paths in the index or work tree. An unborn HEAD has an empty base."""
+    if staged:
+        revision = [base] if has_commits(root) or base != "HEAD" else []
+        return _paths(_git(root, "diff", "--cached", "--relative", "--name-only", "-z",
+                           "--diff-filter=A", *revision, "--"))
     try:
         if has_commits(root):
             added = _paths(_git(root, "diff", "--relative", "--name-only", "-z", "--diff-filter=A", base, "--"))
@@ -152,7 +166,10 @@ def added_files(root: Path, base: str = "HEAD") -> list[str]:
 def tags(root: Path) -> list[tuple[str, str]]:
     """(tag, commit) pairs, oldest first."""
     try:
-        out = _git(root, "for-each-ref", "--sort=creatordate", "--format=%(refname:short) %(objectname)", "refs/tags")
+        out = _git(root, "for-each-ref", "--sort=creatordate",
+                   "--format=%(refname:strip=2) %(objectname) %(*objectname)", "refs/tags")
     except GitError:
         return []
-    return [tuple(l.split()[:2]) for l in out.splitlines() if len(l.split()) >= 2]
+    # Annotated tags point to a tag object. Its peeled ID is the commit to compare with HEAD.
+    return [(name, peeled or direct) for name, direct, peeled in
+            (line.split(" ", 2) for line in out.splitlines())]

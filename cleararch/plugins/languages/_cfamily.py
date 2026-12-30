@@ -123,7 +123,9 @@ def _hidden(root: Path, p: Path) -> bool:
 
 def _members(body: str) -> list[tuple[str, bool]]:
     """Top-level statements of a class body: (text, ended_with_a_braced_body)."""
-    stmts, cur, depth = [], [], 0
+    stmts: list[tuple[str, bool]] = []
+    cur: list[str] = []
+    depth = 0
     for ch in body:
         if ch == "{":
             depth += 1
@@ -241,7 +243,7 @@ def extract(root: Path, files: list[str], _req: dict) -> dict:
     search = HeaderSearch(root)
     out: dict = {"files": [], "deps": [], "symbols": [], "external": [], "uses": [], "notes": [], "facts": []}
     for f in files:
-        text = C.read_text(root / f)
+        text = C.read_text(root / f, notes=out["notes"])
         out["files"].append({"path": f})
         with_strings = _blank_if0(C.strip_c_like(text, keep_strings=True))
         for m in INCLUDE.finditer(with_strings):
@@ -292,7 +294,7 @@ def extract(root: Path, files: list[str], _req: dict) -> dict:
 def resolve(root: Path, src: str, specs: list[str]) -> list[dict]:
     """Specifiers as written in an include: ``<x.h>``, ``"x.h"`` or a bare ``x.h`` (quoted)."""
     search = HeaderSearch(root)
-    out = []
+    out: list[dict] = []
     for spec in specs:
         s = spec.strip()
         kind, name = ('<', s[1:-1]) if s.startswith("<") and s.endswith(">") else \

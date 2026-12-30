@@ -12,13 +12,17 @@ Statuses: pass, fail, warn, info, review, n/a.
 """
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-from .config import UNCLASSIFIED, Config
-from .model import ComponentMetrics, Graph, Violation
+from . import changes
+from .assessment_report import (
+    ADR_BYTES as ADR_BYTES, ADR_DECISIONS as ADR_DECISIONS, ADR_WINDOW as ADR_WINDOW,
+    adr as adr, overview as overview,
+)
+from .config import UNCLASSIFIED, AssessmentPolicy
+from .model import AssessmentGraph, ComponentMetrics, DependencyGraph, Violation
 
 INNER = ("entities", "usecases")
 TECH_WORDS = {"sql", "http", "https", "redis", "json", "xml", "db", "orm", "rest", "grpc", "kafka", "mysql",
@@ -42,15 +46,15 @@ PLATFORM_NAMES = {"hal", "osal", "bsp", "platform", "platforms", "port", "ports"
 
 @dataclass
 class Inputs:
-    cfg: Config                       # strict configuration (as the standard uses it)
-    graph: Graph                      # production code
+    cfg: AssessmentPolicy            # strict configuration (as the standard uses it)
+    graph: AssessmentGraph           # production code
     found: list[Violation]            # violations of a full strict evaluation
     metrics: dict[str, ComponentMetrics]
     summary: dict
-    test_graph: Graph | None = None   # test code (tests are not part of the production graph)
+    test_graph: DependencyGraph | None = None   # test code (tests are not part of the production graph)
     changed: set[str] | None = None   # files in scope of this check (None: whole project)
     modified: set[str] = field(default_factory=set)   # changed files that existed before (not added)
-    co_change: list[tuple[str, str, int, float]] = field(default_factory=list)  # file a, file b, commits, ratio
+    co_change: list[changes.Pair] = field(default_factory=list)  # file a, file b, commits, ratio
     change_rate: dict[str, int] = field(default_factory=dict)  # component -> commits in the window
     window_days: int = 90
     history_available: bool = True
@@ -62,20 +66,23 @@ class Inputs:
     exceptions: int = 0
     expired_exceptions: int = 0
     deploy_units: list[str] = field(default_factory=list)  # directories with their own build/deploy file
+    test_error: str = ""
 
 
-def _r(id_, kind, status, summary, evidence=None, ask=None, metrics=None):
-    out = {"id": id_, "kind": kind, "status": status, "summary": summary}
-    if evidence:
-        out["evidence"] = evidence[:10]
-        if len(evidence) > 10:
-            out["evidence_total"] = len(evidence)
-            out["_all"] = list(evidence)  # removed by the caller after use; never shown
-    if ask:
-        out["ask"] = ask
-    if metrics is not None:
-        out["metrics"] = metrics
-    return out
+@dataclass(frozen=True)
+class Evidence:
+    """Exact sources, independent of presentation and preview limits."""
+    lines: list[str]
+    files: frozenset[str]
+    components: frozenset[str]
+    pairs: tuple[changes.Pair, ...]
+
+
+@dataclass(frozen=True)
+class Evaluation:
+    rules: list[dict]
+    evidence: dict[str, Evidence]
+    coupling: changes.Coupling
 
 
 class _Ctx:
@@ -83,12 +90,48 @@ class _Ctx:
         self.i = i
         self.cfg = i.cfg
         self.comp = {f: i.cfg.component_of(f) for f in i.graph.files}
+        self.evidence: dict[str, Evidence] = {}
+        self.coupling = changes.coupling(i.cfg, i.graph, i.co_change)
+        self.paths = changes.dependency_paths(self.coupling)
         self.by_name: dict[str, list] = {}
         for s in i.graph.symbols:
             self.by_name.setdefault(s.name, []).append(s)
-        self.found = {}
+        self.found: dict[str, list[Violation]] = {}
         for v in i.found:
             self.found.setdefault(v.rule, []).append(v)
+
+    def rule(self, id_: str, kind: str, status: str, summary: str, evidence: list[str] | None = None,
+             ask: str | None = None, metrics: dict | None = None,
+             *, files=(), components=(), pairs=()) -> dict:
+        sources = set(files)
+        for a, b, _, _ in pairs:
+            sources.update((a, b))
+            sources.update(self.paths.get((a, b), ()))
+            sources.update(self.paths.get((b, a), ()))
+        self.evidence[id_] = Evidence(evidence or [], frozenset(sources), frozenset(components), tuple(pairs))
+        out: dict = {"id": id_, "kind": kind, "status": status, "summary": summary or "ok"}
+        if evidence:
+            out["evidence"] = evidence if status in ("fail", "warn") else evidence[:10]
+            if len(evidence) > 10:
+                out["evidence_total"] = len(evidence)
+        if ask:
+            out["ask"] = ask
+        if metrics is not None:
+            out["metrics"] = metrics
+        return out
+
+    def connection(self, pair: changes.Pair) -> str:
+        a, b, _, _ = pair
+        paths = [self.paths[key] for key in ((a, b), (b, a)) if key in self.paths]
+        if not paths:
+            return "history only"
+        return "direct" if any(len(p) == 2 for p in paths) else "indirect"
+
+    def pair_evidence(self, pair: changes.Pair) -> str:
+        a, b, n, ratio = pair
+        paths = [" -> ".join(self.paths[key]) for key in ((a, b), (b, a)) if key in self.paths]
+        current = ", ".join(paths) or "no direct dependency detected or indirect path found"
+        return f"{a} + {b}: {n} commits together ({ratio:.0%}). Current graph: {self.connection(pair)} ({current})."
 
     def layer(self, f: str) -> str | None:
         c = self.comp.get(f) or self.cfg.component_of(f)
@@ -116,9 +159,11 @@ class _Ctx:
 def _from_found(ctx: _Ctx, rule: str, kind: str, ok: str, bad: str, warn: bool = False) -> dict:
     vs = ctx.found.get(rule, [])
     if not vs:
-        return _r(rule, kind, "pass", ok)
+        return ctx.rule(rule, kind, "pass", ok)
     ev = [f"{v.file}:{v.line} {v.message}. {v.fix}" for v in vs]
-    return _r(rule, kind, "warn" if warn else "fail", bad.format(n=len(vs)), ev)
+    return ctx.rule(rule, kind, "warn" if warn else "fail", bad.format(n=len(vs)), ev,
+                    files=(f for v in vs for f in (v.file, *v.files) if f),
+                    components=(v.component for v in vs if v.component))
 
 
 # ---------------------------------------------------------------- dependency and boundary rules
@@ -126,14 +171,18 @@ def _from_found(ctx: _Ctx, rule: str, kind: str, ok: str, bad: str, warn: bool =
 def _dep05(ctx: _Ctx) -> dict:
     """Forbidden libraries, open() and environment reads block; other file access is reported."""
     r = _from_found(ctx, "DEP-05", "auto", "inner layers use no forbidden libraries", "{n} forbidden library uses")
-    if r["status"] != "pass":
-        return r
-    ev = [f"{f['file']}:{f['line']} file access {f['detail']}" for f in ctx.i.graph.facts
-          if f["kind"] == "file_io" and ctx.inner(f["file"]) and not ctx.cfg.is_test(f["file"])]
+    accesses = [f for f in ctx.i.graph.facts if f["kind"] == "file_io"
+                and ctx.inner(f["file"]) and not ctx.cfg.is_test(f["file"])]
+    ev = [f"{f['file']}:{f['line']} file access {f['detail']}" for f in accesses]
     if ev:
-        return _r("DEP-05", "auto", "warn", f"{len(ev)} file reads or writes in inner layers", ev,
-                  ask="For each listed call: should this file access move behind an interface implemented in an "
-                      "adapter? Keep it only if the file is part of what this layer is for.")
+        summary = f"{len(ev)} file reads or writes in inner layers"
+        if r["status"] == "fail":
+            summary = f"{r['summary']} and {summary} for review"
+            ev = [*r["evidence"], *("review: " + item for item in ev)]
+        return ctx.rule("DEP-05", "auto", "fail" if r["status"] == "fail" else "warn", summary, ev,
+                        files={v.file for v in ctx.found.get("DEP-05", ())} | {f["file"] for f in accesses},
+                        ask="For each listed call: should this file access move behind an interface implemented in an "
+                            "adapter? Keep it only if the file is part of what this layer is for.")
     return r
 
 
@@ -145,14 +194,15 @@ def _dep03(ctx: _Ctx) -> dict:
     m = {"outward_dependencies": outward, "inner_abstractions": len(inner_abs),
          "inner_abstractions_implemented_outside": len({s.file for s in inner_abs} & implemented)}
     if outward:
-        return _r("DEP-03", "auto", "fail", f"{outward} outward dependencies are not inverted through interfaces",
-                  [f"{v.file}:{v.line} -> {v.subject}" for v in ctx.found["DEP-01"]], metrics=m)
-    return _r("DEP-03", "auto", "pass", "no outward dependency; control flow outward goes through inner interfaces",
-              metrics=m)
+        return ctx.rule("DEP-03", "auto", "fail", f"{outward} outward dependencies are not inverted through interfaces",
+                        [f"{v.file}:{v.line} -> {v.subject}" for v in ctx.found["DEP-01"]], metrics=m)
+    return ctx.rule("DEP-03", "auto", "pass", "no outward dependency; control flow outward goes through inner interfaces",
+                    metrics=m)
 
 
 def _dep06(ctx: _Ctx) -> dict:
     concrete = []
+    files: set[str] = set()
     total = 0
     for d in ctx.i.graph.deps:
         if not ctx.inner(d.src) or not ctx.in_scope(d.src):
@@ -163,16 +213,18 @@ def _dep06(ctx: _Ctx) -> dict:
         total += 1
         syms = [s for s in ctx.i.graph.symbols if s.file == d.dst]
         if syms and not any(s.abstract for s in syms) and ctx.layer(d.dst) != "entities":
+            files.update((d.src, d.dst))
             concrete.append(f"{d.src}:{d.line} -> {d.dst} (only concrete types)")
     m = {"cross_component_dependencies_from_inner_layers": total, "on_concrete_only": len(concrete)}
     if concrete:
-        return _r("DEP-06", "measure", "warn", f"{len(concrete)} inner-layer dependencies point at files with only "
-                  "concrete types (entities excluded)", concrete, metrics=m)
-    return _r("DEP-06", "measure", "info", "inner layers depend on abstractions or entities", metrics=m)
+        return ctx.rule("DEP-06", "measure", "warn", f"{len(concrete)} inner-layer dependencies point at files with only "
+                        "concrete types (entities excluded)", concrete, metrics=m, files=files)
+    return ctx.rule("DEP-06", "measure", "info", "inner layers depend on abstractions or entities", metrics=m)
 
 
 def _dep07(ctx: _Ctx) -> dict:
     bad, entity_out = [], []
+    files: set[str] = set()
     deps_of: dict[str, set[str]] = {}
     for d in ctx.i.graph.deps:
         deps_of.setdefault(d.src, set()).add(d.dst)
@@ -187,17 +239,21 @@ def _dep07(ctx: _Ctx) -> dict:
             for s in [x for x in ctx.by_name.get(t.split(".")[-1], []) if x.file in visible]:
                 r = ctx.rank(ctx.layer(s.file))
                 if r is not None and r > src_rank:
+                    files.update((fct["file"], s.file))
                     bad.append(f"{fct['file']}:{fct['line']} {fct['detail']['name']} uses {t} from "
                                f"{ctx.layer(s.file)} ({s.file})")
                 elif ctx.layer(fct["file"]) == "usecases" and ctx.layer(s.file) == "entities" and not s.abstract:
+                    files.update((fct["file"], s.file))
                     entity_out.append(f"{fct['file']}:{fct['line']} {fct['detail']['name']} passes entity {t}")
+    ask = ("For each listed use-case function: does the entity cross the boundary to an "
+           "adapter? If so, return a plain request/response structure instead.")
     if bad:
-        return _r("DEP-07", "auto", "fail", f"{len(bad)} signatures in inner layers use types from outer layers", bad)
+        return ctx.rule("DEP-07", "auto", "fail", f"{len(bad)} signatures in inner layers use types from outer layers",
+                        [*bad, *("review: " + item for item in entity_out)], ask=ask if entity_out else None, files=files)
     if entity_out:
-        return _r("DEP-07", "semantic", "review", f"{len(entity_out)} use-case signatures pass entity objects",
-                  entity_out, ask="For each listed use-case function: does the entity cross the boundary to an "
-                                  "adapter? If so, return a plain request/response structure instead.")
-    return _r("DEP-07", "auto", "pass", "no signature in an inner layer uses an outer-layer type")
+        return ctx.rule("DEP-07", "semantic", "review", f"{len(entity_out)} use-case signatures pass entity objects",
+                        entity_out, ask=ask, files=files)
+    return ctx.rule("DEP-07", "auto", "pass", "no signature in an inner layer uses an outer-layer type")
 
 
 def _dep09(ctx: _Ctx) -> dict:
@@ -206,23 +262,25 @@ def _dep09(ctx: _Ctx) -> dict:
         if ctx.layer(d.src) == "adapters" and ctx.layer(d.dst) == "frameworks" and ctx.in_scope(d.src):
             ev.append(f"{d.src}:{d.line} -> {d.dst}")
     if ev:
-        return _r("DEP-09", "auto", "fail", f"{len(ev)} adapter dependencies go to frameworks directly "
-                  "(dependencies must point inward; adapters should not reach infrastructure)", ev)
-    return _r("DEP-09", "auto", "pass", "adapters do not depend on frameworks implementations")
+        return ctx.rule("DEP-09", "auto", "fail", f"{len(ev)} adapter dependencies go to frameworks directly "
+                        "(dependencies must point inward; adapters should not reach infrastructure)", ev)
+    return ctx.rule("DEP-09", "auto", "pass", "adapters do not depend on frameworks implementations")
 
 
 def _dep11(ctx: _Ctx) -> dict:
     sw = ctx.found.get("CLS-02", []) + ctx.found.get("EMB-03", [])
     ev = [f"{v.file}:{v.line} {v.message}" for v in sw]
-    return _r("DEP-11", "semantic", "review", f"{len(ev)} type or platform switches found in inner layers", ev,
-              ask="Did this change add the same conditional (type, platform, feature flag) in several places? "
-                  "If so, put the varying behaviour behind one polymorphic extension point.")
+    return ctx.rule("DEP-11", "semantic", "review", f"{len(ev)} type or platform switches found in inner layers", ev,
+                    files=(v.file for v in sw),
+                    ask="Did this change add the same conditional (type, platform, feature flag) in several places? "
+                        "If so, put the varying behaviour behind one polymorphic extension point.")
 
 
 # ---------------------------------------------------------------- component rules
 
 def _cmp01(ctx: _Ctx) -> dict:
     big = []
+    files = []
     per_file: dict[str, list] = {}
     for s in ctx.i.graph.symbols:
         per_file.setdefault(s.file, []).append(s)
@@ -230,38 +288,46 @@ def _cmp01(ctx: _Ctx) -> dict:
         if ctx.in_scope(f):
             methods = sum(s.methods for s in syms)
             if len(syms) >= 4 or methods >= 25:
+                files.append(f)
                 big.append(f"{f}: {len(syms)} types, {methods} methods")
-    scope = sorted(ctx.i.graph.files.intersection(ctx.i.changed or ()))
-    return _r("CMP-01", "semantic", "review", f"{len(big)} files with many types or methods in scope", big,
-              ask="For each changed module: list the groups of people (actors) whose requests it serves. If more "
-                  "than one, split the logic by actor. Start with: " + ", ".join((big and [b.split(':')[0] for b in big]
-                                                                                   or scope)[:5]))
+    scope = sorted((ctx.i.changed or set()).intersection(ctx.i.graph.files))
+    return ctx.rule("CMP-01", "semantic", "review", f"{len(big)} files with many types or methods in scope", big,
+                    files=files,
+                    ask="For each changed module: list the groups of people (actors) whose requests it serves. If more "
+                        "than one, split the logic by actor. Start with: " + ", ".join((files or scope)[:5]))
 
 
 def _cmp02(ctx: _Ctx) -> dict:
-    cross = [(a, b, n, r) for a, b, n, r in ctx.i.co_change
-             if ctx.comp_name(a) and ctx.comp_name(b) and ctx.comp_name(a) != ctx.comp_name(b)]
-    same = len(ctx.i.co_change) - len(cross)
-    m = {"window_days": ctx.i.window_days, "co_changing_pairs": len(ctx.i.co_change),
+    cross = ctx.coupling.cross
+    same = len(ctx.coupling.pairs) - len(cross)
+    connections = [ctx.connection(p) for p in cross]
+    direct, indirect = connections.count("direct"), connections.count("indirect")
+    historical = connections.count("history only")
+    m = {"window_days": ctx.i.window_days, "co_changing_pairs": len(ctx.coupling.pairs),
+         "cross_pairs_with_direct_dependency": direct,
+         "cross_pairs_with_indirect_dependency": indirect, "cross_pairs_without_path": historical,
          "pairs_across_components": len(cross), "pairs_within_components": same}
-    ev = [f"{a} + {b}: {n} commits together ({r:.0%})" for a, b, n, r in cross]
-    if not ctx.i.co_change:
-        return _r("CMP-02", "measure", "info", "not enough commit history to measure change coupling", metrics=m)
+    ev = [ctx.pair_evidence(pair) for pair in cross]
+    if not ctx.coupling.pairs:
+        return ctx.rule("CMP-02", "measure", "info", "not enough commit history to measure change coupling", metrics=m)
     status = "warn" if cross and len(cross) > same else "info"
-    return _r("CMP-02", "measure", status, f"{len(cross)} of {len(ctx.i.co_change)} frequently co-changing file "
-              "pairs cross component boundaries", ev, metrics=m)
+    return ctx.rule("CMP-02", "measure", status, f"{len(cross)} of {len(ctx.coupling.pairs)} frequently co-changing file "
+                    f"pairs cross component boundaries ({direct} direct, {indirect} indirect, "
+                    f"{historical} without a detected path)", ev, metrics=m,
+                    pairs=cross)
 
 
 def _cmp03(ctx: _Ctx) -> dict:
-    wide = [f"{s.file}:{s.line} {s.name}: {s.methods} methods" for s in ctx.i.graph.symbols
-            if s.abstract and s.methods >= 8]
     abstracts = [s for s in ctx.i.graph.symbols if s.abstract]
+    interfaces = [s for s in abstracts if s.methods >= 8]
+    wide = [f"{s.file}:{s.line} {s.name}: {s.methods} methods" for s in interfaces]
     m = {"interfaces": len(abstracts), "max_methods": max((s.methods for s in abstracts), default=0),
          "wide_interfaces": len(wide)}
     if wide:
-        return _r("CMP-03", "measure", "warn", f"{len(wide)} interfaces have 8 or more methods", wide, metrics=m,
-                  ask="For each wide interface: do all callers use all its methods? Split it per caller if not.")
-    return _r("CMP-03", "measure", "info", "no interface has 8 or more methods", metrics=m)
+        return ctx.rule("CMP-03", "measure", "warn", f"{len(wide)} interfaces have 8 or more methods", wide, metrics=m,
+                        files=(s.file for s in interfaces),
+                        ask="For each wide interface: do all callers use all its methods? Split it per caller if not.")
+    return ctx.rule("CMP-03", "measure", "info", "no interface has 8 or more methods", metrics=m)
 
 
 def _cmp04(ctx: _Ctx) -> dict:
@@ -273,103 +339,112 @@ def _cmp04(ctx: _Ctx) -> dict:
     has_log = any(re.match(r"(changelog|changes|history|news|release)", f, re.I) for f in marks)
     m = {"version_file": has_version, "change_log": has_log, "found": marks}
     status = "info" if (has_version and has_log) else "warn"
-    return _r("CMP-04", "measure", status, "release metadata: " + (", ".join(marks) or "none"), metrics=m,
-              ask=None if status == "info" else "If other projects reuse this code, add a version and a change log.")
+    return ctx.rule("CMP-04", "measure", status, "release metadata: " + (", ".join(marks) or "none"), metrics=m,
+                    ask=None if status == "info" else "If other projects reuse this code, add a version and a change log.")
 
 
 def _cmp05(ctx: _Ctx) -> dict:
-    sizes = {}
-    for f in ctx.i.graph.files:
-        n = ctx.comp_name(f)
-        if n:
-            sizes[n] = sizes.get(n, 0) + 1
-    cross = sum(1 for a, b, *_ in ctx.i.co_change if ctx.comp_name(a) != ctx.comp_name(b))
+    sizes: dict[str, int] = {}
+    for owner in ctx.coupling.owners.values():
+        sizes[owner.name] = sizes.get(owner.name, 0) + 1
+    cross = len(ctx.coupling.cross)
     m = {"components": len(ctx.cfg.components), "files_per_component": dict(sorted(sizes.items())),
-         "cross_component_co_changes": cross, "co_changes": len(ctx.i.co_change)}
-    leaning = ("toward CCP (split by change)" if cross <= len(ctx.i.co_change) / 2 else
+         "cross_component_co_changes": cross, "co_changes": len(ctx.coupling.pairs)}
+    leaning = ("toward CCP (split by change)" if cross <= len(ctx.coupling.pairs) / 2 else
                "changes often span components: consider grouping by change (CCP)")
-    return _r("CMP-05", "measure", "info", f"{len(ctx.cfg.components)} components; {leaning}", metrics=m)
+    return ctx.rule("CMP-05", "measure", "info", f"{len(ctx.cfg.components)} components; {leaning}", metrics=m)
 
 
 def _cmp06(ctx: _Ctx) -> dict:
-    return _r("CMP-06", "semantic", "review", "duplication needs a judgement about why code changes",
-              ask="Did this change merge or reuse similar code from two places? State whether both places always "
-                  "change for the same reason at the same rate; keep them separate if not.")
+    return ctx.rule("CMP-06", "semantic", "review", "duplication needs a judgement about why code changes",
+                    ask="Did this change merge or reuse similar code from two places? State whether both places always "
+                        "change for the same reason at the same rate; keep them separate if not.")
 
 
 # ---------------------------------------------------------------- metrics rules
 
 def _met02(ctx: _Ctx) -> dict:
     rows, off = {}, []
+    components = set()
     for c in ctx.cfg.components:
         m = ctx.i.metrics.get(c.name)
         if not m or m.instability is None or m.abstractness is None:
             continue
         rows[c.name] = {"layer": c.layer, "I": m.instability, "A": m.abstractness, "D": m.distance}
         if c.layer in ("frameworks", "main") and m.abstractness > 0.5:
+            components.add(c.name)
             off.append(f"{c.name} ({c.layer}) is abstract (A={m.abstractness:.2f}); outer layers should be concrete")
-    return _r("MET-02", "measure", "warn" if off else "info",
-              "stability and abstractness per component" + (f"; {len(off)} off the expected side" if off else ""),
-              off, metrics=rows)
+    return ctx.rule("MET-02", "measure", "warn" if off else "info",
+                    "stability and abstractness per component" + (f"; {len(off)} off the expected side" if off else ""),
+                    off, metrics=rows, components=components)
 
 
 def _met04(ctx: _Ctx) -> dict:
     s = ctx.i.summary or {}
     if s.get("mean") is None:
-        return _r("MET-04", "measure", "info", "no component has both I and A", metrics=s)
+        return ctx.rule("MET-04", "measure", "info", "no component has both I and A", metrics=s)
     status = "warn" if s.get("outliers") or s["mean"] > ctx.cfg.d_max else "info"
-    return _r("MET-04", "measure", status, f"D mean {s['mean']:.2f}, variance {s['variance']:.2f}"
-              + (f", outliers: {', '.join(s['outliers'])}" if s.get("outliers") else ""), metrics=s)
+    return ctx.rule("MET-04", "measure", status, f"D mean {s['mean']:.2f}, variance {s['variance']:.2f}"
+                    + (f", outliers: {', '.join(s['outliers'])}" if s.get("outliers") else ""), metrics=s)
 
 
 def _met07(ctx: _Ctx) -> dict:
     h = ctx.i.history
     if h.get("error"):
-        return _r("MET-07", "measure", "warn", h["error"], metrics=h)
+        return ctx.rule("MET-07", "measure", "warn", h["error"], metrics=h)
     if not h.get("saved"):
-        return _r("MET-07", "measure", "info", "no saved release metrics yet (saved automatically at tagged commits)",
-                  metrics=h)
+        return ctx.rule("MET-07", "measure", "info",
+                        "no saved release metrics yet (saved automatically at tagged commits)",
+                        metrics=h)
     if not h.get("compared_to"):
-        return _r("MET-07", "measure", "info", "no earlier release for comparison", metrics=h)
+        return ctx.rule("MET-07", "measure", "info", "no earlier release for comparison", metrics=h)
     ch = h.get("changes") or []
     ev = [f"{c['component']}: D {c['previous']:.2f} -> {c['current']:.2f} since {c['since']}" for c in ch]
-    return _r("MET-07", "measure", "warn" if ch else "info",
-              f"compared with {h['compared_to']}: {len(ch)} components rose by more than {ctx.cfg.d_jump}", ev, metrics=h)
+    return ctx.rule("MET-07", "measure", "warn" if ch else "info",
+                    f"compared with {h['compared_to']}: {len(ch)} components rose by more than {ctx.cfg.d_jump}",
+                    ev, metrics=h, components=(c["component"] for c in ch))
 
 
 # ---------------------------------------------------------------- class rules
 
 def _cls01(ctx: _Ctx) -> dict:
-    mods = sorted(f for f in ctx.i.modified if ctx.inner(f))
+    mods = sorted(f for f in ctx.i.modified if f in ctx.i.graph.files and ctx.inner(f))
     if not mods:
-        return _r("CLS-01", "semantic", "pass", "no existing inner-layer file was modified in scope")
-    return _r("CLS-01", "semantic", "review", f"{len(mods)} existing inner-layer files were modified", mods,
-              ask="For each listed file: could the new behaviour have been added as a new implementation or plugin "
-                  "instead of editing this file? Say why the edit was necessary.")
+        return ctx.rule("CLS-01", "semantic", "pass", "no existing inner-layer file was modified in scope")
+    return ctx.rule("CLS-01", "semantic", "review", f"{len(mods)} existing inner-layer files were modified", mods,
+                    files=mods,
+                    ask="For each listed file: could the new behaviour have been added as a new implementation or plugin "
+                        "instead of editing this file? Say why the edit was necessary.")
 
 
 def _cls03(ctx: _Ctx) -> dict:
     tech = []
+    files: set[str] = set()
     for s in ctx.i.graph.symbols:
         if s.abstract and ctx.inner(s.file):
             words = {w.lower() for w in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", s.name)}
             hit = sorted(words & TECH_WORDS)
             if hit:
+                files.add(s.file)
                 tech.append(f"{s.file}:{s.line} {s.name} names a technology ({', '.join(hit)})")
     if tech:
-        return _r("CLS-03", "auto", "fail", f"{len(tech)} inner-layer interfaces are named after technologies", tech,
-                  ask="Rename each to what the caller needs (for example OrderStore instead of SqlOrderRepo).")
-    return _r("CLS-03", "semantic", "review", "no inner interface is named after a technology",
-              ask="Are new interfaces shaped by what their callers need, in domain words?")
+        return ctx.rule("CLS-03", "auto", "fail", f"{len(tech)} inner-layer interfaces are named after technologies", tech,
+                        files=files,
+                        ask="Rename each to what the caller needs (for example OrderStore instead of SqlOrderRepo).")
+    return ctx.rule("CLS-03", "semantic", "review", "no inner interface is named after a technology",
+                    ask="Are new interfaces shaped by what their callers need, in domain words?")
 
 
 def _cls04(ctx: _Ctx) -> dict:
-    ev = [f"{f['file']}:{f['line']} {f['detail']}" for f in ctx.i.graph.facts
-          if f["kind"] == "mutable_state" and ctx.inner(f["file"]) and ctx.in_scope(f["file"])]
+    states = [f for f in ctx.i.graph.facts if f["kind"] == "mutable_state"
+              and ctx.inner(f["file"]) and ctx.in_scope(f["file"])]
+    ev = [f"{f['file']}:{f['line']} {f['detail']}" for f in states]
     if ev:
-        return _r("CLS-04", "measure", "warn", f"{len(ev)} module-level or static mutable variables in inner layers", ev,
-                  ask="Can each be passed in or made immutable? If shared state is needed, keep it in one component.")
-    return _r("CLS-04", "measure", "info", "no module-level or static mutable state in inner layers")
+        return ctx.rule("CLS-04", "measure", "warn",
+                        f"{len(ev)} module-level or static mutable variables in inner layers", ev,
+                        files=(f["file"] for f in states),
+                        ask="Can each be passed in or made immutable? If shared state is needed, keep it in one component.")
+    return ctx.rule("CLS-04", "measure", "info", "no module-level or static mutable state in inner layers")
 
 
 # ---------------------------------------------------------------- structure rules
@@ -380,23 +455,25 @@ def _str01(ctx: _Ctx) -> dict:
     ratio = len(technical) / len(roots) if roots else 0
     m = {"component_names": roots, "technical": technical, "technical_ratio": round(ratio, 2)}
     status = "warn" if ratio > 0.5 else "info"
-    return _r("STR-01", "measure", status, f"{len(technical)} of {len(roots)} component names are technical rather "
-              "than business terms", metrics=m)
+    return ctx.rule("STR-01", "measure", status, f"{len(technical)} of {len(roots)} component names are technical rather "
+                    "than business terms", technical if status == "warn" else None, metrics=m)
 
 
 def _str02(ctx: _Ctx) -> dict:
     with_pub = [c.name for c in ctx.cfg.components if c.public]
     m = {"components_with_public_entry": with_pub, "components": len(ctx.cfg.components)}
-    if ctx.found.get("DEP-08"):
-        return _from_found(ctx, "DEP-08", "auto", "", "{n} references bypass a component's public entry")
-    return _r("STR-02", "auto", "pass", f"{len(with_pub)} components declare a public entry; none is bypassed",
-              metrics=m)
+    bypasses = ctx.found.get("DEP-08", [])
+    if bypasses:
+        return ctx.rule("STR-02", "auto", "fail", f"{len(bypasses)} references bypass a component's public entry",
+                        [f"{v.file}:{v.line} -> {v.subject}" for v in bypasses], metrics=m)
+    return ctx.rule("STR-02", "auto", "pass", f"{len(with_pub)} components declare a public entry; none is bypassed",
+                    metrics=m)
 
 
 def _str03(ctx: _Ctx) -> dict:
     if not ctx.i.build_targets:
-        return _r("STR-03", "measure", "info", "no build targets found; boundaries are not enforced by the build",
-                  metrics={"targets": 0})
+        return ctx.rule("STR-03", "measure", "info", "no build targets found; boundaries are not enforced by the build",
+                        metrics={"targets": 0})
     bad = []
     for l in ctx.i.build_links:
         a, b = ctx.rank(ctx.layer(l["from"] + "/x")), ctx.rank(ctx.layer(l["to"] + "/x"))
@@ -404,8 +481,8 @@ def _str03(ctx: _Ctx) -> dict:
             bad.append(f"{l['file']}:{l['line']} target in {l['from']} links {l['to']}")
     m = {"targets": ctx.i.build_targets, "links": len(ctx.i.build_links)}
     if bad:
-        return _r("STR-03", "auto", "fail", f"{len(bad)} build links go from inner to outer layers", bad, metrics=m)
-    return _r("STR-03", "auto", "pass", f"{ctx.i.build_targets} build targets; no link points outward", metrics=m)
+        return ctx.rule("STR-03", "auto", "fail", f"{len(bad)} build links go from inner to outer layers", bad, metrics=m)
+    return ctx.rule("STR-03", "auto", "pass", f"{ctx.i.build_targets} build targets; no link points outward", metrics=m)
 
 
 # ---------------------------------------------------------------- boundary rules
@@ -417,32 +494,35 @@ def _branches(ctx: _Ctx) -> dict[str, int]:
 def _bnd01(ctx: _Ctx) -> dict:
     br = _branches(ctx)
     ev = []
+    files: set[str] = set()
     for f, n in sorted(br.items()):
         c = ctx.comp.get(f)
         parts = {p.lower() for p in PurePosixPath(f).parts[:-1]}
         if c and (parts & VIEWISH) and n >= 10 and ctx.in_scope(f):
+            files.add(f)
             ev.append(f"{f}: {n} branches")
     if ev:
-        return _r("BND-01", "measure", "warn", f"{len(ev)} view or driver files contain 10 or more branches", ev,
-                  ask="Move decisions from these files into a presenter, gateway or use case so the humble part "
-                      "only moves data.")
-    return _r("BND-01", "measure", "info", "view and driver files are thin")
+        return ctx.rule("BND-01", "measure", "warn", f"{len(ev)} view or driver files contain 10 or more branches", ev,
+                        files=files,
+                        ask="Move decisions from these files into a presenter, gateway or use case so the humble part "
+                            "only moves data.")
+    return ctx.rule("BND-01", "measure", "info", "view and driver files are thin")
 
 
 def _bnd02(ctx: _Ctx) -> dict:
     pres = [c.name for c in ctx.cfg.components if {"presenter", "presenters", "viewmodel", "viewmodels"} &
             set(c.path.lower().split("/"))]
-    return _r("BND-02", "semantic", "review", f"{len(pres)} presenter components", metrics={"presenters": pres},
-              ask="Do views receive ready-to-show values (strings, flags, numbers) from a presenter, without "
-                  "formatting or deciding themselves?")
+    return ctx.rule("BND-02", "semantic", "review", f"{len(pres)} presenter components", metrics={"presenters": pres},
+                    ask="Do views receive ready-to-show values (strings, flags, numbers) from a presenter, without "
+                        "formatting or deciding themselves?")
 
 
 def _bnd03(ctx: _Ctx) -> dict:
     ev = [f"{f['file']}:{f['line']} {f['detail']}" for f in ctx.i.graph.facts
           if f["kind"] == "sql" and ctx.inner(f["file"])]
     if ev:
-        return _r("BND-03", "auto", "fail", f"{len(ev)} SQL statements in inner layers", ev)
-    return _r("BND-03", "auto", "pass", "no SQL text in inner layers (ORM libraries are checked by DEP-05)")
+        return ctx.rule("BND-03", "auto", "fail", f"{len(ev)} SQL statements in inner layers", ev)
+    return ctx.rule("BND-03", "auto", "pass", "no SQL text in inner layers (ORM libraries are checked by DEP-05)")
 
 
 def _bnd04(ctx: _Ctx) -> dict:
@@ -452,9 +532,9 @@ def _bnd04(ctx: _Ctx) -> dict:
     branches = sum(br.get(f, 0) for f in mains)
     m = {"main_files": len(mains), "types": types, "branches": branches}
     if types > 5 or branches > 30:
-        return _r("BND-04", "measure", "warn", f"main holds {types} types and {branches} branches", metrics=m,
-                  ask="Is everything in main object creation, configuration and start-up? Move business logic inward.")
-    return _r("BND-04", "measure", "info", f"main holds {types} types and {branches} branches", metrics=m)
+        return ctx.rule("BND-04", "measure", "warn", f"main holds {types} types and {branches} branches", metrics=m,
+                        ask="Is everything in main object creation, configuration and start-up? Move business logic inward.")
+    return ctx.rule("BND-04", "measure", "info", f"main holds {types} types and {branches} branches", metrics=m)
 
 
 def _bnd05(ctx: _Ctx) -> dict:
@@ -463,73 +543,91 @@ def _bnd05(ctx: _Ctx) -> dict:
         if u.kind == "extends" and u.dst:
             impl.setdefault(u.dst, set()).add(ctx.comp_name(u.src))
     partial = []
+    files: set[str] = set()
     for s in ctx.i.graph.symbols:
         if s.abstract and s.file in impl and impl[s.file] == {ctx.comp_name(s.file)}:
+            files.add(s.file)
             partial.append(f"{s.file}:{s.line} {s.name} is implemented only inside its own component")
-    return _r("BND-05", "measure", "info", f"{len(partial)} partial boundaries (interface and its only "
-              "implementations in one component)", partial,
-              ask="Record in the ADR why each partial boundary is enough for now and when it becomes a full one."
-              if partial else None)
+    return ctx.rule("BND-05", "measure", "info", f"{len(partial)} partial boundaries (interface and its only "
+                    "implementations in one component)", partial, files=files,
+                    ask="Record in the ADR why each partial boundary is enough for now and when it becomes a full one."
+                    if partial else None)
 
 
 # ---------------------------------------------------------------- test rules
 
 def _tests(ctx: _Ctx):
-    return ctx.i.test_graph or Graph()
+    graph = ctx.i.test_graph
+    if graph is None:
+        return frozenset(), ()
+    return graph.files, [d for d in graph.deps if d.dst in ctx.coupling.owners]
 
 
 def _tst02(ctx: _Ctx) -> dict:
-    tg = _tests(ctx)
+    if ctx.i.test_error:
+        return ctx.rule("TST-02", "measure", "n/a", ctx.i.test_error)
+    files, deps = _tests(ctx)
     direct = via_outer = 0
-    for f in tg.files:
-        layers = {ctx.layer(d.dst) for d in tg.deps if d.src == f}
+    for f in files:
+        layers = {ctx.layer(d.dst) for d in deps if d.src == f}
         if layers & set(INNER) and not layers & {"adapters", "frameworks", "main"}:
             direct += 1
         elif layers & {"adapters", "frameworks", "main"}:
             via_outer += 1
-    m = {"test_files": len(tg.files), "test_only_inner_layers": direct, "tests_through_outer_layers": via_outer}
-    if not tg.files:
-        return _r("TST-02", "measure", "warn", "no test files found", metrics=m)
-    return _r("TST-02", "measure", "info", f"{direct} test files exercise inner layers directly, {via_outer} go "
-              "through outer layers", metrics=m,
-              ask="Do business-rule tests call use cases directly, without UI, database or framework?")
+    m = {"test_files": len(files), "test_only_inner_layers": direct, "tests_through_outer_layers": via_outer}
+    if not files:
+        return ctx.rule("TST-02", "measure", "warn", "no test files found", metrics=m)
+    return ctx.rule("TST-02", "measure", "info", f"{direct} test files exercise inner layers directly, {via_outer} go "
+                    "through outer layers", metrics=m,
+                    ask="Do business-rule tests call use cases directly, without UI, database or framework?")
 
 
 def _tst03(ctx: _Ctx) -> dict:
-    tg = _tests(ctx)
+    if ctx.i.test_error:
+        return ctx.rule("TST-03", "measure", "n/a", ctx.i.test_error)
+    files, deps = _tests(ctx)
     internal, wide = [], []
-    for f in tg.files:
-        targets = {d.dst for d in tg.deps if d.src == f and d.dst in ctx.i.graph.files}
+    affected: set[str] = set()
+    for f in files:
+        targets = {d.dst for d in deps if d.src == f}
         if len(targets) >= 8:
+            affected.add(f)
             wide.append(f"{f}: depends on {len(targets)} production files")
-        for d in tg.deps:
+        for d in deps:
             c = ctx.cfg.component_of(d.dst) if d.src == f else None
             if c and c.public and not any(d.dst == p or d.dst.startswith(p.rstrip('/') + '/') for p in c.public):
+                affected.update((f, d.dst))
                 internal.append(f"{f}:{d.line} uses internal {d.dst}")
     m = {"tests_using_internals": len(internal), "tests_coupled_to_many_files": len(wide)}
     status = "warn" if internal or wide else "info"
-    return _r("TST-03", "measure", status, f"{len(internal)} test references to component internals, "
-              f"{len(wide)} tests coupled to 8 or more production files", internal + wide, metrics=m)
+    return ctx.rule("TST-03", "measure", status, f"{len(internal)} test references to component internals, "
+                    f"{len(wide)} tests coupled to 8 or more production files", internal + wide, metrics=m, files=affected)
 
 
 def _tst04(ctx: _Ctx) -> dict:
     ev = sorted(f for f in ctx.i.graph.files if TEST_SUPPORT.search(f) and ctx.comp.get(f))
     if ev:
-        return _r("TST-04", "auto", "fail", f"{len(ev)} test-support files are inside production components", ev)
-    return _r("TST-04", "auto", "pass", "no test-support code inside production components")
+        return ctx.rule("TST-04", "auto", "fail", f"{len(ev)} test-support files are inside production components", ev)
+    return ctx.rule("TST-04", "auto", "pass", "no test-support code inside production components")
 
 
 def _tst05(ctx: _Ctx) -> dict:
-    tg = _tests(ctx)
-    tested = {ctx.comp_name(d.dst) for d in tg.deps if ctx.comp_name(d.dst)}
+    platform = ctx.found.get("DEP-05", []) + ctx.found.get("EMB-03", [])
+    files = {v.file for v in platform}
+    ties = [f"{v.file}:{v.line} {v.subject}" for v in platform]
+    if ctx.i.test_error:
+        if ties:
+            return ctx.rule("TST-05", "measure", "warn", f"{len(ties)} platform ties, test coverage unknown",
+                            ties, files=files)
+        return ctx.rule("TST-05", "measure", "n/a", ctx.i.test_error)
+    _, deps = _tests(ctx)
+    tested = {ctx.comp_name(d.dst) for d in deps if ctx.comp_name(d.dst)}
     inner = [c.name for c in ctx.cfg.components if c.layer in INNER]
     untested = [c for c in inner if c not in tested]
-    platform = [v for v in ctx.found.get("DEP-05", []) + ctx.found.get("EMB-03", [])]
     m = {"inner_components": inner, "without_tests": untested, "platform_ties_in_inner": len(platform)}
     status = "warn" if untested or platform else "info"
-    return _r("TST-05", "measure", status, f"{len(untested)} inner components have no tests; {len(platform)} "
-              "platform ties in inner layers", untested + [f"{v.file}:{v.line} {v.subject}" for v in platform],
-              metrics=m)
+    return ctx.rule("TST-05", "measure", status, f"{len(untested)} inner components have no tests; {len(platform)} "
+                    "platform ties in inner layers", untested + ties, metrics=m, files=files)
 
 
 # ---------------------------------------------------------------- embedded rules
@@ -546,22 +644,22 @@ def _platform_file(ctx: _Ctx, f: str) -> bool:
 
 def _emb(ctx: _Ctx, rule: str, pattern, what: str) -> dict:
     if not _embedded(ctx):
-        return _r(rule, "auto", "n/a", "no hardware or platform layer detected")
+        return ctx.rule(rule, "auto", "n/a", "no hardware or platform layer detected")
     ev = [f"{e.src}:{e.line} {e.name}" for e in ctx.i.graph.external
           if pattern.match(e.name) and not _platform_file(ctx, e.src) and ctx.in_scope(e.src)]
     if ev:
-        return _r(rule, "auto", "fail", f"{len(ev)} {what} outside the platform layer", ev)
-    return _r(rule, "auto", "pass", f"{what} only in the platform layer")
+        return ctx.rule(rule, "auto", "fail", f"{len(ev)} {what} outside the platform layer", ev)
+    return ctx.rule(rule, "auto", "pass", f"{what} only in the platform layer")
 
 
 def _emb04(ctx: _Ctx) -> dict:
     if not _embedded(ctx):
-        return _r("EMB-04", "auto", "n/a", "no hardware or platform layer detected")
+        return ctx.rule("EMB-04", "auto", "n/a", "no hardware or platform layer detected")
     ev = [f"{f['file']}:{f['line']} {f['detail']}" for f in ctx.i.graph.facts
           if f["kind"] == "chip_extension" and not _platform_file(ctx, f["file"])]
     if ev:
-        return _r("EMB-04", "auto", "fail", f"{len(ev)} chip-specific extensions outside the platform layer", ev)
-    return _r("EMB-04", "auto", "pass", "no chip-specific extensions outside the platform layer")
+        return ctx.rule("EMB-04", "auto", "fail", f"{len(ev)} chip-specific extensions outside the platform layer", ev)
+    return ctx.rule("EMB-04", "auto", "pass", "no chip-specific extensions outside the platform layer")
 
 
 # ---------------------------------------------------------------- decision rules
@@ -569,8 +667,8 @@ def _emb04(ctx: _Ctx) -> dict:
 def _dec01(ctx: _Ctx) -> dict:
     m = {"baseline_debt": ctx.i.debt, "exceptions": ctx.i.exceptions, "expired_exceptions": ctx.i.expired_exceptions}
     status = "warn" if ctx.i.debt or ctx.i.expired_exceptions else "info"
-    return _r("DEC-01", "measure", status, f"architecture debt: {ctx.i.debt} baselined problems, "
-              f"{ctx.i.exceptions} exceptions", metrics=m)
+    return ctx.rule("DEC-01", "measure", status, f"architecture debt: {ctx.i.debt} baselined problems, "
+                    f"{ctx.i.exceptions} exceptions", metrics=m)
 
 
 def _dec02(ctx: _Ctx) -> dict:
@@ -581,54 +679,43 @@ def _dec02(ctx: _Ctx) -> dict:
         by_layer.setdefault(layer, set()).add(top)
     m = {l: sorted(v)[:30] for l, v in sorted(by_layer.items())}
     inner_libs = sorted(set().union(*(by_layer.get(l, set()) for l in INNER)))
-    return _r("DEC-02", "measure", "info", f"external libraries per layer; inner layers use {len(inner_libs)}",
-              metrics=m)
+    return ctx.rule("DEC-02", "measure", "info", f"external libraries per layer; inner layers use {len(inner_libs)}",
+                    metrics=m)
 
 
 def _dec03(ctx: _Ctx) -> dict:
     rates = ctx.i.change_rate
-    m = {"commits_per_component": dict(sorted(rates.items())), "window_days": ctx.i.window_days,
-         "history_available": ctx.i.history_available}
+    m: dict = {"commits_per_component": dict(sorted(rates.items())),
+               "window_days": ctx.i.window_days, "history_available": ctx.i.history_available}
     if not ctx.i.history_available:
-        return _r("DEC-03", "measure", "info", "change history unavailable", metrics=m)
-    # Activity alone is not a design defect. Prioritise components that also
-    # expose many callers or change in lockstep across a boundary.
-    cross = set()
-    for a, b, *_ in ctx.i.co_change:
-        left, right = ctx.comp_name(a), ctx.comp_name(b)
-        if left and right and left != right:
-            cross.update((left, right))
+        return ctx.rule("DEC-03", "measure", "info", "change history unavailable", metrics=m)
+    callers, links = changes.refactoring_evidence(ctx.coupling)
     pain = {v.component for v in ctx.found.get("MET-05", [])}
-    # Keep every dependency in the structural metrics. For prioritisation
-    # distinguish packaging and tooling from evidence of runtime coupling.
-    callers = {}
-    supporting = {"ci", "docs", "examples", "samples", "scripts", "tools"}
-    for dep in ctx.i.graph.deps:
-        source, target = ctx.comp_name(dep.src), ctx.comp_name(dep.dst)
-        if source and target and source != target:
-            parts = PurePosixPath(dep.src.lower()).parts
-            if not any(p in supporting or p.endswith(".app") for p in parts):
-                callers.setdefault(target, set()).add(dep.src)
     ranked = []
     for name, count in rates.items():
         metric = ctx.i.metrics.get(name)
         if not metric or count < 3 or name in ctx.cfg.stable_exempt:
             continue
         clients = len(callers.get(name, ()))
-        if metric.fan_in and not clients:
+        if metric.fan_in and not clients and name not in links:
             m.setdefault("support_only", []).append(name)
             continue
-        if name in pain or clients >= 3 or name in cross:
-            action = ("isolate the changing contract behind a caller-owned interface" if name in pain else
-                      "review jointly changing responsibilities across components" if name in cross else
-                      "separate frequently changed behaviour from the stable API")
-            ranked.append((name not in pain, -count * max(clients, 1), name,
-                           f"{name}: {count} commits, {clients} non-tooling callers. {action}"))
+        if name in pain or clients >= 3 or name in links:
+            action = ("Isolate the changing contract behind a caller-owned interface." if name in pain else
+                      "Review jointly changing responsibilities across components." if name in links else
+                      "Separate frequently changed behaviour from the stable API.")
+            noun = "caller" if clients == 1 else "callers"
+            detail = f"{name}: {count} commits, {clients} non-tooling {noun}."
+            if name in links:
+                detail += f" {ctx.pair_evidence(links[name])}"
+            ranked.append((name not in pain, -count * max(clients, 1), name, f"{detail} {action}"))
     ranked.sort()
+    m["candidates"] = [r[2] for r in ranked]
     ev = [r[-1] for r in ranked]
     summary = (f"{len(ev)} refactoring candidates over {ctx.i.window_days} days" if ev else
                f"change rates over {ctx.i.window_days} days")
-    return _r("DEC-03", "measure", "warn" if ev else "info", summary, ev, metrics=m)
+    return ctx.rule("DEC-03", "measure", "warn" if ev else "info", summary, ev, metrics=m,
+                    components=m["candidates"], pairs=ctx.coupling.involving(set(m["candidates"])))
 
 
 def _dec04(ctx: _Ctx) -> dict:
@@ -643,20 +730,22 @@ def _dec04(ctx: _Ctx) -> dict:
     single = [f"{s.file}:{s.line} {s.name}" for s in abstracts if impl.get(s.file, 0) == 1]
     m = {"interfaces": len(abstracts), "unused": len(unused), "with_one_explicit_implementation": len(single),
          "used_without_explicit_implementation": len(structural)}
-    return _r("DEC-04", "measure", "warn" if unused else "info",
-              f"{len(unused)} interfaces are neither implemented nor used; {len(single)} have one implementation; "
-              f"{len(structural)} are used but implemented structurally or not at all", unused + single, metrics=m)
+    return ctx.rule("DEC-04", "measure", "warn" if unused else "info",
+                    f"{len(unused)} interfaces are neither implemented nor used; {len(single)} have one implementation; "
+                    f"{len(structural)} are used but implemented structurally or not at all", unused + single, metrics=m,
+                    files=(s.file for s in abstracts if impl.get(s.file, 0) == 1 or
+                           (not impl.get(s.file) and s.file not in used)))
 
 
 def _dec05(ctx: _Ctx) -> dict:
     m = {"deployable_units": ctx.i.deploy_units}
-    return _r("DEC-05", "measure", "info", f"{len(ctx.i.deploy_units)} deployable units found", metrics=m)
+    return ctx.rule("DEC-05", "measure", "info", f"{len(ctx.i.deploy_units)} deployable units found", metrics=m)
 
 
 def _dec06(ctx: _Ctx) -> dict:
     mode = "source-level (one deployable)" if len(ctx.i.deploy_units) <= 1 else "deployment-level or service-level"
     m = {"decoupling_mode": mode, "build_targets": ctx.i.build_targets, "components": len(ctx.cfg.components)}
-    return _r("DEC-06", "measure", "info", f"decoupling mode: {mode}", metrics=m)
+    return ctx.rule("DEC-06", "measure", "info", f"decoupling mode: {mode}", metrics=m)
 
 
 # ---------------------------------------------------------------- all rules
@@ -682,7 +771,7 @@ def relevant_questions(i: Inputs) -> set[str]:
     return active
 
 
-def assess(i: Inputs) -> list[dict]:
+def evaluate(i: Inputs) -> Evaluation:
     c = _Ctx(i)
     out = [
         _from_found(c, "DEP-01", "auto", "dependencies point inward", "{n} dependencies point outward"),
@@ -724,74 +813,9 @@ def assess(i: Inputs) -> list[dict]:
         _emb04(c),
         _dec01(c), _dec02(c), _dec03(c), _dec04(c), _dec05(c), _dec06(c),
     ]
-    for r in out:
-        if not r["summary"]:
-            r["summary"] = "ok"
-    return out
+    return Evaluation(out, c.evidence, c.coupling)
 
 
-def overview(results: list[dict]) -> dict:
-    counts: dict[str, int] = {}
-    for r in results:
-        counts[r["status"]] = counts.get(r["status"], 0) + 1
-    return {"rules": len(results), "by_status": dict(sorted(counts.items())),
-            "failed": [r["id"] for r in results if r["status"] == "fail"],
-            "review": [r["id"] for r in results if r.get("ask")]}
-
-
-ADR_WINDOW = 100
-ADR_DECISIONS = 12
-ADR_BYTES = 16 * 1024
-
-
-def _short(text: str, size: int) -> str:
-    """One Markdown line within a UTF-8 byte budget."""
-    line = " ".join(text.split())
-    raw = line.encode()
-    return line if len(raw) <= size else raw[:size - 3].decode(errors="ignore") + "..."
-
-
-def _section(lines, budget: int) -> str:
-    out = []
-    for line in lines:
-        cost = len(line.encode()) + 1
-        if cost > budget - 32:
-            out.append("\n_More details omitted._")
-            break
-        out.append(line)
-        budget -= cost
-    return "\n".join(out)
-
-
-def adr(results: list[dict], project: str, decisions: list[dict]) -> str:
-    """Render a bounded snapshot. Reserve space for decisions even on large projects."""
-    ov = overview(results)
-    counts = ", ".join(f"{k} {v}" for k, v in ov["by_status"].items())
-    head = [f"# ADR: architecture assessment of {_short(project, 160)}", "",
-            "Generated by cleararch. Run arch_check with full_assessment=true for details.", "",
-            "## 1. Context", "", f"{ov['rules']} rules assessed: {counts}.", "",
-            "## 2. Results", "", "| Rule | Kind | Status | Finding |", "|---|---|---|---|"]
-    rows, metrics = [], []
-    for r in results:
-        rid = r["id"]
-        if r["kind"] == "semantic":
-            rows.append(f"| {rid} | semantic | review | judged per change, see section 4 |")
-            continue
-        summary = _short(r["summary"], 100).replace("|", "/")
-        rows.append(f"| {rid} | {r['kind']} | {r['status']} | {summary} |")
-        if r.get("metrics") is not None:
-            data = json.dumps(r["metrics"], ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-            preview = f"`{data}`" if len(data.encode()) <= 240 else "See full assessment for detailed metrics."
-            metrics.append(f"- **{rid}** {preview}")
-    recent = []
-    for d in decisions[:ADR_DECISIONS]:
-        text = f"- **{d['rule']}** ({d.get('date', '')}, {d.get('by', 'agent')}): {d['decision']}"
-        if d.get("reason"):
-            text += f" Reason: {d['reason']}"
-        recent.append(_short(text, 320))
-    # Leave 1 KiB for the title, overview, headings and separators.
-    return "\n".join([*head, _section(rows, ADR_BYTES - 8 * 1024), "", "## 3. Metrics", "",
-                      _section(metrics, 3 * 1024), "", "## 4. Recorded decisions", "",
-                      f"Latest entry per rule among the last {ADR_WINDOW} decisions, up to {ADR_DECISIONS} rules. "
-                      "Full history starts in `.cleararch/decisions.jsonl`.", "",
-                      _section(recent, 4 * 1024) or "None yet.", ""])
+def assess(i: Inputs) -> list[dict]:
+    """Rule results for callers that only need the public report."""
+    return evaluate(i).rules

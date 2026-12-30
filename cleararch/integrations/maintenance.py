@@ -6,9 +6,14 @@ import sys
 
 
 def add(sub) -> None:
-    sp = sub.add_parser("install", help="Install for this user and register the MCP server in detected agents.",
-                        description="Copy cleararch to its user home, write a launcher and register the MCP "
-                                    "server in the config of detected agent clients (backups are kept).")
+    def command(name, **kwargs):
+        parser = sub.add_parser(name, **kwargs)
+        parser.set_defaults(maintenance_handler=run)
+        return parser
+
+    sp = command("install", help="Install for this user and register the MCP server in detected agents.",
+                 description="Copy cleararch to its user home, write a launcher and register the MCP "
+                             "server in the config of detected agent clients (backups are kept).")
     sp.add_argument("--client", action="append", dest="clients", metavar="KEY",
                     help="register only this client (repeatable); default: all detected")
     sp.add_argument("--config", action="append", default=[], metavar="FILE",
@@ -16,15 +21,15 @@ def add(sub) -> None:
     sp.add_argument("--python", help="interpreter that already has the MCP SDK (default: a private venv)")
     sp.add_argument("--no-clients", action="store_true", help="install only, do not touch agent configs")
     sp.add_argument("--list-clients", action="store_true", help="list known and detected clients")
-    sp = sub.add_parser("uninstall", help="Remove cleararch from agent configs (and with --purge, its home).")
+    sp = command("uninstall", help="Remove cleararch from agent configs (and with --purge, its home).")
     sp.add_argument("--purge", action="store_true")
-    sp = sub.add_parser("update", help="Check GitHub Releases now and install a newer version.")
+    sp = command("update", help="Check GitHub Releases now and install a newer version.")
     sp.add_argument("--check-only", action="store_true")
-    sub.add_parser("status", help="Show installed version, update state and client registrations.")
+    command("status", help="Show installed version, update state and client registrations.")
 
 
 def run(args) -> bool:
-    from cleararch.integrations import clients, install, updates
+    from . import clients, install, updates
     if args.command == "install":
         if args.list_clients:
             found = {c.key for c in clients.detected()}

@@ -1,11 +1,11 @@
-"""Read arch.yml from disk. The domain only parses; reading files is a use-case concern."""
+"""Locate arch.yml and load it through the configured storage implementation."""
 from __future__ import annotations
 
 from pathlib import Path
 
-from . import ports
-from cleararch.domain.config import CONFIG_NAME, Config, ConfigError, parse
-from cleararch.domain.yamlsubset import YamlError, loads
+from . import autoconfig, baseline, ports
+from .config import CONFIG_NAME, Config, ConfigError, parse
+from .yamlsubset import YamlError, loads
 
 
 def find_root(start: Path) -> Path | None:
@@ -36,5 +36,21 @@ def load_data(root: Path) -> dict:
 
 def load(root: Path) -> Config:
     return parse(load_data(root), root)
+
+
+def prepare_index(root: Path, tree: Path, sources: list[str]) -> list[str]:
+    """Use local metadata only when absent from the index. Refresh against staged sources."""
+    storage = ports.storage()
+    for relative in (Path(CONFIG_NAME), baseline.BASELINE_PATH):
+        if not (tree / relative).is_file() and (root / relative).is_file():
+            storage.atomic_write(tree / relative, storage.binary(root / relative))
+    data = load_data(tree)
+    parse(data, tree)  # Reject malformed staged policy before refreshing any components.
+    data, changes = autoconfig.refresh(data, sources)
+    if not changes:
+        return []
+    storage.atomic_write(tree / CONFIG_NAME, autoconfig.dump(data))
+    return ["arch.yml was updated for staged source directories; review and stage it "
+            "(git add arch.yml) so the commit includes the new layout"]
 
 

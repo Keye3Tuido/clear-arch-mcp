@@ -6,8 +6,34 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from cleararch.core import baseline, ports
+from cleararch.core import baseline, extraction, ports
+from cleararch.core.config import Config
+from cleararch.core.graph import Graph
 from cleararch.infra import storage
+
+
+class ExtractionTest(unittest.TestCase):
+    def test_preflight_and_build_follow_the_same_partition(self):
+        host = Mock(spec=ports.Plugins)
+        first, chosen = Mock(), Mock()
+        first.name, chosen.name = "first", "chosen"
+        host.select.return_value = [first, chosen]
+        host.partition.return_value = {"first": [], "chosen": ["src.py"]}
+        host.extract.return_value = Graph()
+        host.checks.return_value = []
+        token = ports.configure(replace(ports.current(), plugins=host))
+        self.addCleanup(ports.reset, token)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "src.py").touch()
+            cfg = Config(root, [], [])
+            extraction.resolve(root, cfg, "src.py", ["target"])
+            graph, _ = extraction.build(root, cfg, ["src.py"])
+            self.assertEqual([n["file"] for n in graph.notes], ["src.py"])
+            self.assertIn("chosen omitted", graph.notes[0]["message"])
+            host.resolve.assert_called_once_with(chosen, root, "src.py", ["target"])
+            host.extract.assert_any_call(chosen, root, ["src.py"])
+            host.extract.assert_any_call(first, root, [])
 
 
 class StorageTest(unittest.TestCase):

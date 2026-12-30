@@ -161,7 +161,9 @@ _HEADER = re.compile(r"^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$")
 
 def _split_toml(text: str) -> tuple[list[str], list[str]]:
     """(lines outside our tables, lines of our [mcp_servers.cleararch*] tables)."""
-    keep, ours, inside = [], [], False
+    keep: list[str] = []
+    ours: list[str] = []
+    inside = False
     for line in text.splitlines(keepends=True):
         m = _HEADER.match(line)
         if m:

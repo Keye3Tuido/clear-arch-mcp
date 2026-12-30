@@ -9,7 +9,6 @@ import re
 import zlib
 from pathlib import Path
 
-from cleararch.domain.model import ComponentMetrics
 from . import ports
 
 HISTORY_DIR = Path(".cleararch") / "metrics"
@@ -22,10 +21,9 @@ def _history_path(root: Path, version: str) -> Path:
     return root / HISTORY_DIR / f"{version}.json"
 
 
-def save(root: Path, version: str, metrics: dict[str, ComponentMetrics]) -> Path:
+def save(root: Path, version: str, components: dict[str, dict]) -> Path:
     path = _history_path(root, version)
-    body = json.dumps({"format": 1, "version": version,
-                       "components": {n: m.__dict__ for n, m in sorted(metrics.items())}},
+    body = json.dumps({"format": 1, "version": version, "components": dict(sorted(components.items()))},
                       separators=(",", ":"), ensure_ascii=False) + "\n"
     atomic_write(path, body.encode())
     return path
@@ -37,13 +35,24 @@ def atomic_write(path: Path, data: bytes) -> None:
 
 def load(root: Path, version: str) -> dict[str, float | None]:
     data = json.loads(ports.storage().text(_history_path(root, version)))
-    return {n: c.get("distance") for n, c in data["components"].items()}
+    if not isinstance(data, dict) or not isinstance(data.get("components"), dict):
+        raise ValueError(f"invalid components in metrics for {version}")
+    distances = {}
+    for name, row in data["components"].items():
+        if not isinstance(row, dict):
+            raise ValueError(f"invalid metrics for {name} in {version}")
+        distance = row.get("distance")
+        if distance is not None and (type(distance) not in (int, float) or not 0 <= distance <= 1):
+            raise ValueError(f"invalid distance for {name} in {version}")
+        distances[name] = distance
+    return distances
 
 
 # Each journal is a chain of immutable pages with a single mutable head.
 # Publish the head last so a failed batch never becomes partially visible.
 PAGE_BYTES = 64 * 1024
 _DECISION_INDEX_CACHE: dict[Path, tuple[str, str, dict]] = {}
+_INDEX_FORMAT = 3  # Previous readers silently skipped malformed decisions.
 
 
 def _line(record: dict) -> bytes:
@@ -98,42 +107,79 @@ def journal_head(path: Path) -> bytes:
         return b""
 
 
+def _validate_decision(row: dict) -> None:
+    for key in ("rule", "decision"):
+        if not isinstance(row.get(key), str) or not row[key].strip():
+            raise ValueError(f"invalid decision {key}")
+    for key in ("reason", "review_token", "by", "date"):
+        if key in row and not isinstance(row[key], str):
+            raise ValueError(f"invalid decision {key}")
+    files = row.get("files", {})
+    if not isinstance(files, dict) or any(v is not None and not isinstance(v, str) for v in files.values()):
+        raise ValueError("invalid decision files")
+
+
 def newest(path: Path, head: bytes | None = None):
     """Read only as far back as needed, including pre-rotation JSONL files."""
     page = journal_head(path) if head is None else head
     fragments = []
     while True:
         previous = None
-        for line in reversed(page.splitlines()):
+        lines = page.splitlines()
+        for number in range(len(lines), 0, -1):
+            line = lines[number - 1]
+            if not line.strip():
+                continue
             try:
                 row = json.loads(line)
                 if not isinstance(row, dict):
-                    continue
+                    raise ValueError("expected a journal object")
                 if "previous" in row:
+                    if number != 1 or set(row) != {"previous"} or not isinstance(row["previous"], str):
+                        raise ValueError("invalid journal page link")
+                    _archive(path, row["previous"])
                     previous = row["previous"]
                     continue
                 if "fragment" in row:
+                    if (set(row) != {"fragment", "first"} or not isinstance(row["fragment"], str)
+                            or not isinstance(row["first"], bool)):
+                        raise ValueError("invalid journal fragment")
                     fragments.append(row["fragment"])
-                    if not row.get("first"):
+                    if not row["first"]:
                         continue
-                    line = "".join(reversed(fragments))
+                    assembled = "".join(reversed(fragments))
                     fragments.clear()
-                    row = json.loads(line)
-                if isinstance(row, dict):
-                    yield row
-            except ValueError:
-                continue  # tolerate malformed legacy lines
+                    row = json.loads(assembled)
+                    if not isinstance(row, dict):
+                        raise ValueError("invalid fragmented record")
+                elif fragments:
+                    raise ValueError("incomplete fragmented record")
+                if path.name == "decisions.jsonl":
+                    _validate_decision(row)
+                yield row
+            except (ValueError, RecursionError) as exc:
+                if path.name == "decisions.jsonl":
+                    raise ValueError(f"{path.name} page line {number}: {exc}") from exc
+                fragments.clear()  # retain legacy handling for non-decision logs
         if not previous:
+            if fragments and path.name == "decisions.jsonl":
+                raise ValueError("incomplete fragmented decision")
             return
         page = ports.storage().binary(_archive(path, previous)).replace(b"\r\n", b"\n")
         if hashlib.sha256(page).hexdigest() != previous:
             raise ValueError("journal page checksum mismatch")
 
 
-def add_evidence(index: dict, entries) -> None:
+def add_evidence(index: dict, entries, *, appending: bool = False) -> None:
     for entry in entries:
         rule = entry.get("rule")
         files = entry.get("files")
+        # Rebuild reads newest first. Appends arrive in chronological order.
+        # A later ordinary note also supersedes a prior risk review.
+        if rule in ("CMP-02", "DEC-03") and entry.get("decision"):
+            reviews = index.setdefault("@risk", {})
+            if appending or rule not in reviews:
+                reviews[rule] = {k: entry.get(k) for k in ("review_token", "decision", "reason", "date")}
         if isinstance(rule, str) and rule and entry.get("decision") and isinstance(files, dict) and files:
             encoded = json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
             key = hashlib.sha256(encoded).hexdigest()
@@ -147,7 +193,7 @@ def decision_index(path: Path, head: bytes, *, write: bool) -> dict:
         pages = _page_stamp(path)
         cache = _index_path(path)
     except (OSError, RuntimeError):
-        index = {}
+        index: dict = {}
         add_evidence(index, newest(path, head))
         return index
     cached = _DECISION_INDEX_CACHE.get(cache)
@@ -155,7 +201,7 @@ def decision_index(path: Path, head: bytes, *, write: bool) -> dict:
         return cached[2]
     try:
         record = json.loads(gzip.decompress(ports.storage().binary(cache)))
-        if record["format"] == 1 and record["head"] == key and record["pages"] == pages:
+        if record["format"] == _INDEX_FORMAT and record["head"] == key and record["pages"] == pages:
             index = record["rules"]
             if isinstance(index, dict) and all(
                 isinstance(rows, dict) and all(isinstance(files, dict) for files in rows.values())
@@ -209,7 +255,7 @@ def save_decision_index(path: Path, head: bytes, index: dict) -> None:
 
 
 def _write_index(cache: Path, key: str, pages: str, index: dict) -> None:
-    record = {"format": 1, "head": key, "pages": pages, "rules": index}
+    record = {"format": _INDEX_FORMAT, "head": key, "pages": pages, "rules": index}
     body = json.dumps(record, separators=(",", ":")).encode()
     try:
         atomic_write(cache, gzip.compress(body, mtime=0))

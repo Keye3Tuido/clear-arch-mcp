@@ -19,15 +19,14 @@ from pathlib import Path, PurePosixPath
 from threading import Lock
 from typing import Any
 
-from cleararch.domain.model import Dep, External, Graph, Symbol, Use, Violation
-from cleararch.domain.yamlsubset import YamlError, loads
+from cleararch.core.graph import Dep, External, Graph, Symbol, Use
+from cleararch.core.ports import PluginError, Resolution
+from cleararch.core.yamlsubset import YamlError, loads
+from cleararch.domain.model import Violation
 
 API_VERSION = 1
 DEFAULT_TIMEOUT = 60
 PLUGIN_PATH_ENV = "CLEARARCH_PLUGIN_PATH"
-
-
-from cleararch.core.ports import PluginError  # noqa: E402  (the port's error type)
 
 
 @dataclass(frozen=True)
@@ -267,7 +266,7 @@ def _python_cache_namespace(plugin: Plugin, root: str) -> tuple | None:
 def extract(plugin: Plugin, root: Path, files: list[str], timeout: int = DEFAULT_TIMEOUT) -> Graph:
     if not files:
         return Graph()
-    request = {"api": API_VERSION, "root": str(root.resolve()), "files": files}
+    request: dict = {"api": API_VERSION, "root": str(root.resolve()), "files": files}
     namespace = _python_cache_namespace(plugin, request["root"])
     if namespace is None:
         return parse_graph(root, _run(plugin.extract, request, timeout))
@@ -296,10 +295,10 @@ def checks(plugin: Plugin, root: Path, files: list[str], config: dict,
 
 
 def resolve(plugin: Plugin, root: Path, src: str, specs: list[str],
-            timeout: int = DEFAULT_TIMEOUT) -> dict[str, dict]:
+            timeout: int = DEFAULT_TIMEOUT) -> dict[str, Resolution]:
     """Ask the plugin what each specifier, written in ``src``, refers to.
 
-    Returns ``{spec: {"file": path}}`` for project files or ``{spec: {"external": [names]}}``.
+    Convert the wire format into the use case's resolution contract here.
     An ambiguous result lists candidate paths. Plugins without ``resolve`` return an empty mapping.
     """
     if plugin.resolve is None or not specs:
@@ -313,17 +312,16 @@ def resolve(plugin: Plugin, root: Path, src: str, specs: list[str],
         if not isinstance(item, dict) or not isinstance(item.get("spec"), str):
             raise PluginError("each resolve result needs spec")
         if item.get("file"):
-            out[item["spec"]] = {"file": _rel(root, item["file"], "resolve[].file")}
-            if item.get("inferred") is True:
-                out[item["spec"]]["inferred"] = True
+            out[item["spec"]] = Resolution(file=_rel(root, item["file"], "resolve[].file"),
+                                           inferred=item.get("inferred") is True)
         elif "ambiguous" in item:
             paths = item["ambiguous"]
             if not isinstance(paths, list) or len(paths) < 2:
                 raise PluginError("ambiguous resolution needs at least two paths")
-            out[item["spec"]] = {"ambiguous": [_rel(root, path, "resolve[].ambiguous") for path in paths]}
+            out[item["spec"]] = Resolution(candidates=tuple(_rel(root, p, "resolve[].ambiguous") for p in paths))
         else:
             names = item.get("external") or []
             if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
                 raise PluginError("resolve external must be a list of names")
-            out[item["spec"]] = {"external": names}
+            out[item["spec"]] = Resolution(libraries=tuple(names))
     return out

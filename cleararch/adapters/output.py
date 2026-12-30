@@ -14,37 +14,74 @@ def violation_line(v: dict) -> str:
     return f"{v['rule']} {_loc(v)} {v['message']}.{fix}"
 
 
+def context(data: dict) -> str:
+    if "paths" in data:
+        lines = [
+            f"{p['path']}: not registered. {p['hint']}" if p["unregistered"] else
+            f"{p['path']}: {p['component']} ({p['layer']}); may depend on layers "
+            f"{', '.join(p['may_depend_on_layers'])}" for p in data["paths"]]
+    else:
+        lines = [data["hint"]]
+    return "\n".join([*lines, *data.get("matches", []), *data.get("notes", [])])
+
+
+def rule(data: dict) -> str:
+    return "\n".join(f"{r['id']}: {r['rule']} [{r.get('check', '')}]"
+                     + (f"\n  example: {r['example']}\n  fix: {r['how_to_fix']}" if r.get("example") else "")
+                     for r in data["rules"])
+
+
 def dependency_line(r: dict) -> str:
     if r["allowed"]:
-        return f"{r['target']}: allowed" + (f". {r['reason']}" if r.get("reason") else "")
+        return ". ".join([f"{r['target']}: allowed", *(r[k] for k in ("reason", "fix") if r.get(k))])
     status = f"denied by {r['rule']}" if r.get("rule") else "unresolved"
     return f"{r['target']}: {status}. {r['reason']}. {r['fix']}"
 
 
+def dependencies(result: dict, fmt: str) -> str:
+    if fmt == "json":
+        return generic(result, fmt)
+    lines = [dependency_line(row) for row in result["results"]]
+    lines.extend(f"note: {note}" for note in result.get("notes", []))
+    return "\n".join(lines)
+
+
 def _project_findings(result: dict) -> list[dict]:
-    """Compare individual dependencies, since the same rule can also block a scoped change."""
-    scoped = {(v["rule"], v["file"], v.get("subject")) for v in result["blocking"] + result["warnings"]}
+    """Suppress only findings already printed at the same location with the same advice."""
+    def identity(v):
+        return tuple(v.get(k) for k in ("rule", "file", "line", "subject", "message", "fix"))
+
+    scoped = {identity(v) for v in result["blocking"] + result["warnings"]}
     return [v for v in (result.get("standard") or {}).get("findings", [])
-            if (v["rule"], v["file"], v["subject"]) not in scoped]
+            if identity(v) not in scoped]
+
+
+def _alert_rules(assessment: dict):
+    return (rule for rule in assessment.get("rules", []) if rule["status"] in ("fail", "warn")
+            or rule.get("review_state") == "reviewed")
 
 
 def _alerts(result: dict) -> list[str]:
-    """Surface every triggered rule with a short example for triage."""
+    """Show every finding even when the consumer only reads plain text."""
     standard = result.get("standard") or {}
     assessment = standard.get("assessment") or {}
     lines = []
     for v in _project_findings(result):
         label = "baseline" if v["baseline"] else "project"
+        if v.get("severity") == "warning":
+            label += " warning"
         lines.append(f"{label}: {violation_line(v)}")
     if assessment.get("error"):
         lines.append("warning: " + assessment["error"])
-    for rule in assessment.get("rules", []):
-        if rule["status"] not in ("fail", "warn"):
-            continue
+    for rule in _alert_rules(assessment):
         rid = rule["id"]
         label = f"rule {rid} failed:" if rule["status"] == "fail" else f"warning: {rid}"
-        example = next(iter(rule.get("evidence", [])), "")
-        lines.append(f"{label} {rule['summary']}" + (f" — {example[:250]}" if example else ""))
+        if rule.get("review_state") == "reviewed":
+            label = f"reviewed: {rid}"
+        lines.append(f"{label} {rule['summary']}")
+        if rule.get("review_state") == "reviewed":
+            lines.append(f"  {rid} {rule['review_decision']} {rule['review_reason']}")
+        lines.extend(f"  {rid} {item}" for item in rule.get("evidence", ()))
     return lines
 
 
@@ -61,10 +98,14 @@ def check_guidance(result: dict) -> dict[str, str]:
     standard = result.get("standard") or {}
     assessment = standard.get("assessment") or {}
     blocking_rules = {v["rule"] for v in result["blocking"]}
-    advisory = any(r["status"] == "warn" or (r["status"] == "fail" and r["id"] not in blocking_rules)
+    advisory = any(r["status"] == "warn" or (r["status"] == "fail" and
+                   (r["id"] not in blocking_rules or r.get("ask")))
                    for r in assessment.get("rules", []))
+    configuration_risk = any(standard.get(k) for k in (
+        "weakened_settings", "edited_outside_cleararch", "unlogged_config_changes", "unclassified_components",
+        "waived", "suspicious_debt")) or standard.get("layout_confirmed") is False
     if (result["warnings"] or advisory or assessment.get("error") or standard.get("analysis_notes")
-            or _project_findings(result) or (not blocking_rules and standard.get("problems"))):
+            or configuration_risk or _project_findings(result) or (not blocking_rules and standard.get("problems"))):
         guidance["report"] = (
             "Non-blocking findings: Explicitly report each risk to the user with its location or component, "
             "possible impact and a suggestion, even on a pass. Group duplicates within this task. "
@@ -72,18 +113,47 @@ def check_guidance(result: dict) -> dict[str, str]:
     return guidance
 
 
+def check_payload(result: dict, *, compact: bool = False, require_standard: bool = False) -> dict:
+    """Share alert selection and guidance across structured and text clients."""
+    standard = result.get("standard") or {}
+    passed = not result["blocking"] and (not require_standard or bool(standard.get("meets_standard")))
+    payload = {**result, "passed": passed, "guidance": check_guidance(result)}
+    assessment = standard.get("assessment") or {}
+    if compact and "rules" in assessment:
+        # Omit non-alert rules and the redundant review index, never individual findings.
+        brief = {k: v for k, v in assessment.items() if k not in ("rules", "evidence_files")}
+        keys = ("id", "kind", "status", "summary", "evidence", "evidence_total", "observed_status",
+                "review_state", "review_token", "review_decision", "review_reason")
+        brief["rules"] = [{k: rule[k] for k in keys if k in rule} for rule in _alert_rules(assessment)]
+        brief["detail"] = "All alerts and reviewed history. full_assessment=true for other rules and metrics."
+        payload["standard"] = {**standard, "assessment": brief}
+    return payload
+
+
+def _review_lines(assessment: dict) -> list[str]:
+    alerts = {r["id"] for r in _alert_rules(assessment)}
+    lines = []
+    for item in assessment.get("review", []):
+        lines.append(f"review {item['rule']}: {item['ask']}")
+        if item["rule"] not in alerts:  # alert evidence was already displayed
+            lines.extend(f"  {item['rule']} {entry}" for entry in item.get("evidence", []))
+    return lines
+
+
 def check(result: dict, fmt: str) -> str:
-    guidance = result.get("guidance")
-    if guidance is None:
-        guidance = check_guidance(result)
+    if "guidance" not in result or "passed" not in result:
+        result = check_payload(result)
+    guidance = result["guidance"]
     if fmt == "json":
-        return json.dumps({**result, "guidance": guidance}, indent=2, ensure_ascii=False)
+        return json.dumps(result, indent=2, ensure_ascii=False)
     standard = result.get("standard") or {}
     alerts = _alerts(result)
     lines = []
     if fmt == "agent":
         if result["blocking"]:
             lines.append(f"FAILED: {len(result['blocking'])} blocking, {len(result['warnings'])} warnings")
+        elif not result["passed"]:
+            lines.append("FAILED: project does not meet the required standard")
         lines += [violation_line(v) for v in result["blocking"]]
         lines += ["warning: " + violation_line(v) for v in result["warnings"]]
         lines += [f"note: {n}" for n in result.get("notes", [])]
@@ -96,8 +166,7 @@ def check(result: dict, fmt: str) -> str:
             ov = a["overview"]
             lines.append("rules: " + ", ".join(f"{k} {v}" for k, v in ov["by_status"].items())
                          + (f"; failed: {', '.join(ov['failed'])}" if ov["failed"] else ""))
-            for item in a.get("review", [])[:12]:
-                lines.append(f"review {item['rule']}: {item['ask']} Evidence: {'; '.join(item.get('evidence', [])[:3])}")
+            lines.extend(_review_lines(a))
             if a.get("review"):
                 lines.append("record the review conclusions in one arch_record_decision call (decisions list); "
                              "each stays valid until a file in its evidence changes (ADR"
@@ -111,6 +180,7 @@ def check(result: dict, fmt: str) -> str:
             lines.append(f"{title} ({len(result[key])}):")
             lines += ["  " + violation_line(v) for v in result[key]]
     lines += alerts
+    lines.extend(_review_lines(standard.get("assessment") or {}))
     for n in result.get("notes", []):
         lines.append(f"Note: {n}")
     m = result.get("metrics")
@@ -118,7 +188,7 @@ def check(result: dict, fmt: str) -> str:
         lines.append(metrics_table(m["components"]))
     if result.get("standard"):
         lines.append(result["standard"]["summary"])
-    status = "FAILED" if result["blocking"] else "passed"
+    status = "passed" if result["passed"] else "FAILED"
     lines.append(f"cleararch {status}: {result['files_checked']} files checked, "
                  f"{len(result['blocking'])} blocking, {len(result['warnings'])} scoped warnings, "
                  f"{result['baseline_hits']} known (baseline).")
@@ -161,6 +231,7 @@ def metrics(result: dict, fmt: str) -> str:
                      f"since {c['since']}. Look for dependencies added since then.")
     if result.get("saved"):
         lines.append(f"Saved {result['saved']}")
+    lines.extend(f"note: {note}" for note in result.get("notes", []))
     return "\n".join(lines)
 
 

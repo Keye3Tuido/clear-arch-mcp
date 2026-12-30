@@ -8,8 +8,10 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from cleararch.core import baseline, service
+from cleararch.domain.model import Violation
 
 FIXTURE_PLUGINS = Path(__file__).parent / "fixtures" / "plugins"
 
@@ -70,6 +72,21 @@ class ProjectCase(unittest.TestCase):
 
 
 class ServiceTest(ProjectCase):
+    def test_strict_plugin_findings_are_independent_of_scoped_settings(self):
+        path = "src/core/entities/order.toy"
+
+        def checks(plugin, root, files, settings):
+            if path in files and "requests" in settings["forbidden"]["entities"]:
+                return [Violation("PLUGIN", path, 1, "requests", "strict plugin finding", severity="warning")]
+            return []
+
+        with patch.object(service.ports.plugins(), "checks", side_effect=checks):
+            for scope in ("changed", "full", "files"):
+                result = service.check(self.root, scope=scope, files=[path], refresh_adr=False)
+                self.assertFalse(result["blocking"])
+                self.assertNotIn("PLUGIN", [v["rule"] for v in result["warnings"]])
+                self.assertIn("PLUGIN", [v["rule"] for v in result["standard"]["findings"]], scope)
+
     def test_clean_project_passes(self):
         result = service.check(self.root, scope="full", include=["deps", "cycles", "metrics"])
         self.assertEqual(result["blocking"], [])
@@ -88,6 +105,22 @@ class ServiceTest(ProjectCase):
             ("STR-04", "src/stray/x.toy")])
         self.assertTrue(result["self_review"])
 
+    def test_public_boundary_violation_preserves_both_rule_ids(self):
+        write(self.root, "src/web/extra.toy", "use src/core/usecases/place.toy\n")
+        a = service.check(self.root)["standard"]["assessment"]
+        ids = [r["id"] for r in a["rules"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertTrue({"STR-02", "DEP-08"} <= set(a["overview"]["failed"]))
+
+    def test_expired_exception_is_visible_even_with_clean_tree(self):
+        write(self.root, "arch.yml", ARCH_YML + "exceptions:\n  - {rule: DEP-01, path: src/core/entities, "
+              "reason: old, owner: test, expires: 2001-01-01}\n")
+        git(self.root, "add", "arch.yml")
+        git(self.root, "commit", "-qm", "expired")
+        r = service.check(self.root, refresh_adr=False)
+        self.assertEqual(r["blocking"], [])
+        self.assertIn("EXC-01", [v["rule"] for v in r["standard"]["findings"]])
+
     def test_no_changes_is_fast_noop(self):
         result = service.check(self.root, scope="changed")
         self.assertEqual((result["files_checked"], result["blocking"]), (0, []))
@@ -98,6 +131,29 @@ class ServiceTest(ProjectCase):
         git(self.root, "add", "-A")
         self.assertEqual(self.rules_of(service.check(self.root, scope="staged")),
                          [("DEP-01", "src/core/entities/order.toy")])
+
+    def test_staged_project_check_without_selected_files_uses_index(self):
+        path = "src/core/entities/order.toy"
+
+        def check(expected):
+            result = service.check(self.root, scope="staged")
+            self.assertEqual((result["files_checked"], result["blocking"]), (0, []))
+            standard = result["standard"]
+            self.assertEqual([v["file"] for v in standard["findings"] if v["rule"] == "DEP-01"], expected)
+            self.assertIsNone(standard["assessment"]["adr"])
+            self.assertFalse((self.root / "docs/adr/architecture-assessment.md").exists())
+
+        write(self.root, path, "use src/web/controller.toy\n")
+        with self.subTest("unstaged violation"):
+            check([])
+        git(self.root, "add", path)
+        git(self.root, "commit", "-qm", "existing violation")
+        write(self.root, path, "class Order\n")
+        with self.subTest("unstaged fix"):
+            check([path])
+        git(self.root, "rm", "-q", "src/main/main.toy")
+        with self.subTest("deletion only"):
+            check([path])
 
     def test_baseline_hides_known_and_survives_line_shift(self):
         write(self.root, "src/core/entities/order.toy", "use src/web/controller.toy\n")
@@ -131,6 +187,14 @@ class ServiceTest(ProjectCase):
         self.assertIn("changes", service.metrics(self.root, compare_to="v1"))
         with self.assertRaises(service.ServiceError):
             service.metrics(self.root, save_as="../escape")
+
+    def test_filtered_metrics_save_a_complete_compatible_snapshot(self):
+        view = service.metrics(self.root, components=["web"], save_as="v1")
+        self.assertEqual(set(view["components"]), {"web"})
+        saved = json.loads(Path(view["saved"]).read_text())
+        table = service.check(self.root, scope="full", include=["metrics"])["metrics"]["components"]
+        self.assertEqual(saved, {"format": 1, "version": "v1", "components": table})
+        self.assertEqual(service.metrics(self.root, compare_to="v1")["changes"], [])
 
     def test_path_safety(self):
         with self.assertRaises(service.ServiceError):

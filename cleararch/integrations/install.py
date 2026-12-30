@@ -25,9 +25,7 @@ import tempfile
 import venv
 from pathlib import Path
 
-from cleararch.domain.version import __version__
-
-from . import clients, updates
+from . import __version__, clients, running_package, updates
 
 LAUNCHER = "cleararch-launcher.py"
 MCP_REQUIREMENT = "mcp==2.3.0"
@@ -80,7 +78,7 @@ def copy_running(home: Path) -> str:
     """Copy the running package into ``versions/<version>`` (atomic). Returns the version."""
     version = __version__
     target = home / "versions" / version
-    src = updates.running_package()
+    src = running_package()
     if src.parent.resolve() == target.resolve():
         return version
     (home / "versions").mkdir(parents=True, exist_ok=True)
@@ -142,7 +140,8 @@ def write_entry_points(home: Path, python: str) -> Path:
     return launcher
 
 
-def install(home: Path | None = None, *, client_keys: list[str] | None = None, config_files: list[str] = (),
+def install(home: Path | None = None, *, client_keys: list[str] | None = None,
+            config_files: list[str] | tuple[str, ...] = (),
             python: str | None = None, register_clients: bool = True) -> list[str]:
     """Install the running version and register it. ``client_keys`` None means all detected clients."""
     home = home or updates.default_home()

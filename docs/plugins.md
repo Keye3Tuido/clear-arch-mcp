@@ -6,9 +6,9 @@
 
 ```text
 cleararch/
-├── domain/                    # entities：规则、指标、arch.yml 解析与生成、数据模型（纯计算）
-├── core/                      # usecases：检查、维护配置、基线、例外、合规判断
-│   └── ports.py               # 用例需要的 git、插件、文件列表接口
+├── domain/                    # entities：规则、指标、只读输入接口、检查结果
+├── core/                      # usecases：解析与生成配置、组装依赖图、检查、基线、例外、合规判断
+│   └── ports.py               # 用例需要的 Git、插件、文件列表和存储接口
 ├── adapters/                  # adapters：命令行和输出格式
 ├── infra/                     # frameworks：git、插件子进程、文件列表，实现 ports
 ├── integrations/              # frameworks：MCP 服务、安装、更新、客户端配置、git hook
@@ -96,7 +96,7 @@ extract 还可以输出两个可选字段：
 
 - `uses`：`{"from", "line", "kind", "name", "to" | "external"}`，`kind` 为 `new`、`extends` 或 `annotation`。核心据此检查 DEP-04（内层创建外层类）和 DEP-10（内层继承或标注禁止库中的框架类型）。内置插件都会输出。
 - `facts`：`{"file", "line", "kind", "detail"}`，供规则评估使用的结构事实。`kind` 包括 `signature`、`mutable_state`、`branches`、`sql`、`type_switch` 和 `file_io`（内层的 `Path.read_text()` 等文件读写，DEP-05 告警）。
-- `notes`：`{"file", "line", "message"}`，说明插件看不到的内容，比如宏定义的 include 目标、名字在运行时才确定的动态导入。核心把它们放进检查结果的 `notes`，不阻断。
+- `notes`：`{"file", "line", "message"}`，说明插件看不到的内容，比如宏定义的 include 目标、名字在运行时才确定的动态导入。核心逐条放入检查结果的 `notes`，不阻断。提取器应在 `files` 中列出每个已分配的文件。核心会标出漏列的文件。内置提取器遇到源码读取失败时给出文件名和失败原因。
 
 **resolve**（可选）：`arch_can_depend` 用它把 agent 将要写进源码的说明符解析成项目文件或外部库名，这样别名、include 目录、相对路径和点分模块名都按插件的真实规则判断。请求为 `{"api": 1, "root": ..., "from": "<源文件>", "specs": [...]}`，输出为：
 
@@ -105,7 +105,7 @@ extract 还可以输出两个可选字段：
                          { "spec": "<Windows.h>", "external": ["windows.h"] } ] }
 ```
 
-解析结果可以用 `"inferred": true` 标记推断路径。多个候选无法区分时，返回 `{"spec":"device.h","ambiguous":["a/device.h","b/device.h"]}`。预检返回 `allowed: false` 和候选路径，不分配违规编号。正式检查通过 `notes` 报告文件、行号和候选，不为歧义引用创建依赖边。
+插件继续返回 JSON。宿主将结果转换为内部的 `Resolution`，分别表示文件路径、推断标记、歧义候选或外部库。解析结果可以用 `"inferred": true` 标记推断路径。多个候选无法区分时，返回 `{"spec":"device.h","ambiguous":["a/device.h","b/device.h"]}`。预检返回 `allowed: false` 和候选路径，不分配违规编号。正式检查通过 `notes` 报告文件、行号和候选，不为歧义引用创建依赖边。
 
 内置插件都实现了 `resolve`。没有实现时，核心按项目路径或库名判断。
 

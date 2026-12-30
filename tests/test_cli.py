@@ -96,6 +96,23 @@ class CliTest(ProjectCase):
         self.assertIn("src/core/entities/order.toy: allowed", out)
         self.assertIn("sqlite3: denied by DEP-05", out)
 
+    def test_standard_failure_matches_exit_status_in_every_format(self):
+        for fmt, marker in (("text", "cleararch FAILED"), ("agent", "FAILED:"), ("json", '"passed": false')):
+            code, out, _ = self.run_cli("check", "--require-standard", "--format", fmt)
+            self.assertEqual(code, 1)
+            self.assertIn(marker, out)
+            self.assertNotIn("cleararch passed", out)
+
+    def test_dependency_fallback_is_visible_in_all_formats(self):
+        from unittest.mock import patch
+        from cleararch.core import service
+        host = service.ports.plugins()
+        with patch.object(host, "resolve", side_effect=service.ports.PluginError("missing resolver")):
+            for fmt in ("text", "agent", "json"):
+                code, out, _ = self.run_cli("can-depend", "--format", fmt, "src/web/controller.toy", "library")
+                self.assertEqual(code, 0)
+                self.assertIn("missing resolver", out)
+
     def test_errors_exit_2(self):
         (self.root / "arch.yml").write_text("version: 2\nlayers: [a]\n")
         code, _, err = self.run_cli("check")
@@ -177,8 +194,9 @@ class HookTest(ProjectCase):
 
     def test_project_in_subdirectory(self):
         sub = self.root / "svc"
+        sub.mkdir()
         for p in ["arch.yml", "src"]:
-            (self.root / p).rename(sub / p) if sub.exists() else (sub.mkdir(), (self.root / p).rename(sub / p))
+            (self.root / p).rename(sub / p)
         git(self.root, "add", "-A")
         commit(self.root)
         setup.run(sub)

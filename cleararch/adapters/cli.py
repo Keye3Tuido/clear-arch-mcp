@@ -9,8 +9,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Protocol
 
-from cleararch.core import configstore
-from cleararch.domain import config
+from cleararch.core import config, configstore
 from cleararch.domain.version import __version__
 
 from .project_commands import EXIT_OK, EXIT_BLOCKING, EXIT_ERROR, ProjectCommands
@@ -20,7 +19,8 @@ class CommandSet(Protocol):
     """Extra commands plugged in by the main component (install, update, mcp, setup...).
 
     The CLI owns this interface so it never imports outer layers itself."""
-    errors: tuple[type[BaseException], ...]
+    @property
+    def errors(self) -> tuple[type[Exception], ...]: ...
 
     def add(self, sub, cmd: Callable) -> None: ...
 
@@ -76,8 +76,9 @@ def run(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     """Parse and run project commands and any registered extensions."""
     args = build_parser().parse_args(argv)
+    errors = _project.errors + tuple(error for ext in _extensions for error in ext.errors)
     try:
         return run(args)
-    except (*_project.errors, *(e for ext in _extensions for e in ext.errors)) as e:
+    except errors as e:
         print(f"cleararch: error: {e}", file=sys.stderr)
         return EXIT_ERROR

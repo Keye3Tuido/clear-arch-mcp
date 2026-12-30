@@ -39,7 +39,8 @@ def save(root: Path, keys: Iterable[str]) -> Path:
 
 def split(violations: Iterable[Violation], baseline: set[str]) -> tuple[list[Violation], list[Violation]]:
     """Return (new, known). Expired exceptions are never hidden by the baseline."""
-    new, known = [], []
+    new: list[Violation] = []
+    known: list[Violation] = []
     for v in violations:
         (known if v.key in baseline and v.rule != "EXC-01" else new).append(v)
     return new, known

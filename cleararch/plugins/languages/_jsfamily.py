@@ -175,7 +175,7 @@ def extract(root: Path, files: list[str], _req: dict) -> dict:
     base_url, paths = aliases(root)
     out: dict = {"files": [], "deps": [], "symbols": [], "external": [], "uses": []}
     for f in files:
-        text = C.read_text(root / f)
+        text = C.read_text(root / f, notes=out.setdefault("notes", []))
         out["files"].append({"path": f})
         code = C.strip_c_like(text, keep_strings=True, extra_quotes="`", regex_literals=True, blank_quotes="`")
         bare = C.strip_c_like(text, keep_strings=False, extra_quotes="`", regex_literals=True)

@@ -18,10 +18,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Sequence
 from pathlib import Path
 
 from . import baseline as _baseline
-from cleararch.domain import config as _config
+from . import config as _config
 from . import history, ports
 
 STATE = Path(".cleararch") / "state.json"
@@ -87,7 +88,7 @@ def changed_since(root: Path, commit: str | None) -> set[str] | None:
 
 
 def _config_at(root: Path, commit: str) -> dict:
-    from cleararch.domain.yamlsubset import YamlError, loads
+    from .yamlsubset import YamlError, loads
     text = _git(root, "show", f"{commit}:{_config.CONFIG_NAME}")
     try:
         data = loads(text or "")
@@ -188,7 +189,7 @@ def unlogged_config_changes(root: Path, sources: list[str], inferred_ignore: lis
     def has_sources(path: str) -> bool:
         return any(d == path or d.startswith(path + "/") for d in src_dirs)
 
-    from cleararch.domain.yamlsubset import YamlError, loads
+    from .yamlsubset import YamlError, loads
     try:
         work = loads(ports.storage().text(root / _config.CONFIG_NAME))
     except (OSError, YamlError):
@@ -222,7 +223,7 @@ def unapproved_exceptions(root: Path, cfg: _config.Config) -> list[dict]:
 
     Approval is the human step (`cleararch exception approve`); an exception written into
     arch.yml by hand or by an agent skips it."""
-    from cleararch.domain.yamlsubset import YamlError, loads
+    from .yamlsubset import YamlError, loads
     approved = set()
     d = root / ".cleararch" / "requests"
     for p in sorted(d.glob("*.yml")) if d.is_dir() else []:
@@ -237,7 +238,7 @@ def unapproved_exceptions(root: Path, cfg: _config.Config) -> list[dict]:
 
 
 def report(root: Path, cfg: _config.Config, found: list, state: dict,
-           sources: list[str] = (), inferred_ignore: list[str] = (), hides=None,
+           sources: Sequence[str] = (), inferred_ignore: Sequence[str] = (), hides=None,
            waived: list | None = None, history: Path | None = None) -> dict:
     """``root`` holds the content checked (the project, or a snapshot of its index);
     ``history`` is the git repository whose history is consulted (default ``root``)."""
@@ -277,7 +278,7 @@ def report(root: Path, cfg: _config.Config, found: list, state: dict,
         problems.append(f"{len(debt)} blocking problems are accepted as debt in the baseline")
     if suspicious:
         problems.append(f"{len(suspicious)} baseline entries were added later for code changed later "
-                        "(likely committed past the check): " + ", ".join(sorted({v.file for v in suspicious})[:5]))
+                        "(likely committed past the check): " + ", ".join(sorted({v.file for v in suspicious})))
     if edited:
         problems.append("edited outside cleararch since its last write: " + ", ".join(edited))
     unapproved = unapproved_exceptions(root, cfg)
@@ -288,11 +289,11 @@ def report(root: Path, cfg: _config.Config, found: list, state: dict,
     unlogged = unlogged_config_changes(root, list(sources), list(inferred_ignore), hides, hist)
     if unlogged:
         problems.append(f"{len(unlogged)} committed arch.yml changes weaken the rules and were not made "
-                        "through cleararch: " + "; ".join(u["change"] for u in unlogged[:5]))
+                        "through cleararch: " + "; ".join(u["change"] for u in unlogged))
     unclassified = [c.name for c in cfg.components if c.layer == _config.UNCLASSIFIED]
     if unclassified:
         problems.append(f"{len(unclassified)} components have no layer, so layer rules do not check them: "
-                        + ", ".join(unclassified[:8]))
+                        + ", ".join(unclassified))
     if not cfg.confirmed:
         problems.append("the layer layout is inferred and not confirmed, so layer rules were only warnings")
     expired = [e for e in cfg.exceptions if e.expires is None]  # never expire
@@ -302,8 +303,9 @@ def report(root: Path, cfg: _config.Config, found: list, state: dict,
         "blocking_total": len(blocking),
         "findings": [
             {"rule": v.rule, "file": v.file, "line": v.line, "subject": v.subject,
-             "message": v.message, "fix": v.fix, "baseline": v.key in accepted}
-            for v in found if v.severity == "blocking" or v.key in accepted
+             "message": v.message, "fix": v.fix, "severity": v.severity,
+             "baseline": v.rule != "EXC-01" and v.key in accepted}
+            for v in found
         ],
         "by_rule": dict(sorted(by_rule.items())),
         "unaccepted": len(unaccepted),

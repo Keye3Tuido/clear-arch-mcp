@@ -25,7 +25,7 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Iterable
 
-from .config import LAYER_RULES, UNCLASSIFIED  # noqa: F401  (LAYER_RULES documented above)
+from cleararch.domain.config import LAYER_RULES, UNCLASSIFIED  # noqa: F401  (LAYER_RULES documented above)
 
 LAYERS = ["entities", "usecases", "adapters", "frameworks", "main", UNCLASSIFIED]
 
@@ -102,16 +102,23 @@ def source_dirs(files: Iterable[str]) -> set[str]:
     return out
 
 
+def _skipped_directory(file: str) -> str | None:
+    parts = file.split("/")[:-1]
+    for index, part in enumerate(parts):
+        if _skip(part, nested=index > 0):
+            return "/".join(parts[:index + 1])
+    return None
+
+
 def infer(files: list[str]) -> tuple[list[dict], list[str]]:
     """(components, ignore patterns) for the given source files."""
     ignore_set, keep = set(), []
     for f in files:
-        parts = f.split("/")[:-1]
-        hit = next((i for i, p in enumerate(parts) if _skip(p, nested=i > 0)), None)
-        if hit is None:
+        skipped = _skipped_directory(f)
+        if skipped is None:
             keep.append(f)
-        else:  # tests/, src/tests/, include/third_party/ ... at any depth
-            ignore_set.add("/".join(parts[:hit + 1]) + "/**")
+        else:
+            ignore_set.add(skipped + "/**")
     ignore = sorted(p for p in ignore_set if not any(p != q and p.startswith(q[:-2] + "/") for q in ignore_set))
     dirs = source_dirs(keep)
     comps: list[dict] = []
@@ -155,13 +162,12 @@ def infer(files: list[str]) -> tuple[list[dict], list[str]]:
                     add(g, layer_of(g.rsplit("/", 1)[-1]))
             else:
                 add(k, layer_of(k.rsplit("/", 1)[-1]))
-    seen, unique = set(), []
+    seen: set[str] = set()
     for c in comps:
         if c["name"] in seen:
             c["name"] = unique_name(c["name"], c["path"], seen)
         seen.add(c["name"])
-        unique.append(c)
-    return unique, ignore
+    return comps, ignore
 
 
 def insert_layer(layers: list[str], new: str) -> list[str]:
@@ -235,20 +241,22 @@ def refresh(data: dict, files: list[str]) -> tuple[dict, list[str]]:
         mark_tests(data, migrated)
     user_ignore = list(data.get("ignore") or [])
     tests = list(data.get("tests") or [])
-    files = [f for f in files if not matches_ignore(f, user_ignore) and not matches_tests(f, tests)]
-    inferred, ignore = infer(files)
-    files = [f for f in files if not matches_ignore(f, ignore)]
-    dirs = source_dirs(files)
+    sources = [f for f in files if not matches_tests(f, tests)]
+    visible = [f for f in sources if not matches_ignore(f, user_ignore)]
+    inferred, ignore = infer(visible)
+    # A local ignore limits discovery. It does not delete the reviewed owner needed
+    # by the strict check, which still sees these sources.
+    dirs = source_dirs(f for f in sources if _skipped_directory(f) is None)
     current = [c for c in data.get("components") or [] if isinstance(c, dict)]
     changes = [f"marked {p} as test code (it was ignored by name before)" for p in migrated]
 
-    def live(path: str) -> bool:
-        return path == "." and "" in dirs or any(x == path or x.startswith(path + "/") for x in dirs)
+    def live(path: str, directories: set[str]) -> bool:
+        return path == "." and "" in directories or any(x == path or x.startswith(path + "/") for x in directories)
 
     retired = {str(r.get("path")): r for r in data.get("retired") or [] if isinstance(r, dict)}
     kept = []
     for c in current:
-        if live(str(c.get("path", ""))):
+        if live(str(c.get("path", "")), dirs):
             kept.append(c)
         else:  # remembered, so its reviewed layer comes back if the files do
             retired[str(c.get("path"))] = c
@@ -257,6 +265,14 @@ def refresh(data: dict, files: list[str]) -> tuple[dict, list[str]]:
     paths = [str(c.get("path")) for c in kept]
 
     inferred_paths = {c["path"] for c in inferred}
+    # Previous releases could retire an entire component because of a local
+    # ignore. Restore its recorded layer without discovering new ignored owners.
+    if retired and len(visible) != len(sources):
+        visible_dirs = source_dirs(visible)
+        for path, previous in retired.items():
+            if path not in inferred_paths and live(path, dirs) and not live(path, visible_dirs):
+                inferred.append(previous)
+                inferred_paths.add(path)
 
     def covered(path: str) -> bool:
         # "." owns only files directly in the project root, never subdirectories. A parent

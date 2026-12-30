@@ -34,10 +34,13 @@ def emit(data: Any) -> None:
     sys.stdout.write("\n")
 
 
-def read_text(path: Path) -> str:
+def read_text(path: Path, *, notes: list[dict] | None = None) -> str:
     try:
         return path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+    except OSError as exc:
+        if notes is not None:
+            notes.append({"file": str(path), "line": 0,
+                          "message": f"could not read source ({exc.strerror}). Its dependencies were not checked."})
         return ""
 
 

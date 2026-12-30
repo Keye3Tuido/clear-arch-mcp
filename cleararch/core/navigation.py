@@ -120,10 +120,10 @@ def locate(root: Path, query: str) -> list[str]:
     for index in range(2):
         for term in terms:
             for category in ("definition", "use", "test", "docs"):
-                choices = sorted(ranked.get((term, category), {}).values())
-                if index >= len(choices):
+                ordered = sorted(ranked.get((term, category), {}).values())
+                if index >= len(ordered):
                     continue
-                _, pointer = choices[index]
+                _, pointer = ordered[index]
                 if pointer not in result and len(pointer) + 1 <= remaining:
                     result.append(pointer)
                     remaining -= len(pointer) + 1

@@ -77,6 +77,27 @@ class PluginCase(unittest.TestCase):
         self.assertEqual(got, self.expect_blocking)
 
 
+class SourceReadTest(unittest.TestCase):
+    def test_missing_source_is_not_silently_treated_as_empty(self):
+        host = service.ports.plugins()
+        plugins = host.discover()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            for name, suffix in (("c", "c"), ("cpp", "cpp"), ("java", "java"), ("python", "py"),
+                                 ("javascript", "js"), ("typescript", "ts")):
+                with self.subTest(language=name):
+                    rel = "lost." + suffix
+                    path = root / rel
+                    path.touch()
+                    self.assertFalse(host.extract(plugins[name], root, [rel]).notes)
+                    path.unlink()  # file removed between listing and reading
+                    failed = host.extract(plugins[name], root, [rel])
+                    self.assertTrue(any(n["file"] == rel and "could not read" in n["message"]
+                                        for n in failed.notes), failed.notes)
+                    path.touch()
+                    self.assertFalse(host.extract(plugins[name], root, [rel]).notes)
+
+
 class CppTest(PluginCase):
     langs = "cpp"
     forbidden = '"sqlite3*", "QtWidgets*"'

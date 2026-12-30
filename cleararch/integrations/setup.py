@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 from cleararch.core import configstore
-from cleararch.domain import config
+from cleararch.core import config
 
 MARKER = "# cleararch-managed-hook"
 BEGIN, END = "<!-- cleararch:begin -->", "<!-- cleararch:end -->"

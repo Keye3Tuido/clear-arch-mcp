@@ -139,7 +139,7 @@ def _dynamic(node) -> tuple[str | None, bool]:
 
 
 def _extract(sources, resolve) -> dict:
-    out = {"files": [], "deps": [], "symbols": [], "external": [], "uses": [], "notes": []}
+    out: dict[str, list[dict]] = {"files": [], "deps": [], "symbols": [], "external": [], "uses": [], "notes": []}
     for f, text in sources:
         out["files"].append({"path": f})
         try:
@@ -153,7 +153,7 @@ def _extract(sources, resolve) -> dict:
         bound: dict[str, str] = {}  # local name -> dotted origin ("shop.web.views.View")
         for node in ast.walk(tree):
             mod, dyn = _dynamic(node)
-            if dyn:
+            if dyn and isinstance(node, ast.Call):
                 if mod and not mod.startswith("."):
                     refs.append((mod, node.lineno))
                 else:
@@ -252,11 +252,19 @@ def extract(root: Path, files: list[str], request: dict) -> dict:
         return resolved[name]
 
     if cached is None:
-        return _extract(((f, C.read_text(root / f)) for f in files), resolve)
+        notes: list[dict] = []
+        graph = _extract(((f, C.read_text(root / f, notes=notes)) for f in files), resolve)
+        graph["notes"].extend(notes)
+        return graph
 
-    result = {}
+    result: dict[str, list[object]] = {}
     for f in dict.fromkeys(files):
-        source = C.read_text(root / f)
+        notes = []
+        source = C.read_text(root / f, notes=notes)
+        if notes:
+            # A read failure must never match a cached empty file, in either direction.
+            result[f] = [None, {}, {"files": [{"path": f}], "notes": notes}]
+            continue
         digest = sha256(source.encode("utf-8")).hexdigest()
         previous = cached.get(f)
         if previous and digest == previous[0] and all(

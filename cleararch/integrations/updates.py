@@ -39,7 +39,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from cleararch.domain.version import __version__
+from . import __version__, running_package
 
 REPOSITORY = "Keye3Tuido/clear-arch-mcp"
 ASSET = "cleararch.zip"
@@ -79,10 +79,6 @@ def default_home() -> Path:
     if os.name == "nt":
         return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "cleararch"
     return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "cleararch"
-
-
-def running_package() -> Path:
-    return Path(__file__).resolve().parent.parent  # the cleararch package directory
 
 
 def installed_root(home: Path) -> Path | None:
@@ -206,8 +202,8 @@ def verify(data: bytes, tag: str, sha256: str) -> str:
         raise UpdateError("release package SHA-256 does not match the published digest")
     try:
         bundle = zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile as e:
-        raise UpdateError("release package is not a valid zip file") from e
+    except zipfile.BadZipFile as exc:
+        raise UpdateError("release package is not a valid zip file") from exc
     with bundle:
         entries = bundle.infolist()
         if len(entries) > MAX_ENTRIES or sum(e.file_size for e in entries) > 4 * MAX_BYTES:
@@ -245,8 +241,8 @@ def _package_files(data: bytes, kind: str) -> dict[str, bytes]:
     if kind == "npm":
         try:
             tar = tarfile.open(fileobj=io.BytesIO(data), mode="r:gz")
-        except tarfile.TarError as e:
-            raise UpdateError("npm package is not a valid tarball") from e
+        except tarfile.TarError as exc:
+            raise UpdateError("npm package is not a valid tarball") from exc
         with tar:
             members = tar.getmembers()
             if len(members) > MAX_ENTRIES:
@@ -262,12 +258,16 @@ def _package_files(data: bytes, kind: str) -> dict[str, bytes]:
                 rel = PurePosixPath(*p.parts[1:])
                 if rel.parts[0] == PACKAGE or str(rel) == "VERSION":
                     total += m.size
-                    out[str(rel)] = tar.extractfile(m).read()
+                    member = tar.extractfile(m)
+                    if member is None:
+                        raise UpdateError(f"cannot read npm package entry: {m.name!r}")
+                    with member:
+                        out[str(rel)] = member.read()
     else:
         try:
             z = zipfile.ZipFile(io.BytesIO(data))
-        except zipfile.BadZipFile as e:
-            raise UpdateError("package is not a valid zip file") from e
+        except zipfile.BadZipFile as exc:
+            raise UpdateError("package is not a valid zip file") from exc
         with z:
             entries = z.infolist()
             if len(entries) > MAX_ENTRIES:

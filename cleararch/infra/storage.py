@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import stat
+import sys
 import tempfile
 from pathlib import Path
 from typing import Iterator
@@ -74,7 +75,7 @@ class ConfigLock:
 
     @staticmethod
     def _alive(pid: int) -> bool:
-        if os.name == "nt":  # os.kill would terminate the process on Windows
+        if sys.platform == "win32":  # os.kill would terminate the process on Windows
             import ctypes
             k32 = ctypes.windll.kernel32
             handle = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION

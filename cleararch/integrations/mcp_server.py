@@ -1,4 +1,4 @@
-"""Local stdio MCP server. A thin adapter over core.service; agent-neutral.
+"""Local stdio MCP server. Translate MCP models and tool errors at the transport boundary.
 
 Requires the optional ``mcp`` extra. Every tool takes an explicit absolute
 ``project_root`` and keeps project records on disk.
@@ -6,8 +6,7 @@ Requires the optional ``mcp`` extra. Every tool takes an explicit absolute
 from __future__ import annotations
 
 import threading
-from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 try:
     from mcp.server import MCPServer
@@ -17,12 +16,10 @@ try:
 except ImportError as e:  # pragma: no cover - exercised only without the extra
     raise SystemExit("cleararch mcp needs the MCP SDK: pip install 'cleararch[mcp]'") from e
 
-from cleararch.domain.version import __version__
-from cleararch.core import navigation, service
+from cleararch.adapters import reports
+from cleararch.core import DEFAULT_INCLUDE, Include, Scope, ServiceError, catalog
 
-from cleararch.adapters import output
-
-from . import updates
+from . import __version__, updates
 
 _UPDATE: dict = {}
 
@@ -47,14 +44,16 @@ INSTRUCTIONS = (
     "Check blocker origin. Fix and recheck only safe, directly related blockers introduced by this task. "
     "Ask the user about existing issues that block work or require architecture decisions. "
     "Report warnings with location, impact and options while continuing work. "
+    "For CMP-02 and DEC-03, report current paths and historical evidence. Only after verifying every item "
+    "and testing the fix, include its review_token and reason in decisions. Keep unresolved risks open. "
     "Answer checklist and batch reviews in arch_record_decision. "
     "Use arch_layout for layers and tests, arch_request_exception for waivers. Never edit arch.yml or baseline by hand."
 )
 
-READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
+READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
 # Tools that may create or refresh arch.yml and the baseline (never source files).
-MAINTAIN = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False)
-REQUEST = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False)
+MAINTAIN = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
+REQUEST = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
 
 ProjectRoot = Annotated[str, Field(description="Absolute project or subdirectory path.")]
 
@@ -172,6 +171,9 @@ class DecisionIn(BaseModel):
     rule: str = Field(description="Rule id, for example CMP-01.")
     decision: str = Field(description="What you concluded, in one or two sentences.")
     reason: str = Field("", description="Evidence or reasoning.")
+    review_token: str = Field("", description=(
+        "Optional for CMP-02/DEC-03 only. After verifying every reported item and testing the fix, "
+        "supply the exact review_token from arch_check and a supporting reason. Never for unresolved risks."))
 
 
 class DecisionResult(BaseModel):
@@ -190,14 +192,15 @@ class ExceptionRequestResult(BaseModel):
 
 # ---------------------------------------------------------------- helpers
 
-def _result(data: dict, text: str) -> CallToolResult:
+def _report(fn, *args, **kwargs) -> CallToolResult:
+    data, text = _call(fn, *args, **kwargs)
     return CallToolResult(content=[TextContent(type="text", text=text or "ok")], structured_content=data)
 
 
 def _call(fn, *args, **kwargs):
     try:
         return fn(*args, **kwargs)
-    except service.ServiceError as e:
+    except ServiceError as e:
         raise ToolError(str(e)) from e
 
 
@@ -210,22 +213,7 @@ def build() -> MCPServer:
     def arch_context(project_root: ProjectRoot,
                      paths: Annotated[list[str], Field(description="Files or directories, relative to project_root.")] = [],
                      query: str = "") -> Annotated[CallToolResult, ContextResult]:
-        data = _call(service.context, project_root, paths)
-        notes = [*data.get("notes", []), *_update_note()]
-        if "paths" in data:
-            text = "\n".join(
-                f"{p['path']}: not registered. {p['hint']}" if p["unregistered"] else
-                f"{p['path']}: {p['component']} ({p['layer']}); may depend on layers "
-                f"{', '.join(p['may_depend_on_layers'])}" for p in data["paths"])
-        else:
-            text = data["hint"]
-        if query.strip():
-            data["matches"] = navigation.locate(Path(data["root"]), query)
-            if data["matches"]:
-                text += "\n" + "\n".join(data["matches"])
-        if notes:
-            text += "\n" + "\n".join(notes)
-        return _result(data, text)
+        return _report(reports.context, project_root, paths, query=query, notes=_update_note())
 
     @srv.tool(annotations=MAINTAIN, description=(
         "Before adding imports or includes, check whether `source` may depend on each target. "
@@ -234,48 +222,23 @@ def build() -> MCPServer:
                         source: Annotated[str, Field(description="File that would gain the dependency.")],
                         targets: Annotated[list[str], Field(min_length=1, description="Project paths or library names.")]
                         ) -> Annotated[CallToolResult, CanDependResult]:
-        data = _call(service.can_depend, project_root, source, targets)
-        text = "\n".join(output.dependency_line(r) for r in data["results"])
-        return _result(data, text)
+        return _report(reports.dependencies, project_root, source, targets)
 
     @srv.tool(annotations=MAINTAIN, description=(
         "Follow guidance for each blocker. Report non-blocking risks to the user even when passed=true. "
         "Continue work without waiting on warnings. Checks dependencies, cycles and project risk. "
-        "Use full_assessment for all evidence, include metrics for the component table. "
+        "All alerts include every finding. Use full_assessment for other rules and metrics. "
         "Routine checks leave the ADR untouched. Use refresh_adr to publish a snapshot."))
     def arch_check(project_root: ProjectRoot,
-                   scope: Literal["changed", "staged", "files", "full"] = "changed",
+                   scope: Scope = "changed",
                    base: Annotated[str, Field(description="Revision compared with for scope 'changed'.")] = "HEAD",
                    files: Annotated[list[str], Field(description="Files for scope 'files'.")] = [],
-                   include: list[Literal["deps", "cycles", "metrics"]] = ["deps", "cycles"],
+                   include: list[Include] = list(DEFAULT_INCLUDE),
                    full_assessment: bool = False,
                    refresh_adr: bool | None = None,
                    ) -> Annotated[CallToolResult, CheckResult]:
-        routine = not full_assessment and scope in ("changed", "files")
-        data = _call(service.check, project_root, scope=scope, base=base, files=files, include=include,
-                     routine=routine, refresh_adr=not routine if refresh_adr is None else refresh_adr)
-        assessment = (data.get("standard") or {}).get("assessment") or {}
-        if not full_assessment and "rules" in assessment:
-            # Keep actionable findings and every review file. The evidence index
-            # duplicates the review list and is only needed for recording decisions.
-            assessment.pop("evidence_files", None)
-            alerts = []
-            for rule in assessment["rules"]:
-                if rule["status"] not in ("warn", "fail"):
-                    continue
-                brief = {k: rule[k] for k in ("id", "kind", "status", "summary")}
-                if rule.get("evidence"):
-                    brief["evidence"] = [str(rule["evidence"][0])[:240]]
-                alerts.append(brief)
-            assessment["rules"] = alerts
-            assessment["detail"] = "Alerts only. full_assessment=true for evidence."
-        data["passed"] = not data["blocking"]
-        data["guidance"] = output.check_guidance(data)
-        data["notes"] = [*data.get("notes", []), *_update_note()]
-        text = output.check(data, "agent") or (
-            f"passed: {data['files_checked']} files checked, no new problems")
-
-        return _result(data, text)
+        return _report(reports.check, project_root, scope=scope, base=base, files=files, include=include,
+                       compact=not full_assessment, refresh_adr=refresh_adr, notes=_update_note())
 
     @srv.tool(annotations=MAINTAIN, description=(
         "Compute Fan-in, Fan-out, instability I, abstractness A and distance D for components, flag "
@@ -284,18 +247,13 @@ def build() -> MCPServer:
                      components: list[str] = [],
                      compare_to: Annotated[str | None, Field(description="Saved version to compare with.")] = None,
                      ) -> Annotated[CallToolResult, MetricsResult]:
-        data = _call(service.metrics, project_root, components, compare_to)
-        return _result(data, output.metrics(data, "agent"))
+        return _report(reports.metrics, project_root, components, compare_to)
 
     @srv.tool(annotations=READ_ONLY, description=(
         "Look up a rule by id (DEP-07) or a whole group (DEP, CMP, MET, CLS, STR, BND, TST, EMB, DEC)."))
     def arch_rule(rule_id: Annotated[str, Field(description="Rule id or group prefix.")]
                   ) -> Annotated[CallToolResult, RuleResult]:
-        data = _call(service.rule, rule_id)
-        text = "\n".join(f"{r['id']}: {r['rule']} [{r.get('check', '')}]"
-                         + (f"\n  example: {r['example']}\n  fix: {r['how_to_fix']}" if r.get("example") else "")
-                         for r in data["rules"])
-        return _result(data, text)
+        return _report(reports.rule, rule_id)
 
     @srv.tool(annotations=REQUEST, description=(
         "Maintain the inferred layer layout of a project: set a component's layer (entities, usecases, "
@@ -308,9 +266,8 @@ def build() -> MCPServer:
                     confirm: bool = False,
                     tests: Annotated[list[str], Field(description="Directories or patterns that hold test code.")] = [],
                     ) -> Annotated[CallToolResult, LayoutResult]:
-        data = _call(service.layout, project_root, [u.model_dump(exclude_unset=True) for u in updates], confirm,
-                     tests)
-        return _result(data, "\n".join(data["changed"] + data["notes"]) or "no change")
+        return _report(reports.layout, project_root, [u.model_dump(exclude_unset=True) for u in updates],
+                       confirm, tests)
 
     @srv.tool(annotations=REQUEST, description=(
         "Ask a person to waive one rule for one path until a date. Writes a request file only; "
@@ -321,8 +278,7 @@ def build() -> MCPServer:
                                reason: Annotated[str, Field(description="Why the rule cannot be followed now.")],
                                expires: Annotated[str, Field(description="End date, YYYY-MM-DD, in the future.")],
                                ) -> Annotated[CallToolResult, ExceptionRequestResult]:
-        data = _call(service.request_exception, project_root, rule, path, reason, expires)
-        return _result(data, f"Request {data['id']} recorded. {data['next_step']}")
+        return _report(reports.request_exception, project_root, rule, path, reason, expires)
 
     @srv.tool(annotations=REQUEST, description=(
         "Record your conclusions for the 'review' items of arch_check, all in one call via `decisions` "
@@ -337,24 +293,22 @@ def build() -> MCPServer:
         items = [d.model_dump() for d in decisions] or [{"rule": rule, "decision": decision, "reason": reason}]
         if not decisions and not rule.strip():
             raise ToolError("pass decisions (a list of {rule, decision, reason}) or rule and decision")
-        data = _call(service.record_decisions, project_root, items, "agent")
-        return _result(data, f"recorded {', '.join(e['rule'] for e in data['recorded_all'])}; {data['next_step']}")
+        return _report(reports.record_decisions, project_root, items)
 
     @srv.resource("cleararch://rules", mime_type="text/markdown",
                   description="Full architecture rules document.")
     def rules_resource() -> str:
-        return _call(service.rules_document)
+        return _call(catalog.rules_document)
 
     @srv.resource("cleararch://rules/{rule_id}", mime_type="application/json",
                   description="One rule or rule group, same content as arch_rule.")
     def rule_resource(rule_id: str) -> str:
-        return output.generic(_call(service.rule, rule_id), "json")
+        return _call(reports.rule, rule_id, fmt="json")[1]
 
     @srv.prompt(description="Questions to answer before handing over a change.")
     def arch_self_review() -> str:
-        data = service.self_review()
         return ("Before handing over, answer each question in your summary:\n"
-                + "\n".join(f"- {q}" for q in data["questions"]))
+                + "\n".join(f"- {q}" for q in catalog.SELF_REVIEW_QUESTIONS))
 
     return srv
 

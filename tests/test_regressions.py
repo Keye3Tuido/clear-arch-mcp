@@ -164,8 +164,22 @@ class PythonTest(Case):
         (root / "arch.yml").write_text((root / "arch.yml").read_text()
                                        + 'ignore: ["src/shop/__init__.py"]\ntests: ["tests/**"]\n')
         self.assertEqual(self.blocking(root), {("TST-01", "src/shop/core/use.py", 2)})
+        self.assertEqual(self.verdicts(root, "src/shop/core/use.py", ["tests.helpers", "tests/helpers.py"]),
+                         [(False, "TST-01"), (False, "TST-01")])
         self.assertEqual(self.verdicts(root, "src/shop/core/use.py", ["shop.web", "..web", "requests"]),
                          [(False, "DEP-01"), (False, "DEP-01"), (True, None)])
+
+    def test_test_files_nested_in_components_follow_the_same_policy_in_preflight_and_checks(self):
+        root = self.make("python", {
+            "src/core/tests/sample.py": "from web.view import page\n",
+            "src/core/model.py": "from core.tests.sample import page\n",
+            "src/web/view.py": "page = 1\n",
+        })
+        with (root / "arch.yml").open("a") as cfg:
+            cfg.write('tests: ["src/core/tests/**"]\n')
+        self.assertEqual(self.blocking(root), {("TST-01", "src/core/model.py", 1)})
+        self.assertEqual(self.verdicts(root, "src/core/tests/sample.py", ["web.view"]), [(True, None)])
+        self.assertEqual(self.verdicts(root, "src/core/model.py", ["core.tests.sample"]), [(False, "TST-01")])
 
 
 class JavaTest(Case):

@@ -6,9 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from cleararch.core import configstore, service
-from cleararch.domain.yamlsubset import loads as config_loads
-from cleararch.domain import autoconfig, config
+from cleararch.core import autoconfig, config, configstore, service
+from cleararch.core.yamlsubset import loads as config_loads
 from tests.test_core import git
 
 

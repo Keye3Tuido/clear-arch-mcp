@@ -13,8 +13,8 @@ import unittest
 from pathlib import Path
 
 from cleararch.core import configstore, service, waivers
-from cleararch.domain import config
-from tests.test_core import ProjectCase, write
+from cleararch.domain.model import Violation
+from tests.test_core import ProjectCase, git, write
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -31,6 +31,33 @@ TOOLS = {"arch_context", "arch_can_depend", "arch_check", "arch_metrics", "arch_
 
 
 class PackagedRulesTest(unittest.TestCase):
+    def test_history_hotspots_keep_their_boundaries(self):
+        graph, _ = service.build_graph(REPO, configstore.load(REPO), None)
+        edges = {(dep.src, dep.dst) for dep in graph.deps}
+        def imports(path):
+            return {dst.removeprefix("cleararch/") for src, dst in edges if src == "cleararch/" + path}
+        self.assertIn("core/project.py", imports("core/service.py"))
+        self.assertIn("core/preflight.py", imports("core/service.py"))
+        self.assertIn("domain/assessment_report.py", imports("domain/assessment.py"))
+        self.assertIn("domain/rules.py", imports("core/checks.py"))
+        self.assertFalse(any(f.startswith("domain/") for f in imports("core/service.py")))
+        self.assertIn("domain/assessment.py", imports("core/assess.py"))
+        for path in ("adapters/output.py", "adapters/cli.py", "integrations/mcp_server.py",
+                     "plugins/languages/python/extract.py"):
+            self.assertFalse(imports(path) & {"core/service.py", "core/assess.py", "core/compliance.py",
+                                              "domain/assessment.py"}, path)
+        self.assertNotIn("domain/version.py", imports("integrations/mcp_server.py"))
+        self.assertFalse(imports("core/service.py") & {"domain/assessment.py", "domain/metrics.py",
+                                                       "plugins/languages/python/extract.py"})
+
+    def test_transport_does_not_depend_on_cli_or_project_implementation(self):
+        server = "cleararch/integrations/mcp_server.py"
+        graph, _ = service.build_graph(REPO, configstore.load(REPO), [server])
+        imports = {dep.dst for dep in graph.deps if dep.src == server}
+        self.assertIn("cleararch/adapters/reports.py", imports)
+        self.assertFalse(imports & {"cleararch/core/service.py", "cleararch/core/navigation.py",
+                                    "cleararch/adapters/output.py", "cleararch/adapters/project_commands.py"})
+
     def test_packaged_copy_matches_docs(self):
         self.assertEqual((REPO / "cleararch" / "data" / "architecture-rules.md").read_text(),
                          (REPO / "docs" / "architecture-rules.md").read_text(),
@@ -101,6 +128,42 @@ class WaiverTest(ProjectCase):
 
 @unittest.skipUnless(HAVE_MCP, "MCP SDK not installed (pip install 'cleararch[mcp]')")
 class McpProtocolTest(ProjectCase):
+    def test_verified_history_is_visible_and_staged_regression_reopens(self):
+        from tests.test_assessment import mk, rules_of
+        model, page = "src/domain/model.py", "src/web/a.py"
+        root = mk({model: "class Order: pass", page: "class View: pass"})
+        service.layout(root, confirm=True)
+        for n in range(2):
+            for path in (model, page):
+                with (root / path).open("a") as stream:
+                    stream.write(f"\n# change {n}\n")
+            git(root, "add", "arch.yml", "src")
+            git(root, "commit", "-qm", f"joint change {n}")
+
+        async def exercise(client):
+            async def call(tool, **params):
+                result = await client.call_tool(tool, {"project_root": str(root), **params})
+                self.assertFalse(result.is_error, result.content)
+                return result
+            active = rules_of((await call("arch_check")).structured_content)
+            items = [{"rule": rid, "decision": "Checked the two independent classes",
+                      "reason": "No shared implementation or dependency after split",
+                      "review_token": active[rid]["review_token"]} for rid in ("CMP-02", "DEC-03")]
+            await call("arch_record_decision", decisions=items)
+            original = (root / page).read_text()
+            write(root, page, "from domain.model import Order\n")
+            git(root, "add", page)
+            write(root, page, original)
+            for scope in ("changed", "staged", "full"):
+                result = await call("arch_check", scope=scope, full_assessment=scope == "full")
+                rules = rules_of(result.structured_content)
+                for rid in ("CMP-02", "DEC-03"):
+                    self.assertEqual(rules[rid]["status"], "warn" if scope == "staged" else "info")
+                    self.assertIn(("warning: " if scope == "staged" else "reviewed: ") + rid, result.content[0].text)
+                    for line in rules[rid]["evidence"]:
+                        self.assertIn(line, result.content[0].text)
+        self.call(exercise)
+
     def call(self, coro_fn):
         async def go():
             async with Client(mcp_server.build()) as c:
@@ -131,6 +194,25 @@ class McpProtocolTest(ProjectCase):
         for phrase in ("diff", "introduced by this task", "directly related", "recheck",
                        "pre-existing", "architecture", "ask the user", "repeated"):
             self.assertIn(phrase, policy)
+
+    def test_deletion_only_reports_index_debt_despite_unstaged_edits(self):
+        path = "src/core/entities/order.toy"
+        write(self.root, path, "use src/web/controller.toy\n")
+        git(self.root, "add", path)
+        git(self.root, "commit", "-qm", "existing debt")
+        git(self.root, "rm", "-q", "src/main/main.toy")
+        write(self.root, path, "class Order\n")
+        write(self.root, "arch.yml", "unfinished: [\n")
+        for full in (False, True):
+            result = self.call(lambda c: c.call_tool("arch_check", {
+                "project_root": str(self.root), "scope": "staged", "full_assessment": full}))
+            self.assertFalse(result.is_error, result.content)
+            data = result.structured_content
+            self.assertTrue(data["passed"])
+            self.assertEqual(data["files_checked"], 0)
+            self.assertIn("report", data["guidance"])
+            self.assertIn(f"DEP-01 {path}:1", result.content[0].text)
+            self.assertIsNone(data["standard"]["assessment"]["adr"])
 
     def test_check_summary_retains_review_and_offers_full_detail(self):
         write(self.root, "src/core/entities/order.toy", "class Order\n")
@@ -190,11 +272,70 @@ class McpProtocolTest(ProjectCase):
         for policy in data["guidance"].values():
             self.assertIn(policy, r.content[0].text)
 
+    def test_default_check_shows_every_candidate_and_long_evidence(self):
+        from unittest.mock import patch
+        long_path = "src/web/" + "nested/" * 38 + "last.toy"
+        write(self.root, long_path, "class Last\n")
+        paths = ["src/core/entities/order.toy", "src/core/usecases/place.toy", long_path, "src/main/main.toy"]
+        with patch.object(service.ports.vcs(), "commits", return_value=[paths] * 3):
+            for full in (False, True, False):
+                result = self.call(lambda c: c.call_tool("arch_check", {
+                    "project_root": str(self.root), "full_assessment": full, "refresh_adr": False}))
+                data = result.structured_content
+                self.assertTrue(data["passed"])
+                self.assertIn("report", data["guidance"])
+                alerts = {r["id"]: r for r in data["standard"]["assessment"]["rules"]}
+                self.assertEqual(len(alerts["DEC-03"]["evidence"]), 4)
+                self.assertEqual(len(alerts["CMP-02"]["evidence"]), 6)
+                self.assertIn(long_path, result.content[0].text)
+                for rule in ("DEC-03", "CMP-02"):
+                    for item in alerts[rule]["evidence"]:
+                        self.assertIn(item, result.content[0].text)
+
+    def test_plugin_warnings_survive_clean_tree_and_compact_mode(self):
+        from unittest.mock import patch
+        path = "src/core/entities/order.toy"
+        warnings = [Violation("CUSTOM", path, n, "shared", f"warning number {n}", severity="warning")
+                    for n in range(1, 23)]
+        with patch.object(service.ports.plugins(), "checks", return_value=warnings):
+            for full in (False, True, False):
+                result = self.call(lambda c: c.call_tool("arch_check", {
+                    "project_root": str(self.root), "full_assessment": full, "refresh_adr": False}))
+                data = result.structured_content
+                self.assertTrue(data["passed"])
+                self.assertEqual(data["files_checked"], 0)
+                self.assertEqual(data["warnings"], [])
+                self.assertIn("report", data["guidance"])
+                rows = data["standard"]["findings"]
+                self.assertEqual([r["line"] for r in rows if r["rule"] == "CUSTOM"], list(range(1, 23)))
+                for v in warnings:
+                    self.assertIn(f"{path}:{v.line} {v.message}", result.content[0].text)
+
+    def test_preflight_fallback_reaches_mcp_text_and_data(self):
+        from unittest.mock import patch
+        host = service.ports.plugins()
+        with patch.object(host, "resolve", side_effect=service.ports.PluginError("missing resolver")):
+            r = self.call(lambda c: c.call_tool("arch_can_depend", {
+                "project_root": str(self.root), "source": "src/web/controller.toy", "targets": ["library"]}))
+        self.assertTrue(r.structured_content["results"][0]["allowed"])
+        self.assertIn("missing resolver", r.content[0].text)
+        self.assertIn("missing resolver", " ".join(r.structured_content["notes"]))
+
     def test_same_result_as_cli_service(self):
         write(self.root, "src/core/entities/order.toy", "lib sqlite3\nuse src/main/main.toy\n")
         direct = service.check(self.root)
         r = self.call(lambda c: c.call_tool("arch_check", {"project_root": str(self.root)}))
         self.assertEqual(r.structured_content["blocking"], direct["blocking"])
+
+    def test_context_includes_update_in_both_outputs(self):
+        from unittest.mock import patch
+        note = "Update installed. Restart to load it."
+        with patch.object(mcp_server, "_update_note", return_value=[note]):
+            result = self.call(lambda c: c.call_tool("arch_context", {
+                "project_root": str(self.root), "paths": ["src/web/controller.toy"]}))
+        self.assertFalse(result.is_error)
+        self.assertEqual(result.content[0].text.count(note), 1)
+        self.assertEqual(result.structured_content["notes"].count(note), 1)
 
     def test_context_can_depend_rule_metrics(self):
         root = str(self.root)

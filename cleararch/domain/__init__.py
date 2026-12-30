@@ -1,1 +1,1 @@
-"""Entities: architecture rules, metrics and arch.yml parsing. Pure; standard library only."""
+"""Architecture rules and metrics over read-only graph and policy interfaces."""

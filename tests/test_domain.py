@@ -5,9 +5,10 @@ import datetime as dt
 import unittest
 from pathlib import Path
 
-from cleararch.domain import config, metrics, rules
-from cleararch.domain.model import Dep, Graph, Symbol
-from cleararch.domain.yamlsubset import YamlError, loads
+from cleararch.core import config
+from cleararch.core.graph import Dep, Graph, Symbol
+from cleararch.core.yamlsubset import YamlError, loads
+from cleararch.domain import metrics, rules
 from tests.test_core import ARCH_YML
 
 

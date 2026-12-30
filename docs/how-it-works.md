@@ -147,7 +147,7 @@ agent 能自己修改分层，所以自动步骤都做了限制：
 | DEP-09 不绕层访问 | auto | adapters 直接依赖 frameworks 时判失败 |
 | DEP-11 横跨变更走扩展点 | semantic | 列出内层的类型分支和平台分支，请 agent 判断是否把同一个条件复制到了多处 |
 | CMP-01 SRP | semantic | 列出类型或方法较多的文件，请 agent 说明这些文件服务于哪些使用者 |
-| CMP-02 CCP | measure | 最近 90 天的 git 提交中经常一起改的文件对，以及其中跨组件的比例 |
+| CMP-02 CCP | measure | 配置窗口内频繁共同变更的生产文件对，跨组件占比超过一半时告警 |
 | CMP-03 ISP | measure | 每个接口的方法数，8 个及以上的报告为宽接口 |
 | CMP-04 REP | measure | 是否有版本文件和变更日志 |
 | CMP-05 拆分阶段 | measure | 组件数、各组件文件数、跨组件同改的比例 |
@@ -175,7 +175,7 @@ agent 能自己修改分层，所以自动步骤都做了限制：
 | EMB-01、02、04 | auto | 检测到硬件或平台层时，硬件头文件、系统头文件、芯片扩展（`__attribute__((interrupt))` 等）出现在平台层以外即判失败；否则为 `n/a` |
 | DEC-01 架构债务 | measure | 基线中的问题数、例外数、过期例外数 |
 | DEC-02 推迟细节 | measure | 各层用到的外部库 |
-| DEC-03 按变更速率划边界 | measure | 按配置窗口统计生产源码提交次数，结合痛苦区、传入依赖和共同变更提示重构 |
+| DEC-03 按变更速率划边界 | measure | 逐个列出生产组件的重构候选，依据是提交频率、痛苦区、非工具类调用文件数和跨组件共同变更 |
 | DEC-04 YAGNI | measure | 无人实现也无人使用的接口、只有一个实现的接口 |
 | DEC-05、06 服务与解耦模式 | measure | 可部署单元数（含 Dockerfile 或包定义的目录），以及据此判断的解耦模式 |
 
@@ -200,16 +200,30 @@ ADR 内容只由代码和已记录的决定决定，不含时间戳，所以代�
 
 ## 9. 本项目自身的结构
 
-cleararch 自己也用 cleararch 检查，并且满足 `standard`：
+cleararch 使用自身的规则检查以下组件。
 
 | 组件 | 层 | 内容 |
 |---|---|---|
-| `cleararch/domain` | entities | 规则、指标、`arch.yml` 的解析与生成、数据模型，只用标准库，不读写文件，不运行子进程 |
-| `cleararch/core` | usecases | 检查、维护配置、基线、例外、合规判断；通过 `core/ports.py` 定义的接口使用 git 和插件 |
-| `cleararch/adapters` | adapters | 命令行和输出格式 |
+| `cleararch/domain` | entities | 规则、指标、只读输入接口与不可变的检查结果。`changes.py` 统一识别生产文件、调用方和跨组件共同变更 |
+| `cleararch/core` | usecases | 解析与生成 `arch.yml`、执行检查，管理基线和例外。`extraction.py` 为依赖预检和建图选择插件。通过 `core/ports.py` 调用 Git、存储和插件 |
+| `cleararch/adapters` | adapters | 命令行和输出格式。`output.py` 统一生成 CLI 和 MCP 的告警与处理建议 |
 | `cleararch/infra` | frameworks | git 命令、插件子进程、文件列表，实现 `ports` 中的接口 |
-| `cleararch/integrations` | frameworks | MCP 服务、安装器、更新、客户端配置、git hook |
+| `cleararch/integrations` | frameworks | MCP 服务、安装与更新命令、客户端配置、git hook。服务和安装器共用运行包的位置和版本 |
 | `cleararch/plugins` | frameworks | 各语言插件 |
 | `cleararch/__init__.py`、`wiring.py`、`commands.py` | main | 组装：把 infra 接到 ports，把 MCP、安装等命令挂到 CLI |
 
-`domain` 的 D 等于 1，会触发 MET-03 和 MET-05 告警。它被所有组件依赖，自身不依赖任何组件，而且全是具体类型。这是实体层的正常形态，所以只作为告警保留。
+CLI 和 MCP 通过 `adapters/reports.py` 取得项目上下文、依赖预检、架构检查和指标。每次调用只执行一次用例，再用同一份结果生成文本。检查范围、是否刷新 ADR、处理建议与通过状态共用同一套逻辑。`adapters/project_commands.py` 处理命令行参数和退出码，`integrations/mcp_server.py` 处理 MCP 协议类型和错误转换。
+
+`core/catalog.py` 读取随包分发的规则文档和示例。规则查询、复核记录和例外申请都从这里取得规则编号，查询规则无需扫描项目。
+
+`core/standard.py` 负责全项目的严格检查。源码集合相同时可以复用依赖图。若严格检查使用的层顺序或禁用库与项目配置不同，会按严格配置重新执行插件的规则检查。插件导入解析结果由基础设施层转换成 `core/ports.py` 的 `Resolution`。依赖预检和建图后的检查使用同一条生产代码与测试代码的依赖规则。
+
+`core/measurements.py` 为检查、指标查询和版本比较提供同一格式的指标快照。常规检查和严格评估使用同一张生产依赖图时共用快照。局部忽略覆盖整个已登记组件时，自动布局保留其归属，严格评估按完整的生产文件集合重新计算。
+
+`domain/changes.py` 在一次历史遍历中计算组件提交频率和文件共同变更。工作区改动只参与活跃性判断。CMP-02 和 DEC-03 展示共同变更及当前静态图中的最短生产依赖路径。测试之间的引用不计入 TST-03 的生产依赖数。历史度量始终重新计算，`core/risk_review.py` 负责核对原始证据和复核时的源码。详见[历史风险复核](mcp.md#37-arch_record_decision)。
+
+`core/service.py` 协调检查范围与返回结果。`project.py` 管理项目初始化、布局和基线，`preflight.py` 判断拟引入的依赖，`checks.py` 负责按项目策略执行规则和比对基线。领域评估与报告分开，`domain/assessment_report.py` 维护汇总和 Markdown 长度限制。
+
+规则计算只读取需要的数据。例如，计算组件指标只需要文件归属、依赖和类型声明。判断越层依赖时还需要分层策略，但无需了解 YAML 格式和插件如何合并数据。
+
+`core/config.py` 把配置解析为项目策略，`core/graph.py` 组装各语言插件的结果。二者按结构满足 `domain/config.py` 和 `domain/model.py` 中的只读接口。领域层只依赖这些接口，也能直接分析不可变的项目快照。

@@ -11,9 +11,9 @@ import hashlib
 import re
 from pathlib import Path, PurePosixPath
 
-from cleararch.domain import config as _config
+from . import config as _config
 from . import ports
-from cleararch.domain.yamlsubset import YamlError, loads
+from .yamlsubset import YamlError, loads
 
 REQUESTS_DIR = Path(".cleararch") / "requests"
 _RULE = re.compile(r"[A-Z]{3}-[0-9]{2}$")
@@ -66,7 +66,7 @@ def request(root: Path, rule: str, path: str, reason: str, expires: str,
         rel = _norm_path(root, path)
     except WaiverError as e:
         errors.append(str(e))
-    if errors:
+    if errors or exp is None:
         raise WaiverError("; ".join(errors))
     digest = hashlib.sha256(f"{rule}|{rel}|{reason}".encode()).hexdigest()[:6]
     rid = f"{today:%Y%m%d}-{rule}-{digest}"

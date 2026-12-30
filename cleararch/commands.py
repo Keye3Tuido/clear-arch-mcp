@@ -2,9 +2,8 @@
 setup. Part of the main component; registered with the CLI by ``wiring``."""
 from __future__ import annotations
 
-from cleararch import maintenance
 from cleararch.adapters import cli
-from cleararch.integrations import setup
+from cleararch.integrations import maintenance, setup
 
 
 class IntegrationCommands:
@@ -32,9 +31,10 @@ class IntegrationCommands:
             for line in setup.run(r, hook=not args.no_hook, agents_md=not args.no_agents_md):
                 print(line)
             return cli.EXIT_OK
-        if args.command not in ("install", "uninstall", "update", "status"):
+        handler = getattr(args, "maintenance_handler", None)
+        if handler is None:
             return None
-        return cli.EXIT_OK if maintenance.run(args) else cli.EXIT_ERROR
+        return cli.EXIT_OK if handler(args) else cli.EXIT_ERROR
 
 
 COMMANDS = IntegrationCommands()

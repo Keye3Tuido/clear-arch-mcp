@@ -26,7 +26,7 @@ def list_files(root: Path) -> list[str]:
 
 
 def walk(root: Path) -> list[str]:
-    out = []
+    out: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d not in SKIP_DIRS)
         base = Path(dirpath).relative_to(root)

@@ -38,7 +38,8 @@ def _package(code: str) -> str:
 
 
 def index(root: Path) -> tuple[dict[str, str], dict[str, list[str]]]:
-    by_name, by_pkg = {}, {}
+    by_name: dict[str, str] = {}
+    by_pkg: dict[str, list[str]] = {}
     for f in C.walk(root, ["*.java"]):
         pkg = _package(C.strip_c_like(C.read_text(root / f), keep_strings=False))
         fq = f"{pkg}.{Path(f).stem}" if pkg else Path(f).stem
@@ -62,10 +63,11 @@ def _strip_generics(s: str) -> str:
 
 def extract(root: Path, files: list[str], _req: dict) -> dict:
     by_name, by_pkg = index(root)
-    out = {"files": [], "deps": [], "symbols": [], "external": [], "uses": []}
+    out: dict[str, list[dict]] = {"files": [], "deps": [], "symbols": [], "external": [], "uses": []}
     for f in files:
         out["files"].append({"path": f})
-        code = C.strip_c_like(C.read_text(root / f), keep_strings=False)
+        text = C.read_text(root / f, notes=out.setdefault("notes", []))
+        code = C.strip_c_like(text, keep_strings=False)
         own_pkg = _package(code)
         pm = PACKAGE.search(code)
         skip_lines = {C.line_of(code, m.start()) for m in IMPORT.finditer(code)}
@@ -126,6 +128,7 @@ def extract(root: Path, files: list[str], _req: dict) -> dict:
                 out["external"].append({"from": f, "name": name, "line": line})
 
         def use(kind: str, name: str, line: int) -> None:
+            target: tuple[str, str] | None
             if "." in name:
                 target = ("file", by_name[name]) if name in by_name else ("ext", name)
             else:
@@ -171,7 +174,7 @@ def extract(root: Path, files: list[str], _req: dict) -> dict:
         for m in MUTABLE_STATIC.finditer(code):
             facts.append({"file": f, "line": C.line_of(code, m.start()), "kind": "mutable_state",
                           "detail": f"static field {m.group(1)}"})
-        facts += C.generic_facts(f, code, C.strip_c_like(C.read_text(root / f), keep_strings=True))
+        facts += C.generic_facts(f, code, C.strip_c_like(text, keep_strings=True))
     return out
 
 

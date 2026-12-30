@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import tempfile
 import textwrap
 import unittest
@@ -197,6 +198,63 @@ class AssessmentTest(unittest.TestCase):
         self.assertEqual(text.split("## 4.")[1].count("- **MET-"), assessment.ADR_DECISIONS)
         versions = [f"v{i}" for i in range(500)]
         self.assertEqual(history.version_window(versions), {"saved": versions[-10:], "saved_total": 500})
+
+    def test_review_uses_exact_paths_even_after_a_preview_limit(self):
+        def view(n):
+            return "def value(x):\n" + "".join(f"    if x == {i}: return {i}\n" for i in range(n))
+
+        files = [f"src/views/view{i}.py" for i in range(11)] + [
+            "src/views/订单 + tax.py", "src/views/price+tax.py", "src/views/item[1].py"]
+        root = mk({**{path: view(12) for path in files}, "tax.py": "x = 1\n"})
+        self.addCleanup(shutil.rmtree, root)
+
+        def check(scope="full"):
+            a = service.check(root, scope=scope, refresh_adr=False)["standard"]["assessment"]
+            self.assertEqual(a["evidence_files"]["BND-01"], sorted(files))
+            return "BND-01" in a["settled"]
+
+        self.assertFalse(check())
+        recorded = service.record_decision(root, "BND-01", "verified all views")
+        self.assertEqual(sorted(recorded["recorded"]["files"]), sorted(files))
+        (root / "tax.py").write_text("x = 2\n")
+        self.assertTrue(check())
+        for path in files[-3:]:
+            (root / path).write_text(view(19))
+            self.assertFalse(check())
+            (root / path).write_text(view(12))
+        (root / files[-2]).write_text(view(19))
+        git(root, "add", files[-2])
+        (root / files[-2]).write_text(view(12))
+        self.assertFalse(check("staged"))
+        self.assertTrue(check())
+
+    def test_mixed_failure_and_review_keep_both_signature_sources(self):
+        root = mk({"src/domain/model.py": "class Entity: pass",
+                   "src/web/page.py": "class Page: pass",
+                   "src/usecases/bad.py": "from web.page import Page\ndef use(p: Page): pass",
+                   "src/usecases/read + save.py": "from domain.model import Entity\ndef save(e: Entity): pass"})
+        self.addCleanup(shutil.rmtree, root)
+        a = service.check(root, scope="full")["standard"]["assessment"]
+        rule = next(r for r in a["rules"] if r["id"] == "DEP-07")
+        self.assertEqual(rule["status"], "fail")
+        self.assertIn("src/usecases/read + save.py", a["evidence_files"]["DEP-07"])
+        self.assertIn("src/usecases/bad.py", a["evidence_files"]["DEP-07"])
+
+    def test_deleted_file_is_not_missing_review_evidence(self):
+        root = mk({"src/domain/gone.py": "a = 1", "src/domain/keep.py": "b = 1"})
+        self.addCleanup(shutil.rmtree, root)
+        (root / "src/domain/gone.py").unlink()
+        (root / "src/domain/keep.py").write_text("b = 2")
+        a = service.check(root, refresh_adr=False)["standard"]["assessment"]
+        self.assertEqual(a["evidence_files"]["CLS-01"], ["src/domain/keep.py"])
+        self.assertFalse(a["verification_errors"])
+
+    def test_unavailable_evidence_cannot_be_signed_off(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for path in ("missing.py", "../outside.py", str(root / "absolute.py")):
+                with self.subTest(path=path), self.assertRaisesRegex(ValueError, "unavailable review evidence"):
+                    service._assess.decision_entry(root, "CLS-01", "checked", "", "", [path])
 
     def test_recorded_decision_settles_review_until_evidence_changes(self):
         root = mk({"src/domain/a.py": "x = 1\n", "src/web/b.py": "x = 1\n"})

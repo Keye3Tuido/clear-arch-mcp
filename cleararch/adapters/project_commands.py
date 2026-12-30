@@ -1,10 +1,12 @@
-"""Project commands shared by the installed and source-tree CLI launchers."""
+"""Command-line arguments, human-only operations and exit codes."""
 from __future__ import annotations
 
 from pathlib import Path
+from typing import get_args
 
-from cleararch.core import service
-from . import output
+from cleararch.core import DEFAULT_INCLUDE, Scope, ServiceError, service
+
+from . import reports
 
 EXIT_OK, EXIT_BLOCKING, EXIT_ERROR = 0, 1, 2
 
@@ -24,7 +26,7 @@ def _csv(value: str) -> list[str]:
 
 
 class ProjectCommands:
-    errors = (service.ServiceError,)
+    errors = (ServiceError,)
 
     def add(self, sub, cmd) -> None:
         sp = cmd("context", "Show layer, component and allowed dependencies for paths.")
@@ -35,9 +37,9 @@ class ProjectCommands:
         sp.add_argument("targets", nargs="+")
 
         sp = cmd("check", "Check rules and show existing issues. Only new violations block by default.")
-        sp.add_argument("--scope", choices=["changed", "staged", "files", "full"], default="changed")
+        sp.add_argument("--scope", choices=get_args(Scope), default="changed")
         sp.add_argument("--base", default="HEAD", help="revision to compare with for --scope changed")
-        sp.add_argument("--include", type=_csv, default=list(service.DEFAULT_INCLUDE),
+        sp.add_argument("--include", type=_csv, default=list(DEFAULT_INCLUDE),
                         help="comma list of deps, cycles, metrics (default: deps,cycles)")
         sp.add_argument("--no-baseline", action="store_true", help="report every violation")
         sp.add_argument("--require-standard", action="store_true",
@@ -60,30 +62,25 @@ class ProjectCommands:
         root = get_root()
         fmt = getattr(args, "format", "text")
         if args.command == "context":
-            print(output.generic(service.context(root, [_abs(p) for p in args.paths]), fmt))
+            _, text = reports.context(root, [_abs(p) for p in args.paths], fmt=fmt)
+            print(text)
             return EXIT_OK
         if args.command == "can-depend":
-            result = service.can_depend(root, _abs(args.source), [_target(t) for t in args.targets])
-            if fmt == "json":
-                print(output.generic(result, fmt))
-            else:
-                for r in result["results"]:
-                    print(output.dependency_line(r))
+            result, text = reports.dependencies(root, _abs(args.source), [_target(t) for t in args.targets], fmt=fmt)
+            print(text)
             return EXIT_OK if all(r["allowed"] for r in result["results"]) else EXIT_BLOCKING
         if args.command == "check":
             if args.files and args.scope != "files":
-                raise service.ServiceError("file arguments need --scope files")
-            result = service.check(root, scope=args.scope, base=args.base, files=[_abs(f) for f in args.files],
-                                   include=args.include, use_baseline=not args.no_baseline)
-            text = output.check(result, fmt)
+                raise ServiceError("file arguments need --scope files")
+            payload, text = reports.check(
+                root, scope=args.scope, base=args.base, files=[_abs(f) for f in args.files],
+                include=args.include, use_baseline=not args.no_baseline, require_standard=args.require_standard, fmt=fmt)
             if text:
                 print(text)
-            if args.require_standard and not (result.get("standard") or {}).get("meets_standard"):
-                return EXIT_BLOCKING
-            return EXIT_BLOCKING if result["blocking"] else EXIT_OK
+            return EXIT_OK if payload["passed"] else EXIT_BLOCKING
         if args.command == "metrics":
-            result = service.metrics(root, args.components, args.compare_to, args.save)
-            print(output.metrics(result, fmt))
+            _, text = reports.metrics(root, args.components, args.compare_to, save_as=args.save, fmt=fmt)
+            print(text)
             return EXIT_OK
         if args.command == "baseline":
             result = service.write_baseline(root)
@@ -98,8 +95,8 @@ class ProjectCommands:
                     print("No pending exception requests.")
                 return EXIT_OK
             if not args.request_id or not args.owner:
-                raise service.ServiceError(f"exception {args.action} needs a request id and --owner")
+                raise ServiceError(f"exception {args.action} needs a request id and --owner")
             result = service.decide_exception(root, args.request_id, args.action == "approve", args.owner)
             print(f"{result['id']}: {result['status']}" + (f" and added to {result['config']}" if "config" in result else ""))
             return EXIT_OK
-        raise service.ServiceError(f"unknown command {args.command}")
+        raise ServiceError(f"unknown command {args.command}")

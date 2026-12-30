@@ -44,7 +44,9 @@ def _update_note() -> list[str]:
 INSTRUCTIONS = (
     "Start with one arch_context(query=task identifiers) to locate code, callers and tests. "
     "Batch new imports in arch_can_depend. Finish with arch_check once per edit batch. "
-    "Fix blockers, address in-scope findings and report unresolved issues. "
+    "Check blocker origin. Fix and recheck only safe, directly related blockers introduced by this task. "
+    "Ask the user about existing issues that block work or require architecture decisions. "
+    "Report warnings with location, impact and options while continuing work. "
     "Answer checklist and batch reviews in arch_record_decision. "
     "Use arch_layout for layers and tests, arch_request_exception for waivers. Never edit arch.yml or baseline by hand."
 )
@@ -119,6 +121,7 @@ class CanDependResult(BaseModel):
 
 class CheckResult(BaseModel):
     passed: bool
+    guidance: dict[str, str]
     scope: str
     files_checked: int
     blocking: list[Violation]
@@ -236,7 +239,8 @@ def build() -> MCPServer:
         return _result(data, text)
 
     @srv.tool(annotations=MAINTAIN, description=(
-        "Fix blockers. Report unresolved findings even when passed=true. Checks dependencies, cycles and project risk. "
+        "Follow guidance for each blocker. Report non-blocking risks to the user even when passed=true. "
+        "Continue work without waiting on warnings. Checks dependencies, cycles and project risk. "
         "Use full_assessment for all evidence, include metrics for the component table. "
         "Routine checks leave the ADR untouched. Use refresh_adr to publish a snapshot."))
     def arch_check(project_root: ProjectRoot,
@@ -266,6 +270,7 @@ def build() -> MCPServer:
             assessment["rules"] = alerts
             assessment["detail"] = "Alerts only. full_assessment=true for evidence."
         data["passed"] = not data["blocking"]
+        data["guidance"] = output.check_guidance(data)
         data["notes"] = [*data.get("notes", []), *_update_note()]
         text = output.check(data, "agent") or (
             f"passed: {data['files_checked']} files checked, no new problems")

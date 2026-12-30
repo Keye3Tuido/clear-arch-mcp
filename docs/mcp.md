@@ -107,7 +107,12 @@ MCP 日常检查（`changed` 和 `files`）默认不改写 ADR。要保持此前
 
 每次检查都展示失败和告警规则的摘要，有证据时给出示例。`unchanged` 只标记重复告警。即使本次没有改动，`standard.findings` 也列出全项目严格检查发现的阻断项和仍命中基线的问题，包含文件、行号、原因、修复建议和基线标记。文本用 `baseline` 标出遗留问题，用 `project` 标出其他未在本次范围中列出的问题。
 
-发现问题时，MCP 和 `--format agent` 提示 AI 修复阻断项、处理任务范围内的问题，并向用户报告未解决项的位置与下一步。手动运行 `cleararch check` 也会在结果末尾提醒处理。通过状态和退出码沿用原有判定。
+MCP 和 CLI JSON 的 `guidance` 对象按结果提供处理指引，MCP 文本与 `--format agent` 输出相同提示。无相关发现时该对象为空。
+
+- `guidance.blocking` 仅在本次 `blocking` 非空时出现。AI 核实来源，仅对本次引入、与任务直接相关、无架构取舍且可安全直接解决的问题自主修复并复检。其他阻断说明影响和选项，请用户决策，继续不受影响的工作。
+- `guidance.report` 提醒 AI 向用户明确报告非阻断风险的位置、潜在影响和建议，即使 `passed=true` 也须告知。可合并同一轮中的重复告警，继续工作，调整由用户决定。两类提示可以同时出现。
+
+指引不改变规则严重度、检查时机、`passed` 或退出码。`--require-standard` 仍要求全项目达标。详见[检查后的处理规则](workflow.md#44-任务结束前检查)。
 
 无文件证据的清单按本次改动筛选，完整评估保留全部问题。重构优先级排除仅有工具或打包路径依赖的组件，列在 DEC-03 的 `support_only` 中。结构指标仍统计所有依赖。
 
@@ -150,7 +155,7 @@ MCP 日常检查（`changed` 和 `files`）默认不改写 ADR。要保持此前
 
 1. 新建文件或进入陌生目录前调用 `arch_context`。
 2. 新增 import / include 前调用 `arch_can_depend`。
-3. 结束任务前调用 `arch_check`，修复全部 `blocking` 项。
+3. 结束任务前调用 `arch_check`，按照 `guidance` 区分直接修复复检、请求用户决策和继续工作时的风险告知。
 4. 判断 `review` 项并用一次 `arch_record_decision` 记录；`checklist` 和告警写进交付说明。
 5. 分层未确认时用 `arch_layout` 修正和确认，标记测试目录，给每个 unclassified 组件指定层。
 6. 不要手改 `arch.yml`，需要例外时调用 `arch_request_exception`。

@@ -308,6 +308,9 @@ class InstallTest(HomeCase):
         self.assertEqual(text.count(clients.BEGIN), 1)
         self.assertIn("Keep.", text)
         self.assertIn("arch_context", text)
+        self.assertIn("recheck", text)
+        self.assertIn("ask the user", text)
+        self.assertIn("without waiting", text)
         (self.user / ".kiro").mkdir()
         with mock.patch.object(install, "prepare_python", return_value=sys.executable):
             install.install(self.home)

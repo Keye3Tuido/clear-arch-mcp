@@ -21,16 +21,21 @@ def dependency_line(r: dict) -> str:
     return f"{r['target']}: {status}. {r['reason']}. {r['fix']}"
 
 
+def _project_findings(result: dict) -> list[dict]:
+    """Compare individual dependencies, since the same rule can also block a scoped change."""
+    scoped = {(v["rule"], v["file"], v.get("subject")) for v in result["blocking"] + result["warnings"]}
+    return [v for v in (result.get("standard") or {}).get("findings", [])
+            if (v["rule"], v["file"], v["subject"]) not in scoped]
+
+
 def _alerts(result: dict) -> list[str]:
-    """Surface every triggered rule once, with a short example for triage."""
+    """Surface every triggered rule with a short example for triage."""
     standard = result.get("standard") or {}
     assessment = standard.get("assessment") or {}
     lines = []
-    scoped = {(v["rule"], v["file"], v.get("subject")) for v in result["blocking"] + result["warnings"]}
-    for v in standard.get("findings", []):
-        if (v["rule"], v["file"], v["subject"]) not in scoped:
-            label = "baseline" if v["baseline"] else "project"
-            lines.append(f"{label}: {violation_line(v)}")
+    for v in _project_findings(result):
+        label = "baseline" if v["baseline"] else "project"
+        lines.append(f"{label}: {violation_line(v)}")
     if assessment.get("error"):
         lines.append("warning: " + assessment["error"])
     for rule in assessment.get("rules", []):
@@ -43,13 +48,38 @@ def _alerts(result: dict) -> list[str]:
     return lines
 
 
+def check_guidance(result: dict) -> dict[str, str]:
+    """Only scoped blockers require triage. Baseline membership cannot establish authorship."""
+    guidance = {}
+    if result["blocking"]:
+        guidance["blocking"] = (
+            "Blockers: Verify origin against the diff and history. Fix and recheck only blockers "
+            "introduced by this task, directly related to it and safe to fix without architecture changes. "
+            "For pre-existing, unrelated or uncertain blockers, architecture decisions or repeated failed fixes, "
+            "explain the impact and options, ask the user to decide before proceeding on that part, "
+            "and continue unaffected work.")
+    standard = result.get("standard") or {}
+    assessment = standard.get("assessment") or {}
+    blocking_rules = {v["rule"] for v in result["blocking"]}
+    advisory = any(r["status"] == "warn" or (r["status"] == "fail" and r["id"] not in blocking_rules)
+                   for r in assessment.get("rules", []))
+    if (result["warnings"] or advisory or assessment.get("error") or standard.get("analysis_notes")
+            or _project_findings(result) or (not blocking_rules and standard.get("problems"))):
+        guidance["report"] = (
+            "Non-blocking findings: Explicitly report each risk to the user with its location or component, "
+            "possible impact and a suggestion, even on a pass. Group duplicates within this task. "
+            "Continue without waiting for approval. Let the user decide whether to refactor.")
+    return guidance
+
+
 def check(result: dict, fmt: str) -> str:
+    guidance = result.get("guidance")
+    if guidance is None:
+        guidance = check_guidance(result)
     if fmt == "json":
-        return json.dumps(result, indent=2, ensure_ascii=False)
+        return json.dumps({**result, "guidance": guidance}, indent=2, ensure_ascii=False)
     standard = result.get("standard") or {}
     alerts = _alerts(result)
-    attention = bool(alerts or result["blocking"] or result["warnings"] or standard.get("problems")
-                     or standard.get("analysis_notes"))
     lines = []
     if fmt == "agent":
         if result["blocking"]:
@@ -58,10 +88,7 @@ def check(result: dict, fmt: str) -> str:
         lines += ["warning: " + violation_line(v) for v in result["warnings"]]
         lines += [f"note: {n}" for n in result.get("notes", [])]
         a = (result.get("standard") or {}).get("assessment") or {}
-        if attention:
-            lines.append("Action required: Fix blockers and address in-scope findings. "
-                         "Review warnings and baseline issues. Explicitly report unresolved findings "
-                         "with locations and next steps, even when the check passes.")
+        lines.extend(guidance.values())
         if standard:
             lines.append(standard["summary"])
         lines += alerts
@@ -95,9 +122,11 @@ def check(result: dict, fmt: str) -> str:
     lines.append(f"cleararch {status}: {result['files_checked']} files checked, "
                  f"{len(result['blocking'])} blocking, {len(result['warnings'])} scoped warnings, "
                  f"{result['baseline_hits']} known (baseline).")
-    if attention:
-        lines.append("Action required: Review the findings above, including existing issues. "
-                     "Fix blockers and assess the remaining risks.")
+    if "blocking" in guidance:
+        lines.append("Check the diff before fixing blockers. Recheck local fixes and agree on any "
+                     "pre-existing issues or architecture changes before editing.")
+    if "report" in guidance:
+        lines.append("Non-blocking findings are advisory. Review their impact and decide whether to adjust the design.")
     return "\n".join(lines)
 
 

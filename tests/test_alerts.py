@@ -82,10 +82,33 @@ class Alerts(unittest.TestCase):
             report = output.check(two, fmt)
             self.assertIn("MET-05 " + rules_of(two)["MET-05"]["summary"], report)
             self.assertIn("Extract interfaces", report)
-            self.assertIn("Action required", report)
+            self.assertIn("Non-blocking", report)
+            self.assertNotIn("Fix blockers", report)
+            self.assertNotIn("Action required", report)
         self.assertIn("report", output.check(two, "agent"))
         self.assertEqual(rules_of(one), rules_of(two))
         self.assertTrue(service.check(self.root, scope="full")["standard"]["assessment"]["adr"])
+
+    def test_guidance_distinguishes_blockers_warnings_and_clean_results(self):
+        blocker = {"rule": "DEP-01", "file": "a.py", "line": 1, "message": "outward dependency"}
+        warning = {"rule": "MET-01", "file": "b.py", "line": 2, "message": "unstable dependency"}
+        clean = {"blocking": [], "warnings": [], "baseline_hits": 0, "files_checked": 2}
+        self.assertEqual(output.check_guidance(clean), {})
+        self.assertEqual(output.check(clean, "agent"), "")
+        for result in (dict(clean, warnings=[warning]),
+                       dict(clean, standard={"assessment": {"error": "incomplete analysis"}}),
+                       dict(clean, standard={"assessment": {"rules": [
+                           {"id": "DEP-07", "status": "fail", "summary": "project risk"}]}})):
+            self.assertEqual(set(output.check_guidance(result)), {"report"})
+        self.assertEqual(set(output.check_guidance(dict(clean, blocking=[blocker]))), {"blocking"})
+        mixed = dict(clean, warnings=[warning], blocking=[blocker])
+        self.assertEqual(set(output.check_guidance(mixed)), {"blocking", "report"})
+        report = output.check(mixed, "agent")
+        self.assertIn("DEP-01 a.py:1", report)
+        self.assertIn("MET-01 b.py:2", report)
+        self.assertIn("continue unaffected work", report)
+        self.assertIn("impact", report)
+        self.assertIn("without waiting", report)
 
     def test_resolved_warning_returns_as_new(self):
         def read(commits):

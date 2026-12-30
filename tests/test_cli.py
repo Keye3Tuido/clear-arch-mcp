@@ -43,6 +43,14 @@ class CliTest(ProjectCase):
         self.assertEqual(first, "FAILED: 1 blocking, 0 warnings")
         self.assertTrue(second.startswith("DEP-01 src/core/entities/order.toy:2 "), out)
 
+    def test_json_and_agent_share_blocker_guidance(self):
+        write(self.root, "src/core/entities/order.toy", "class Order\nuse src/web/controller.toy\n")
+        for fmt in ("agent", "json"):
+            code, out, _ = self.run_cli("check", "--format", fmt)
+            self.assertEqual(code, 1)
+            self.assertIn("ask the user", out)
+            self.assertIn("recheck", out)
+
     def test_text_format_summary(self):
         code, out, _ = self.run_cli("check", "--scope", "full", "--include", "deps,cycles,metrics")
         self.assertEqual(code, 0)
@@ -60,7 +68,9 @@ class CliTest(ProjectCase):
             self.assertEqual(code, 0)
             self.assertIn("baseline: DEP-01 " + path + ":2", out)
             self.assertIn("standard: NOT met", out)
-            self.assertIn("Action required", out)
+            self.assertIn("Non-blocking", out)
+            self.assertNotIn("Action required", out)
+        self.assertEqual(self.run_cli("check", "--require-standard")[0], 1)
 
     def test_can_depend(self):
         code, out, _ = self.run_cli("can-depend", "src/core/usecases/place.toy",
@@ -192,6 +202,9 @@ class HookTest(ProjectCase):
         setup.write_agents_md(self.root)
         first = (self.root / "AGENTS.md").read_text()
         self.assertIn("Keep this.", first)
+        self.assertIn("recheck", first)
+        self.assertIn("ask the user", first)
+        self.assertIn("without waiting", first)
         self.assertIn("`entities` -> `usecases`", first)
         self.assertIn("up to date", setup.write_agents_md(self.root))
         write(self.root, "arch.yml", ARCH_YML.replace("[entities, usecases, adapters, main]",

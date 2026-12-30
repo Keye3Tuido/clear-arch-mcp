@@ -126,6 +126,11 @@ class McpProtocolTest(ProjectCase):
         lines = r.content[0].text.splitlines()
         self.assertTrue(lines[0].startswith("FAILED: 1 blocking"))
         self.assertTrue(lines[1].startswith("DEP-01 src/core/entities/order.toy:2"))
+        policy = r.structured_content["guidance"]["blocking"]
+        self.assertIn(policy, r.content[0].text)
+        for phrase in ("diff", "introduced by this task", "directly related", "recheck",
+                       "pre-existing", "architecture", "ask the user", "repeated"):
+            self.assertIn(phrase, policy)
 
     def test_check_summary_retains_review_and_offers_full_detail(self):
         write(self.root, "src/core/entities/order.toy", "class Order\n")
@@ -159,12 +164,31 @@ class McpProtocolTest(ProjectCase):
             data = r.structured_content
             self.assertTrue(data["passed"])
             self.assertIn("baseline: DEP-01 " + path + ":2", r.content[0].text)
-            self.assertIn("Fix", r.content[0].text)
-            self.assertIn("report", r.content[0].text)
+            self.assertEqual(set(data["guidance"]), {"report"})
+            policy = data["guidance"]["report"]
+            self.assertIn(policy, r.content[0].text)
+            for phrase in ("Non-blocking", "report", "user", "location", "impact", "suggestion",
+                           "without waiting", "refactor"):
+                self.assertIn(phrase, policy)
+            self.assertNotIn("Fix blockers", r.content[0].text)
             rules = data["standard"]["assessment"]["rules"]
             rule = next(item for item in rules if item["id"] == "DEP-01")
             self.assertNotEqual(rule["summary"], "unchanged")
             self.assertIn(path, rule["evidence"][0])
+
+    def test_one_rule_can_require_both_blocker_triage_and_baseline_reporting(self):
+        path = "src/core/entities/order.toy"
+        write(self.root, path, "class Order\nuse src/web/controller.toy\n")
+        service.write_baseline(self.root)
+        write(self.root, path, "class Order\nuse src/web/controller.toy\nuse src/main/main.toy\n")
+        r = self.call(lambda c: c.call_tool("arch_check", {"project_root": str(self.root)}))
+        data = r.structured_content
+        self.assertFalse(data["passed"])
+        self.assertEqual([(v["rule"], v["line"]) for v in data["blocking"]], [("DEP-01", 3)])
+        self.assertEqual(set(data["guidance"]), {"blocking", "report"})
+        self.assertIn("baseline: DEP-01 " + path + ":2", r.content[0].text)
+        for policy in data["guidance"].values():
+            self.assertIn(policy, r.content[0].text)
 
     def test_same_result_as_cli_service(self):
         write(self.root, "src/core/entities/order.toy", "lib sqlite3\nuse src/main/main.toy\n")

@@ -4,11 +4,12 @@
 
 - **不绑定 agent**：通过 `AGENTS.md`、本地 stdio MCP 服务和命令行三种通用方式接入，任何支持其中一种的 agent 都能用。
 - **只有一个强制点**：git pre-commit hook，人和任何 agent 提交时都会检查。
+- **先看依赖事实**：`context` 和 `check` 展示源码依赖、循环、未覆盖文件和子模块风险。即使把所有组件设成同一层，也能看到哪些依赖没有受到分层约束。
 - **区分新增和遗留问题**：每次检查都报告仍存在的问题，基线中的违规默认不阻断提交。
 - **语言插件化**：核心不认识任何语言，各语言通过子进程和 JSON 协议提供依赖图。
 - **核心零依赖**：只用 Python 3.10+ 标准库。MCP 服务是可选功能。
 
-> 当前状态：0.10.0 预览版，通过 GitHub Releases、PyPI 和 npm 发布。核心、CLI、pre-commit hook、MCP 服务以及 C、C++、Python、Java、JavaScript、TypeScript 六个内置语言插件已实现并有测试。其他语言可按[插件协议](docs/plugins.md)自行编写。项目里没有 `arch.yml` 时，cleararch 在第一次被调用时自动扫描并生成，之后随源码目录自动维护，不需要手动执行任何命令。
+> 当前开发版本：1.0.0（尚未发布），通过 GitHub Releases、PyPI 和 npm 发布。核心、CLI、pre-commit hook、MCP 服务以及 C、C++、Python、Java、JavaScript、TypeScript、Swift 七个内置语言插件已实现并有测试。Swift 目前检查模块导入、类型声明和部分代码指标，无法解析隐式跨文件类型引用。其他语言可按[插件协议](docs/plugins.md)自行编写。项目里没有 `arch.yml` 时，cleararch 在第一次被调用时自动扫描并生成，之后随源码目录自动维护，不需要手动执行任何命令。
 
 ## 安装
 

@@ -117,7 +117,7 @@ extract 还可以输出两个可选字段：
 |---|---|---|---|
 | `c` | `#include`；目录取自 `compile_commands.json` 的 `-I`/`-iquote`/`-isystem`，还会查找 `src`、项目根和 `include` 目录，缺少可用搜索路径时按唯一后缀推断引号引用 | 只含函数指针的结构体 | EMB-03 平台宏、CLS-02 |
 | `cpp` | 同 `c`，`priority: 10`，与 `c` 同时启用时由它分析 `.h` | 只含纯虚函数（可带虚析构）的类 | EMB-03 平台宏、CLS-02 `dynamic_cast`（告警） |
-| `python` | `ast` 解析 `import`，含相对导入和字面量参数的 `importlib.import_module`；源码根为项目根、`src`、`lib` | 继承 `Protocol`/`ABC`、`ABCMeta` 或有 `@abstractmethod` | 无 |
+| `python` | `ast` 解析 `import`，含相对导入和字面量参数的 `importlib.import_module`。依次查找项目根、`src`、`lib` 和当前脚本的源码根 | 继承 `Protocol`/`ABC`、`ABCMeta` 或有 `@abstractmethod` | 无 |
 | `java` | `import`（含 `*` 和 `static`；`*` 只计入文件实际用到的类）、同包类引用、全限定名，按全项目的包名索引解析，不依赖目录布局 | `interface`、`abstract class` | CLS-02 `instanceof`（告警） |
 | `typescript` | `import`/`export from`/`require`/`import()`；`tsconfig.json` 的 `baseUrl` 和 `paths`；`.js` 说明符匹配同名 `.ts` | `interface`、`abstract class` | CLS-02 `instanceof`（告警） |
 | `javascript` | 同上，读 `jsconfig.json` | 无显式接口，A 值仅供参考 | CLS-02 `instanceof`（告警） |
@@ -127,6 +127,10 @@ extract 还可以输出两个可选字段：
 项目外的引用作为 `external` 输出，同时给出包名（如 `react`、`@scope/pkg`、`sqlalchemy`）和完整名称，`forbidden` 中两种写法都能匹配。平台相关的 EMB-03 和 CLS-02 只作用于 `arch.yml` 中设置了 `forbidden` 的层。
 
 核心先统一列出项目文件（git 仓库内为已跟踪和未忽略的文件），再按插件的 `files` 模式和 `priority` 把每个文件只分给一个插件。
+
+### Python 脚本目录
+
+从导入文件所在目录开始，遇到含 `__init__.py` 的包就上移一级，直到包外的脚本目录或项目根。例如 `tool/scripts/api/server.py` 在 `api` 包内，导入 `common` 时也会查找 `tool/scripts/common.py`。不同脚本目录的同名模块分别解析，不在整个仓库按文件名猜测。预检与建图使用相同的查找顺序。运行时对 `sys.path` 的任意修改无法静态推断。
 
 ### C/C++ 头文件搜索
 

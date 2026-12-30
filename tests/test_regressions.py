@@ -152,6 +152,29 @@ class JsTsTest(Case):
 
 
 class PythonTest(Case):
+    def test_script_directory_and_nested_package_share_an_import_root(self):
+        base = "my-tool/scripts"
+        src = f"{base}/check.py"
+        server = f"{base}/coordination/server.py"
+        root = self.make("python", {
+            src: "from coordination import server\nimport common\n",
+            f"{base}/common.py": "class State: pass\n",
+            f"{base}/coordination/__init__.py": "",
+            server: "from common import State\nfrom . import control\nclass Store(State): pass\n",
+            f"{base}/coordination/control.py": "import importlib\nimportlib.import_module('common')\n",
+        }, core=base, web=f"{base}/coordination")
+        graph, _ = service.build_graph(root, service._load(root), None)
+        self.assertEqual({(d.src, d.dst) for d in graph.deps}, {
+            (src, server), (src, f"{base}/common.py"), (server, f"{base}/common.py"),
+            (server, f"{base}/coordination/control.py"),
+            (f"{base}/coordination/control.py", f"{base}/common.py"),
+        })
+        self.assertIn((server, f"{base}/common.py"), {(u.src, u.dst) for u in graph.uses})
+        self.assertEqual(self.verdicts(root, src, ["coordination.server"]), [(False, "DEP-01")])
+        self.assertEqual(self.blocking(root), {("DEP-01", src, 1)})
+        report = service.check(root, scope="files", files=[src])
+        self.assertEqual([(v["rule"], v["line"]) for v in report["blocking"]], [("DEP-01", 1)])
+
     def test_case_insensitive_fs_and_tests_dependency(self):
         root = self.make("python", {
             "src/shop/__init__.py": "",

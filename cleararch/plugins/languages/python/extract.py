@@ -2,7 +2,8 @@
 
 A module name resolves to a project file when ``<source root>/<a/b>.py`` or
 ``<source root>/<a/b>/__init__.py`` exists. Source roots are the project root, ``src``
-and ``lib``. Relative imports resolve against the importing file's package. Anything
+and ``lib``, then the script directory outside the importer's package hierarchy.
+Relative imports resolve against the importing file's package. Anything
 else is external and reported by its top-level name (``requests`` for ``requests.adapters``)
 as well as its full dotted name, so forbidden patterns can use either.
 
@@ -49,9 +50,18 @@ def _abstract(cls: ast.ClassDef) -> bool:
     return False
 
 
-def _resolve(root: Path, dotted: str) -> str | None:
+def _source_roots(root: Path, src: str) -> tuple[str, ...]:
+    """A nested script can import siblings and packages beside it without a project-wide path."""
+    directory = Path(src).parent
+    while directory != directory.parent and C.rel(root, root / directory / "__init__.py"):
+        directory = directory.parent
+    base = directory.as_posix()
+    return ROOTS if base == "." or base in ROOTS else (*ROOTS, base)
+
+
+def _resolve(root: Path, dotted: str, bases: tuple[str, ...]) -> str | None:
     parts = dotted.split(".")
-    for base in ROOTS:
+    for base in bases:
         d = root / base if base else root
         for cand in (d.joinpath(*parts).with_suffix(".py"), d.joinpath(*parts).with_suffix(".pyi"),
                      d.joinpath(*parts, "__init__.py")):
@@ -138,9 +148,9 @@ def _dynamic(node) -> tuple[str | None, bool]:
     return None, True
 
 
-def _extract(sources, resolve) -> dict:
+def _extract(sources) -> dict:
     out: dict[str, list[dict]] = {"files": [], "deps": [], "symbols": [], "external": [], "uses": [], "notes": []}
-    for f, text in sources:
+    for f, text, resolve in sources:
         out["files"].append({"path": f})
         try:
             tree = ast.parse(text, filename=f)
@@ -246,14 +256,20 @@ def extract(root: Path, files: list[str], request: dict) -> dict:
     # Memoize probe results within this invocation as import names often recur.
     resolved = {}
 
-    def resolve(name):
-        if name not in resolved:
-            resolved[name] = _resolve(root, name)
-        return resolved[name]
+    def resolver_for(src):
+        bases = _source_roots(root, src)
+
+        def resolve(name):
+            key = bases, name
+            if key not in resolved:
+                resolved[key] = _resolve(root, name, bases)
+            return resolved[key]
+
+        return resolve
 
     if cached is None:
         notes: list[dict] = []
-        graph = _extract(((f, C.read_text(root / f, notes=notes)) for f in files), resolve)
+        graph = _extract((f, C.read_text(root / f, notes=notes), resolver_for(f)) for f in files)
         graph["notes"].extend(notes)
         return graph
 
@@ -266,6 +282,7 @@ def extract(root: Path, files: list[str], request: dict) -> dict:
             result[f] = [None, {}, {"files": [{"path": f}], "notes": notes}]
             continue
         digest = sha256(source.encode("utf-8")).hexdigest()
+        resolve = resolver_for(f)
         previous = cached.get(f)
         if previous and digest == previous[0] and all(
             resolve(name) == target for name, target in previous[1].items()
@@ -278,7 +295,7 @@ def extract(root: Path, files: list[str], request: dict) -> dict:
             probes[name] = resolve(name)
             return probes[name]
 
-        graph = _extract([(f, source)], record)
+        graph = _extract([(f, source, record)])
         result[f] = [digest, probes, graph]
     return {"python_cache_updates": result}
 
@@ -286,6 +303,7 @@ def extract(root: Path, files: list[str], request: dict) -> dict:
 def resolve_specs(root: Path, src: str, specs: list[str]) -> list[dict]:
     """Dotted module names (``shop.db``) or relative ones (``..db``), as written in an import."""
     pkg = _strip_root(_package_of(src))
+    bases = _source_roots(root, src)
     out = []
     for spec in specs:
         s = spec.strip()
@@ -293,7 +311,7 @@ def resolve_specs(root: Path, src: str, specs: list[str]) -> list[dict]:
             level = len(s) - len(s.lstrip("."))
             base = pkg[: len(pkg) - (level - 1)] if level > 1 else pkg
             s = ".".join([*base, *[p for p in s.lstrip(".").split(".") if p]])
-        target = _resolve(root, s) if s else None
+        target = _resolve(root, s, bases) if s else None
         out.append({"spec": spec, "file": target} if target else
                    {"spec": spec, "external": sorted({s.split(".")[0], s})})
     return out

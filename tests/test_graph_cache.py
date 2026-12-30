@@ -7,6 +7,29 @@ from cleararch.infra import plugins
 
 
 class PythonGraphCacheTests(unittest.TestCase):
+    def test_nested_imports_are_scoped_to_the_importer_and_rechecked(self):
+        plugin = plugins.load_plugin(plugins.BUNDLED_PYTHON)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            files = [f"{name}/scripts/pkg/sub/main.py" for name in ("one", "two", "three")]
+            for f in files:
+                src = root / f
+                src.parent.mkdir(parents=True)
+                src.write_text("import helper\n")
+                (src.parent / "__init__.py").touch()
+                (src.parent.parent / "__init__.py").touch()
+            for name in ("one", "two"):
+                (root / name / "scripts/helper.py").touch()
+            graph = plugins.extract(plugin, root, files)
+            self.assertEqual([(d.src, d.dst) for d in graph.deps],
+                             [(files[0], "one/scripts/helper.py"), (files[1], "two/scripts/helper.py")])
+            self.assertEqual([e.src for e in graph.external], [files[2]])
+            (root / "one/scripts/helper.py").unlink()
+            (root / "three/scripts/helper.py").touch()
+            again = plugins.extract(plugin, root, files)
+            self.assertEqual([d.dst for d in again.deps], ["two/scripts/helper.py", "three/scripts/helper.py"])
+            self.assertEqual([e.src for e in again.external], [files[0]])
+
     def test_reuses_fragments_and_rechecks_resolution_outside_selection(self):
         plugin = plugins.load_plugin(plugins.BUNDLED_PYTHON)
         with tempfile.TemporaryDirectory() as directory:

@@ -181,11 +181,60 @@ def _inserted_sentences(lines, line, size, limits):
     return result
 
 
-def property_locations(rows, facts, read, files, public, limits):
+def _state_reviews(changes, facts, locations, items, ignored, public, limits):
+    # Two consecutive entries must share an option destination and link to sibling API states.
+    for name, path, line, state, added, verbs in changes:
+        api = {page for page, groups in locations.items() for (_, member, item), (rows, _) in groups.items()
+               if not item and member == name and any(r[:2] == (path, line) for r in rows)}
+        if len(api) != 1:
+            continue
+        manual, = api
+        candidates = {key for key, names in items.items() if name in names and key[0] != manual}
+        if len(candidates) > 256:
+            limits.add("property_prose_budget")
+            continue
+        headings, entries = {}, {}
+        for f in facts:
+            d, page, at = f["detail"], f["file"], f["line"]
+            if f["kind"] == "doc.unit" and (page, d["section"]) not in ignored:
+                if page == manual and d["type"] == "heading":
+                    headings[at] = d["title"].strip("`")
+                elif (page, at) in candidates and d["type"] == "item" and d["end"] == at and public(page):
+                    entries[page, at] = (d["section"], set(), set())
+        for f in facts:
+            key, d = (f["file"], f["line"]), f["detail"]
+            if key not in entries:
+                continue
+            if f["kind"] == "doc.mention":
+                entries[key][1].add(d["name"])
+            elif f["kind"] == "doc.link" and d.get("status") == "resolved" and d.get("target_line"):
+                entries[key][2].add((d["target"], d["target_line"]))
+        for (page, at), (section, names, links) in entries.items():
+            if not {state, name} <= names or not any(p == manual and headings.get(i) == state for p, i in links):
+                continue
+            for near in (at - 1, at + 1):
+                peer = entries.get((page, near))
+                if not peer or peer[0] != section or added in peer[1]:
+                    continue
+                shared = links & peer[2]
+                if len(shared) != 1 or any(p == manual and headings.get(i) == state for p, i in shared):
+                    continue
+                for p, i in sorted(peer[2]):
+                    title = headings.get(i, "") if p == manual else ""
+                    prefix = state.rpartition(".")[0] + ".is"
+                    if title == state or title not in peer[1] or not title.startswith(prefix):
+                        continue
+                    if title[len(prefix):].casefold() in verbs:
+                        yield dict(file=page, line=near, action="review_property_state", edited_name=name,
+                                   target=path, target_line=line, state=title, new_option=added)
+                        break
+
+
+def property_locations(rows, facts, read, files, public, limits, reviews):
     """Require both the property name and a shared sentence, including for inserted paragraphs."""
     if not rows:
         return {}
-    wanted = {}
+    wanted, states = {}, []
     for path, line, before, after, size in rows:
         if path not in files:
             if len(files) >= 4:
@@ -211,6 +260,12 @@ def property_locations(rows, facts, read, files, public, limits):
         if anchors and (missing or added):
             wanted.setdefault(name, {}).setdefault((path, declaration), []).append(
                 (path, line, anchors, added, bool(missing)))
+            if missing and added:
+                shared = set(re.findall(r"`(\w+\.is[A-Z]\w*)`", before)) & set(re.findall(r"`(\w+\.is[A-Z]\w*)`", after))
+                extra = set(re.findall(r"`([a-zA-Z]\w+)`", after)) - set(re.findall(r"`([a-zA-Z]\w+)`", before))
+                verbs = set(re.findall(r"\bis ([a-z]+ed)\b", after)) - set(re.findall(r"\bis ([a-z]+ed)\b", before))
+                if len(shared) == len(extra) == 1 and verbs:
+                    states.append((name, path, line, shared.pop(), extra.pop(), verbs))
     if not wanted:
         return {}
     headings, items, ignored = {}, {}, set()
@@ -220,6 +275,8 @@ def property_locations(rows, facts, read, files, public, limits):
             ignored.add((page, d["section"]))
         if f["kind"] == "doc.unit" and d["type"] == "heading":
             title = _TITLE.fullmatch(d["title"].strip("`"))
+            if not title and re.fullmatch(r"\w+(?:\.\w+)+", d["title"].strip("`")):
+                title = _TITLE.fullmatch(d["title"].strip("`").rsplit(".", 1)[1])
             if title and title[1] in wanted:
                 headings[page, d["section"]] = title[1]
         elif f["kind"] == "doc.mention" and d["name"] in wanted:
@@ -248,6 +305,7 @@ def property_locations(rows, facts, read, files, public, limits):
             remaining -= 1
             key = (section, name, item)
             locations.setdefault(page, {}).setdefault(key, (candidates[0], []))[1].append((at, d["end"]))
+    reviews.extend(_state_reviews(states, facts, locations, items, ignored, public, limits))
     return locations
 
 

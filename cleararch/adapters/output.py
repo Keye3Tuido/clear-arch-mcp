@@ -250,6 +250,9 @@ def _architecture(data: dict) -> list[str]:
                                    f" and the exported interface at line {row['interface_line']}]")
                     elif row["action"] == "review_option_range":
                         marker += " [listed values exceed the declared type, verify both against the implementation]"
+                    elif row["action"] == "review_property_state":
+                        marker += (f" [verify when {row['edited_name']} triggers {row['state']},"
+                                   f" including exceptions and the role of {row['new_option']}]")
                     elif row["action"] == "review_command_option":
                         marker += f" [check {row['command']} {row['edited_name']} in the command's option list]"
                         if "inheritance_file" in row:

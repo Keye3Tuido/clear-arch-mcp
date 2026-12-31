@@ -167,6 +167,8 @@ python -m unittest discover -s tests -t .
 
 ### Arch4Docs 的测试语料
 
+[跨页状态条件复测](docs/arch4docs.md#跨页状态条件复测) 使用 Execa [f6de9be](https://github.com/sindresorhus/execa/commit/f6de9be4d08389c7dfef167b46c08a72f023ad5d) 和父版本的类型声明与 Markdown 手册（[MIT](https://github.com/sindresorhus/execa/blob/f6de9be4d08389c7dfef167b46c08a72f023ad5d/license)）。测试从本地 Git 读取文件，依次核对声明、部分手册和完整手册的变化。仓库只保存版本号、读取步骤和预期位置，不分发上游文件或运行上游程序。将 `ARCH4DOCS_HISTORY` 指向包含 `execa` 仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_execa_property_state_survives_partial_manual_revision`。
+
 [共享命令选项复测](docs/arch4docs.md#共享命令选项复测) 使用 Poetry [142d70d](https://github.com/python-poetry/poetry/commit/142d70d104cbec65db28619e5468496158f3584b) 和父版本的命令定义、继承关系及命令手册（[MIT](https://github.com/python-poetry/poetry/blob/142d70d104cbec65db28619e5468496158f3584b/LICENSE)）。另用同一仓库的 11 次历史变更检查短别名、子命令与无文档改动的情况。只读取本地 Git 对象，不执行或分发上游文件。将 `ARCH4DOCS_HISTORY` 指向包含 `poetry` 仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_poetry_command_option_follows_filtered_sync_options`。
 
 [第八批首次修订评测](docs/arch4docs.md#第八批首次修订评测) 使用 [Execa 6f856d5](https://github.com/sindresorhus/execa/tree/6f856d55bd3ea8b3f240a7fc4502d2ac50697eec)（[MIT](https://github.com/sindresorhus/execa/blob/6f856d55bd3ea8b3f240a7fc4502d2ac50697eec/license)）与 [Poetry c313827](https://github.com/python-poetry/poetry/tree/c3138275d576db729d5d7f96726d1bab891450ab)（[MIT](https://github.com/python-poetry/poetry/blob/c3138275d576db729d5d7f96726d1bab891450ab/LICENSE)）的本地 Git 历史。各取五次代码和公开手册同改、一次仅需检查代码的对照，验证跨页行为条件和命令选项的覆盖。只在临时副本中读取与比对，不执行上游程序或分发上游文件。

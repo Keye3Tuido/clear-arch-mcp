@@ -954,6 +954,35 @@ class HistoricalChanges(Documents):
                 self.write("readme.md", read(rev, "readme.md"))
                 self.assertFalse(hits())
 
+    def test_execa_property_state_survives_partial_manual_revision(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "execa"
+        if not repo.is_dir():
+            self.skipTest("requires execa under ARCH4DOCS_HISTORY")
+        rev = "f6de9be4d08389c7dfef167b46c08a72f023ad5d"
+        source = "types/arguments/options.d.ts"
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        def hits():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [r for r in docs.get("maintenance", {}).get("items", []) if r["action"] == "review_property_state"]
+
+        paths = subprocess.check_output(["git", "-C", repo, "ls-tree", "-r", "--name-only", rev + "^", "docs"])
+        for path in paths.decode().splitlines():
+            if path.endswith(".md"):
+                self.write(path, read(rev + "^", path))
+        self.write(source, read(rev + "^", source))
+        self.commit()
+        self.write(source, read(rev, source))
+        initial, = hits()
+        self.assertEqual((initial["file"], initial["line"], initial["target_line"]), ("docs/errors.md", 59, 197))
+        for path in ("docs/api.md", "docs/output.md"):
+            self.write(path, read(rev, path))
+        self.assertEqual(hits(), [initial])
+        self.write("docs/errors.md", read(rev, "docs/errors.md"))
+        self.assertFalse(hits())
+
     def test_poetry_command_option_follows_filtered_sync_options(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "poetry"
         if not repo.is_dir():

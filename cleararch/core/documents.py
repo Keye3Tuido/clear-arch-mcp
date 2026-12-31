@@ -278,7 +278,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     if any(p.endswith("/__init__.py") for p in code):
         changes.public_options = public_options.bind(graph, lines, code, files, read_contract, limits)
     changes.property_locations = return_contracts.property_locations(
-        property_rows, facts, read_contract, files, navigation.current_manual, limits)
+        property_rows, facts, read_contract, files, navigation.current_manual, limits, reviews)
     changes.export_locations = return_contracts.export_locations(
         exports, facts, read_contract, files, navigation.current_manual, limits)
     replacements.bind(facts, reviews, limits)

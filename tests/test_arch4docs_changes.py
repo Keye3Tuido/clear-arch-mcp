@@ -997,6 +997,32 @@ class OrdinaryMaintenance(Knowledge):
         self.assertIn("behavior_budget", docs["discovery_limits"])
         self.assertNotIn("review_policy_scope", str(docs))
 
+    def test_property_state_requires_neighboring_entries_and_shared_destination(self):
+        old = "When full, `job.isFull` becomes `true`."
+        new = old[:-1] + " and the queue is paused by `pauseMode`."
+        source = "export interface Config {\n/**\n * " + old + "\n */\nreadonly capacity: number;\n}\n"
+        api = "## config.capacity\n\n" + old + "\n\n## job.isFull\n\n## job.isPaused\n\n## other\n"
+        first = "- [`job.isFull`](api.md#jobisfull) on [`capacity`](api.md#configcapacity).\n"
+        second = "- [`job.isPaused`](api.md#jobispaused) excludes [`capacity`](api.md#configcapacity).\n"
+        self.write("options.d.ts", source)
+        self.write("api.md", api)
+        self.write("errors.md", first + second)
+        self.write("weak.md", first + second.replace("#configcapacity", "#other"))
+        self.write("examples.md", "## Examples\n\n" + first + second)
+        self.write("history.md", "```text\n" + first + second + "```\n")
+        self.commit()
+        self.write("options.d.ts", source.replace(old, new))
+        docs, summary = reports.context(self.root, ())
+        rows = docs["architecture"]["documents"]["maintenance"]["items"]
+        self.assertIn("verify when capacity triggers job.isPaused", summary)
+        self.assertEqual([(r["file"], r["line"]) for r in rows if r["action"] == "review_property_state"],
+                         [("errors.md", 2)])
+        self.assertTrue(any(r.get("match") == "property_prose" for r in rows))
+        self.write("api.md", api.replace(old, new))
+        self.assertIn("review_property_state", str(self.view()))
+        self.write("errors.md", first + second.replace("excludes", "depends on `pauseMode` and"))
+        self.assertNotIn("review_property_state", str(self.view()))
+
     def test_property_prose_needs_a_shared_sentence_and_matching_field(self):
         old = "A failed upload counts as a completed operation for quota purposes."
         new = "A failed upload is excluded when calculating the available quota."

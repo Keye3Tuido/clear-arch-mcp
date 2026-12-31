@@ -22,7 +22,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | DEP-10 | auto | pass | no framework base classes or annotations inside |
 | DEP-11 | semantic | review | 0 type or platform switches found in inner layers |
 | CMP-01 | semantic | review | 22 files with many types or methods in scope |
-| CMP-02 | measure | warn | 140 of 184 frequently co-changing file pairs cross component boundaries (8 direct, 24 indirect, 1... |
+| CMP-02 | measure | warn | 139 of 183 frequently co-changing file pairs cross component boundaries (8 direct, 23 indirect, 1... |
 | CMP-03 | measure | info | no interface has 8 or more methods |
 | CMP-04 | measure | info | release metadata: CHANGELOG.md, pyproject.toml |
 | CMP-05 | measure | info | 13 components; changes often span components: consider grouping by change (CCP) |
@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 4 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 3 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -67,7 +67,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 - **DEP-03** `{"inner_abstractions":28,"inner_abstractions_implemented_outside":0,"outward_dependencies":0}`
 - **DEP-06** `{"cross_component_dependencies_from_inner_layers":29,"on_concrete_only":0}`
-- **CMP-02** `{"co_changing_pairs":184,"cross_pairs_with_direct_dependency":8,"cross_pairs_with_indirect_dependency":24,"cross_pairs_without_path":108,"pairs_across_components":140,"pairs_within_components":44,"window_days":90}`
+- **CMP-02** `{"co_changing_pairs":183,"cross_pairs_with_direct_dependency":8,"cross_pairs_with_indirect_dependency":23,"cross_pairs_without_path":108,"pairs_across_components":139,"pairs_within_components":44,"window_days":90}`
 - **CMP-03** `{"interfaces":30,"max_methods":7,"wide_interfaces":0}`
 - **CMP-04** `{"change_log":true,"found":["CHANGELOG.md","pyproject.toml"],"version_file":true}`
 - **CMP-05** See full assessment for detailed metrics.
@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
+- **CLS-03** [evidence matches] (2027-01-01, agent): 区分状态核对线索和例外语义正确性 Reason: 上游完整修订不再提示，单改接口和输出章仍定位错误页。未证明同步执行及进程自行退出的例外已准确表述。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 以共同目的地和两个状态定义限制跨页推断 Reason: 要求唯一属性页、同节相邻项和共享目标，跳过示例及不同目标。六次Execa回放中仅目标变更出现此提示。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 声明关联、清单优先级和展示分别由原模块负责 Reason: 属性规则限定于类型注释和带链接的列表，清单沿用增补复核顺序，展示层只提示核实。
+- **DEP-07** [evidence matches] (2027-01-01, agent): 复用已解析手册链接核对相邻状态 Reason: 只消费文档事实和声明差异，不增加第三方依赖。实仓启停跨页检查均读取301497字节，Git查询一次。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 沿用单项声明快照，继承关系和手册每次重新核对 Reason: 仅缓存不可变名称、行号和同组选项，不保存 AST 或正文。超限跳过缓存。修改子类排除条件后提示可消退，既有全局缓存仍有并发命中率风险。
-- **CLS-03** [evidence matches] (2027-01-01, agent): 区分未列出选项与条目缺少冲突名称 Reason: 先列出还未添加的选项，再标记冲突分支和提前返回位置。提到名称不等于冲突描述正确。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 以命令名、同级选项和转发方式核实作用范围 Reason: 至少两个原有选项与手册匹配，排除动态筛选、重复标题和无关目录。Poetry 初稿与局部修订均保留同步命令提示。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 声明比较、选项传播和清单展示分工 Reason: 新增检测复用已有 Python 语法树，选项规则结合继承关系与文档定义，适配层展示核对行号。
-- **DEP-07** [evidence matches] (2027-01-01, agent): 沿已解析的直接继承关系核对命令转发 Reason: 只跟踪同一基类路径、类名与继承位置，不新增依赖。仅接受直接共享或明确的名称排除式，单批读取最多四份子类源码。

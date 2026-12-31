@@ -205,8 +205,12 @@ Commander.js 的 [选项存储方式变更](https://github.com/tj/commander.js/c
 
 [Ky 的重试选项变更](https://github.com/sindresorhus/ky/commit/242c32728a4be7eacfa08bca1ae0b209444f83d1) 用于核对源码选项注释和手册提示框。将 `ARCH4DOCS_HISTORY` 指向包含 `ky` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_ky_retry_change_keeps_upload_note_visible_until_updated`。测试从指定版本读取内容，核对旧提示框的位置、修订后的状态和重试章节链接。
 
+[Ora 和 python-dotenv 的独立评测](docs/arch4docs.md#ora-和-python-dotenv-的独立评测) 用终端交互、配置加载和工具迁移检验首次修订。评测只读取下列版本及其历史中的文件，不执行上游程序。
+
 | 来源 | 版本 | 该版本的上游许可 |
 | --- | --- | --- |
+| [Ora](https://github.com/sindresorhus/ora/tree/413994cb92cc3e895203ac02dae7aa7b75c01e76) | 413994c | [MIT](https://github.com/sindresorhus/ora/blob/413994cb92cc3e895203ac02dae7aa7b75c01e76/license) |
+| [python-dotenv](https://github.com/theskumar/python-dotenv/tree/3343253353f8a1a3acef6b2563c8f9a5d3206a4c) | 3343253 | [BSD-3-Clause](https://github.com/theskumar/python-dotenv/blob/3343253353f8a1a3acef6b2563c8f9a5d3206a4c/LICENSE) |
 | [globby](https://github.com/sindresorhus/globby/tree/65adddf6caaae5bffa4bfbc662dfe0572a1acaf9) | 65adddf | [MIT](https://github.com/sindresorhus/globby/blob/65adddf6caaae5bffa4bfbc662dfe0572a1acaf9/license) |
 | [Python-Markdown](https://github.com/Python-Markdown/markdown/tree/448dda53d37dc8ff897bce96a35aeb444cf3fcdc) | 448dda5 | [BSD-3-Clause](https://github.com/Python-Markdown/markdown/blob/448dda53d37dc8ff897bce96a35aeb444cf3fcdc/LICENSE.md) |
 | [Ky](https://github.com/sindresorhus/ky/tree/1feef4d0774c3704a5bf1e36f3c9f4e10367b72a) | 1feef4d | [MIT](https://github.com/sindresorhus/ky/blob/1feef4d0774c3704a5bf1e36f3c9f4e10367b72a/license) |

@@ -841,5 +841,11 @@ class Semantics(Documents):
                 docs = (await call("arch_context", **args))["architecture"]["documents"]
                 self.assertEqual(docs["search"]["kind"], "possible_code_usage")
                 self.assertEqual(docs["occurrences"][0]["matches"][0]["term"], "job.limit")
+                self.write("limits.md", "Members may borrow 3 books daily.\n")
+                self.write("terms.md", "Guests may reserve 3 books every 24 hours.\n")
+                args = {"paths": ["limits.md"], "query": ":1"}
+                docs = (await call("arch_context", **args))["architecture"]["documents"]
+                parallel, = docs["quantity_review"]["items"]
+                self.assertEqual((parallel["file"], parallel["window"]), ("terms.md", "every 24 hours"))
                 self.assertEqual(docs["totals"]["relation"], 3)
         asyncio.run(exercise())

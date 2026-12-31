@@ -462,6 +462,55 @@ class Quantities(Knowledge):
         self.assertEqual([r["target"] for r in self.comparisons()], ["api.py", "api.py"])
 
 
+class ProseQuantities(Knowledge):
+    def test_common_number_does_not_extend_normal_pagination(self):
+        self.write("seed.md", "每天可以申请三次。\n")
+        self.write("book.md", "\n\n".join(f"每日报名3次，区域 {chr(65+i)}。" for i in range(25)))
+        first = self.view("seed.md", query=":1")
+        self.assertNotIn("next_offset", first)
+        q = first["quantity_review"]
+        self.assertTrue(q["broad"])
+        self.assertEqual((q["count"], len(q["items"]), q["next_offset"]), (25, 12, 12))
+        second = self.view("seed.md", query=":1", offset=q["next_offset"])["quantity_review"]
+        self.assertEqual(second["next_offset"], 24)
+
+    def test_compare_only_one_number_with_all_other_words_unchanged(self):
+        self.write("rules.md", "馆员每周最多借阅十二本书。\n")
+        self.write("issue.md", "馆员每周最多借阅15本书。\n")
+        self.write("library.md", "Retain invoices for at least 3 years.\n")
+        self.write("tax.md", "Retain invoices for at least 4 years.\n")
+        self.write("other.md", "馆员每月最多借阅十本书。\n\n访客每周最多借阅十本书。\n\n"
+                   "馆员每周最多借阅二本书，节假日除外。\n\n馆员每周最少借阅三本书。\n\n"
+                   "`馆员每周最多借阅三本书。`\n\n~~~\n馆员每周最多借阅三本书。\n~~~\n")
+        rows = self.view()["candidates"]
+        self.assertCountEqual([sorted((x["file"], x["target"])) for x in rows],
+                              [["issue.md", "rules.md"], ["library.md", "tax.md"]])
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_weak_parallels_page_and_reopen_only_after_a_reviewed_endpoint_changes(self):
+        self.write("plan.md", "每个自然日最多办理三次。\n")
+        for n in range(15):
+            self.write(f"case{n:02}.md", f"会员{chr(65 + n)}每隔24小时可预约3次。\n")
+        self.write("secrets/key.md", "每隔24小时可预约3次。\n")
+        self.write("decoy.md", "每天最多保留3天。\n\n每周办理三次。\n\n每日3次或5次。\n")
+        first = self.view("plan.md", query=":1")
+        q = first["quantity_review"]
+        self.assertEqual(q["count"], 15)
+        self.assertTrue(q["more"])
+        last = self.view("plan.md", query=":1", offset=first["next_offset"])["quantity_review"]
+        self.assertFalse(last["more"])
+        self.assertEqual(len({i["file"] for i in q["items"] + last["items"]}), 15)
+        self.assertNotIn("candidates", first)
+        a = unit(first, "plan.md", 1)
+        b = unit(self.view("case00.md"), "case00.md", 1)
+        service.record_decisions(self.root, [decision(b, a, "independent", subject=q["subject"])])
+        self.assertEqual(self.view("plan.md", query=":1")["quantity_review"]["count"], 14)
+        self.assertEqual(self.view("case00.md", query=":1")["quantity_review"]["count"], 14)
+        self.write("case00.md", "管理员每隔24小时可预约3次。\n")
+        self.assertEqual(self.view("plan.md", query=":1")["quantity_review"]["count"], 15)
+        self.assertFalse(self.graph()[0].deps)
+
+
 class DeclarationSearch(Knowledge):
     def test_document_only_field_lookup_keeps_captions_and_code_examples_out(self):
         self.write("spec.md", "fetch.timeout defaults to 30 s.\n\nPAGE_SIZE: 20\n")

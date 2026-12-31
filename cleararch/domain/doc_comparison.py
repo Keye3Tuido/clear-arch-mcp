@@ -113,6 +113,7 @@ def _differences(groups, subject, reviewed, scopes):
 def candidates(facts, declarations=()):
     """Group evidence by subject before selecting representative comparisons."""
     copies, claims = {}, defaultdict(lambda: defaultdict(list))
+    quantities = defaultdict(lambda: defaultdict(list))
     reviewed, scopes = set(), defaultdict(dict)
     stale = defaultdict(dict)
     literals, qualifiers = defaultdict(set), {}
@@ -146,6 +147,8 @@ def candidates(facts, declarations=()):
             if d["type"] != "paragraph":
                 continue
             point = unit
+            if q := d.get("quantity"):
+                quantities[q["template"]][q["value"]].append((point, f["line"], q["literal"] + " " + q["measure"]))
             other = copies.setdefault(d["content"], point)
             subject = "identical paragraph"
             if point != other and (frozenset((point, other)), subject) not in reviewed:
@@ -170,6 +173,8 @@ def candidates(facts, declarations=()):
                         "target": declared[0], "target_line": declared[1], "role": "compare",
                         "subject": subject, "status": "candidate", "document_value": d["value"],
                         "value_line": f["line"], "code_value": decl["detail"]["value"]}}
+    for groups in quantities.values():
+        yield from _differences(groups, "quantity in matching prose", reviewed, None)
     for subject, groups in claims.items():
         groups = _durations(groups, literals.get(subject, ()))
         for candidate in _differences(groups, subject, reviewed, scopes.get(subject)):

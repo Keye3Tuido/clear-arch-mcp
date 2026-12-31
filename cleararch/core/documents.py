@@ -172,6 +172,10 @@ def describe(root, graph, selected, lookup=None):
         if result.get("search", {}).get("more"):
             result["next_offset"] = offset + len(result["occurrences"])
     if paths and not groups:
+        if review := navigation.quantity_review(facts, focus, query, offset):
+            result["quantity_review"] = review
+            if review["more"] and not review["broad"]:
+                result["next_offset"] = review["next_offset"]
         endpoints = doc_relations.Endpoints(root, graph)
         code = []
         for p in paths:

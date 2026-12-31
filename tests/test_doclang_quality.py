@@ -117,6 +117,15 @@ class LibraryQuality(Documents):
         candidates = original.get("candidates", [])
         self.assertNotIn("next_offset", original)
         self.assertEqual(original["totals"]["file"], len(POLICIES))
+        comparison, = candidates
+        self.assertEqual({comparison["file"], comparison["target"]}, {"manual.md", "plan.md"})
+        review = docs("plan.md", query=":1")["quantity_review"]
+        parallels = {row["file"] for row in review["items"]}
+        self.assertEqual(review["window"], "每天")
+        self.assertIn("faq.md", parallels)
+        self.assertNotIn("desktop.md", parallels)
+        self.assertEqual(next(row["window"] for row in review["items"] if row["file"] == "faq.md"),
+                         "每隔二十四小时")
 
         def retrieval(**options):
             hits = docs(**options)
@@ -150,7 +159,7 @@ class LibraryQuality(Documents):
         self.assertEqual([(r["file"], r["status"]) for r in changed["relations"]], [("manual.md", "stale")])
         self.assertEqual(changed["unit_impact"]["review"]["additional"], 1)
         emit("policy", before=before, after=after, automatic_candidates=len(candidates), expected=sorted(REVIEW),
-             literal=literal, grouped=grouped,
+             literal=literal, grouped=grouped, parallels=sorted(parallels),
              review_after_change=changed["unit_impact"]["review"]["additional"])
 
     def test_field_control_detects_a_different_value_but_not_a_unit_conversion(self):

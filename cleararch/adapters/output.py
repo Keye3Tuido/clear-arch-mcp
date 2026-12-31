@@ -95,6 +95,13 @@ def _architecture(data: dict) -> list[str]:
                     lines.append(f"Matching all {search['groups']} phrase groups within each unit. "
                                  f"{search['scanned']} files searched, {search['skipped']} skipped. "
                                  "Read each match to verify conditions and negation.")
+            if (review := docs.get("quantity_review")) and review["count"]:
+                lines.append(f"{review['count']} possible parallels for {review['literal']} {review['measure']} "
+                             f"({review['window']}). Check action, audience and exact time window.")
+                if review["broad"]:
+                    lines.append("Common quantity. Narrow with doc_terms before reviewing more results.")
+                for row in review["items"][:6]:
+                    lines.append(f"{row['file']}:{row['line']} {row['literal']} {row['measure']} ({row['window']})")
             for row in docs.get("occurrences", [])[:6]:
                 lines.append(f"{row['file']}:{row['match_line']} text match in unit {row['line']} {row['hash']}")
             for row in [*docs.get("relations", []), *docs.get("candidates", [])][:6]:

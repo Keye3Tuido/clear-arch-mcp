@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import _common as common
 import blocks
+import claims
 import markup
 
 _INERT = {"metadata", "comment", "literal", "opaque"}
@@ -123,6 +124,8 @@ def _facts(path, digest, content):
             visible, links, spans = (parsed[start] if start in parsed else markup.inline_facts(body, prose, refs))
             if spans is None or spans:
                 unit["prose_spans"] = spans
+            elif kind == "paragraph" and (quantity := claims.quantity(body)):
+                unit["quantity"] = quantity
         yield {"file": path, "line": start + 1, "kind": "doc.unit", "detail": unit}
         if kind in _INERT:
             continue

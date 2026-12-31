@@ -26,6 +26,11 @@ _DEFINITION = re.compile(
 )
 
 
+def _private(relative):
+    return any(part.startswith(".") or part.lower() in _SKIP_PARTS or _PRIVATE_NAME.search(part.lower())
+               for part in relative.parts)
+
+
 def _candidate(relative: Path) -> str | None:
     if relative.is_absolute() or any(
         part.startswith(".") or part.lower() in _SKIP_PARTS for part in relative.parts
@@ -276,6 +281,55 @@ def _code_hits(lookup, text, source, identifiers, start):
             for term, (kind, line) in found.items()]
 
 
+def quantity_review(facts, focus, query, offset):
+    """Find weak parallels on demand. These never enter the graph or the rule catalogue."""
+    if len(focus) != 1 or not (m := re.fullmatch(r":([1-9]\d{0,8})", query.strip())):
+        return None
+    path, line = next(iter(focus)), int(m[1])
+    if _private(Path(path)):
+        return None
+    seed = next((f["detail"].get("quantity") for f in facts if f["kind"] == "doc.unit"
+                 and f["file"] == path and f["line"] == line), None)
+    if not seed or not seed.get("window"):
+        return None
+    subject = "quantity parallel"
+    reviewed = set()
+    for f in facts:
+        if f["kind"] != "doc.relation":
+            continue
+        d = f["detail"]
+        if (d["subject"] != subject or d["status"] != "confirmed"
+                or d["role"] not in {"independent", "equivalent", "sync", "conflict"}):
+            continue
+        a, b = (f["file"], f["line"]), (d["target"], d["target_line"])
+        if (path, line) in (a, b):
+            reviewed.add(b if a == (path, line) else a)
+    rows, count = [], 0
+    for f in facts:
+        if f["kind"] != "doc.unit" or not (other := f["detail"].get("quantity")):
+            continue
+        if (seed["template"] == other["template"] or seed["value"] != other["value"]
+                or seed["cadence"] != other.get("cadence")):
+            continue
+        units = {seed["measure"], other["measure"]}
+        if len(units) > 1 and not units <= {"次", "个", "份", "条", "项", "件"}:
+            continue
+        if (f["file"], f["line"]) in reviewed or _private(Path(f["file"])):
+            continue
+        count += 1
+        if count > offset and len(rows) < 12:
+            rows.append({"file": f["file"], "line": f["line"], "hash": f["detail"]["hash"],
+                         "measure": other["measure"], "literal": other["literal"], "window": other["window"],
+                         "different_wording": other["window"] != seed["window"]})
+    # A common number alone must not turn a single lookup into an unbounded review queue.
+    result = {"subject": subject, "count": count, "items": rows, "window": seed["window"],
+              "measure": seed["measure"], "literal": seed["literal"], "broad": count > 24,
+              "more": count > offset + len(rows)}
+    if result["more"]:
+        result["next_offset"] = offset + len(rows)
+    return result
+
+
 def document_matches(root: Path, facts: list[dict], focus: set[str], query: str, *, offset=0, groups=(), graph=None) -> dict:
     """Look for unmarked text on demand. No prose index, implicit dependency or generated snippet."""
     terms = [s.casefold() for s in query.split()[:8] if 0 < len(s) <= 128]
@@ -306,8 +360,7 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
     more = False
     for name, digest in files_by_name.items():
         p = Path(name)
-        if (any(part.startswith(".") or part.lower() in _SKIP_PARTS or _PRIVATE_NAME.search(part.lower())
-                for part in p.parts) or consumed >= _SCAN_LIMIT or more):
+        if _private(p) or consumed >= _SCAN_LIMIT or more:
             skipped += 1
             continue
         raw = storage().source(root, p, min(_FILE_LIMIT, _SCAN_LIMIT - consumed))

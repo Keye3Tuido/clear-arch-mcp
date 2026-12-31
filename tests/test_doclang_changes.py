@@ -631,6 +631,67 @@ class StatementRoles(Knowledge):
             self.assertEqual(pair["constraint"]["relation"], expected, bound)
 
 
+class PropositionDecisions(Knowledge):
+    rule = "企业用户每天最多导出10份报表。"
+
+    def setUp(self):
+        super().setUp()
+        self.write("a.md", "完成认证后：\n\n" + self.rule)
+        self.write("b.md", self.rule)
+
+    def review(self, name="a.md", line=3):
+        return self.view(name, query=f":{line}")["proposition_review"]
+
+    def record(self, kind, reverse=False, **options):
+        review = self.review()
+        a, b = unit(self.view("a.md"), "a.md", 3), unit(self.view("b.md"), "b.md", 1)
+        if reverse:
+            a, b = b, a
+        options.setdefault("subject", review["subject"])
+        entry = decision(a, b, kind, **options)
+        entry.update(decision="已核对适用范围", reason="两条限额的适用对象已经逐一核实。")
+        service.record_decisions(self.root, [entry])
+
+    def test_reuse_is_bidirectional_and_does_not_override_numeric_uncertainty(self):
+        self.record("equivalent")
+        for name, line, direction in (("a.md", 3, "outgoing"), ("b.md", 1, "incoming")):
+            pair, = self.review(name, line)["items"]
+            self.assertEqual(pair["constraint"]["reason"], "condition_scope")
+            review = pair["semantic_review"]
+            self.assertEqual((review["status"], review["role"]), ("confirmed", "equivalent"))
+            self.assertEqual(review["direction"], direction)
+            self.assertIn("适用对象", review["reason"])
+        self.write("a.md", "\n\n完成认证后：\n\n" + self.rule)
+        self.assertEqual(self.review(line=5)["items"][0]["semantic_review"]["status"], "confirmed")
+
+    def test_changed_premise_reopens_and_can_be_rejudged(self):
+        self.record("sync")
+        key = self.review()["items"][0]["semantic_review"]["key"]
+        self.write("a.md", "仅当已付费：\n\n" + self.rule)
+        for review in (self.review(), self.review("b.md", 1)):
+            self.assertEqual(review["items"][0]["semantic_review"], {"status": "stale", "key": key})
+        self.record("conflict", replaces=key)
+        current = self.review()["items"][0]["semantic_review"]
+        self.assertEqual((current["status"], current["role"], current["key"]), ("confirmed", "conflict", key))
+
+    def test_opposing_decision_cannot_hide_conflict_in_either_direction(self):
+        self.record("independent")
+        self.assertEqual(self.review()["count"], 0)
+        self.record("conflict", reverse=True)
+        for review in (self.review(), self.review("b.md", 1)):
+            pair, = review["items"]
+            self.assertEqual(pair["semantic_review"]["status"], "ambiguous")
+            self.assertEqual(set(pair["semantic_review"]["roles"]), {"conflict", "independent"})
+
+    def test_unrelated_topic_source_and_compound_are_not_pair_verdicts(self):
+        self.record("equivalent", subject="另一个问题")
+        self.record("uses")
+        self.assertNotIn("semantic_review", self.review()["items"][0])
+        self.write("a.md", "完成认证后：\n\n" + self.rule + "企业用户每月最多创建20个项目。")
+        self.record("independent")
+        self.assertNotIn("semantic_review", self.review("b.md", 1)["items"][0])
+
+
 class FormattedConditions(Knowledge):
     def test_punctuation_is_masked_only_for_parsing_and_different_keys_stay_distinct(self):
         body = "If `f(x, y). ok?` is set, see [the guide](guide.md#go) and ![map](pic.png)."

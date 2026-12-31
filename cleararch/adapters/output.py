@@ -37,6 +37,15 @@ def _context_hints(claim):
         yield f"Possible actor {actor['text']!r} from heading at {claim['file']}:{actor['line']}."
 
 
+def _semantic_hint(review):
+    if review["status"] == "stale":
+        return "Previous judgement at these positions is stale. Read both units again."
+    if review["status"] == "ambiguous":
+        return "Review competing judgements: " + ", ".join(review["roles"]) + "."
+    reason = review.get("reason", "") + ("…" if review.get("truncated") else "")
+    return f"Recorded judgement ({review['direction']}): {review['role']}. {reason}".rstrip()
+
+
 def _exemption_hint(claim):
     if ref := claim.get("possible_exemption"):
         if "targets" in ref:
@@ -156,6 +165,8 @@ def _architecture(data: dict) -> list[str]:
                                  f"role={other['role']} "
                                  f"[{other['ordinal']}]: " + (", ".join(item_row["differences"]) or
                                                              "no detected field differences; verify scope"))
+                    if review := item_row.get("semantic_review"):
+                        lines.append(_semantic_hint(review))
                     lines.extend(_context_hints(other))
                     if hint := _exemption_hint(other):
                         lines.append(hint)

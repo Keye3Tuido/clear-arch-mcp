@@ -281,6 +281,41 @@ def _code_hits(lookup, text, source, identifiers, start):
             for term, (kind, line) in found.items()]
 
 
+def _pair_reviews(facts, origin, subject):
+    """Reuse only whole-section evidence for the exact question, in either direction."""
+    grouped = defaultdict(list)
+    for fact in facts:
+        if fact["kind"] != "doc.relation":
+            continue
+        d = fact["detail"]
+        if (d["subject"] != subject or d["role"] not in ("independent", "equivalent", "sync", "conflict")
+                or d.get("source_context") == "field" or d.get("target_context") == "field"):
+            continue
+        a, b = (fact["file"], fact["line"]), (d["target"], d["target_line"])
+        if origin == a:
+            grouped[b].append((d, "outgoing"))
+        elif origin == b:
+            grouped[a].append((d, "incoming"))
+    return grouped
+
+
+def _pair_verdict(records):
+    current = [(d, direction) for d, direction in records if d["status"] == "confirmed"]
+    if not current:
+        # Old line numbers can now identify different statements. Never replay their reasons.
+        return {"status": "stale", **({"key": records[0][0]["key"]} if len(records) == 1 else {})}
+    roles = {d["role"] for d, _ in current}
+    if len(roles) > 1:
+        return {"status": "ambiguous", "roles": sorted(roles)}
+    d, direction = current[0]
+    result = {"status": "confirmed", "role": d["role"], "key": d["key"], "direction": direction}
+    if d.get("reason"):
+        result["reason"] = d["reason"][:240]
+        if len(d["reason"]) > 240:
+            result["truncated"] = True
+    return result
+
+
 def proposition_review(root, facts, focus, query, offset):
     """Expand only the requested propositions and one page of same-topic evidence."""
     if len(focus) != 1 or not (m := re.fullmatch(r":([1-9]\d{0,8})", query.strip())):
@@ -385,22 +420,15 @@ def proposition_review(root, facts, focus, query, offset):
         if part["kind"] != "exemption":
             topics[part["topic"]].append(row)
     subject = "proposition comparison"
-    reviewed = set()
-    if len(selected) == 1:
-        for f in facts:
-            if f["kind"] != "doc.relation":
-                continue
-            d = f["detail"]
-            if d["status"] == "confirmed" and d["role"] == "independent" and d["subject"] == subject:
-                a, b = (f["file"], f["line"]), (d["target"], d["target_line"])
-                if (path, seed["line"]) in (a, b):
-                    reviewed.add(b if a == (path, seed["line"]) else a)
+    reviewed = _pair_reviews(facts, (path, seed["line"]), subject) if len(selected) == 1 else {}
     items, count, limited = [], 0, False
     for f in facts:
         if f["kind"] != "doc.unit":
             continue
         parts = f["detail"].get("propositions", ())
-        if len(parts) == 1 and (f["file"], f["line"]) in reviewed:
+        records = reviewed.get((f["file"], f["line"])) if len(parts) == 1 else None
+        verdict = _pair_verdict(records) if records else None
+        if verdict and verdict.get("role") == "independent":
             continue
         for i, part in enumerate(parts):
             if part["topic"] not in topics or _private(Path(f["file"])):
@@ -425,7 +453,10 @@ def proposition_review(root, facts, focus, query, offset):
                 diff += [k for k in ("period", "unit", "modal", "trigger", "condition", "exception",
                                       "consequence", "otherwise")
                          if source["evidence"].get(k) != other["evidence"].get(k)]
-                items.append({"source_ordinal": source["ordinal"], "other": other, "differences": diff})
+                item = {"source_ordinal": source["ordinal"], "other": other, "differences": diff}
+                if verdict:
+                    item["semantic_review"] = verdict
+                items.append(item)
     result = {"selected": selected, "items": items, "count": count, "limited": limited, "subject": subject,
               "status": "candidate", "more": count > offset + 12}
     if result["more"]:

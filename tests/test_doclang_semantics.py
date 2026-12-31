@@ -512,6 +512,66 @@ class Semantics(Documents):
                                                     "sync", replaces=v["relations"][0]["key"])])
         self.assertEqual([e["role"] for e in self.view()["relations"]], ["sync"])
 
+    def test_mixed_journal_preserves_dependencies_for_readers_without_scopes(self):
+        src, dst = self.example()
+        assignment = decision(dst, unit(self.view(), "policy.md", 1), "scope",
+                              subject="limit (default)", partition="service")
+        entry = decision(src, dst)
+        entry["doc_relations"][:0] = assignment["doc_relations"]
+        result = service.record_decisions(self.root, [entry])
+        scoped, dependency = result["recorded"]["doc_relations"]
+        path = self.root / ".cleararch/decisions.jsonl"
+        raw = json.loads(path.read_bytes())
+        self.assertEqual(raw["doc_relations"], [dependency])
+        self.assertEqual(raw["doc_scopes"], [scoped])
+        self.assertNotIn("doc_scopes", result["recorded"])
+
+        # Simulate the previous reader rebuilding its derived index on this exact head.
+        with patch.object(history, "_INDEX_FORMAT", 7):
+            previous = {}
+            history.add_evidence(previous, [{k: v for k, v in raw.items() if k != "doc_scopes"}])
+            history.save_decision_index(path, path.read_bytes(), previous)
+        history._DECISION_INDEX_CACHE.clear()
+        self.assertEqual(sorted(r["role"] for r in self.view()["relations"]), ["scope", "uses"])
+        self.assertFalse(service.record_decisions(self.root, [entry])["written"])
+        latest = service._assess._decision_summary(self.root, self.root, {})[0][0]
+        self.assertFalse({"doc_scopes", "doc_relations"} & latest.keys())
+
+    def test_scopes_survive_paging_and_withdrawal_without_rewriting_prior_records(self):
+        _, dst = self.example()
+        assignment = decision(dst, unit(self.view(), "policy.md", 1), "scope",
+                              subject="limit (default)", partition="service")
+        scoped = service.record_decisions(self.root, [assignment])["recorded"]
+        path = self.root / ".cleararch/decisions.jsonl"
+        self.assertNotIn("doc_relations", json.loads(path.read_bytes()))
+        # Early writers used the logical representation in the journal as well.
+        path.write_bytes((json.dumps(scoped) + "\n").encode())
+        self.assertFalse(service.record_decisions(self.root, [assignment])["written"])
+        with patch.object(history, "PAGE_BYTES", 1024):
+            history.append(path, [{"rule": "DEP-11", "decision": "note " * 300}])
+            service.record_decisions(self.root, [{"rule": "CMP-06", "decision": "Withdraw this grouping.",
+                                                  "reason": "Limits are now shared.",
+                                                  "retire_doc_relations": [scoped["doc_relations"][0]["key"]]}])
+            self.assertNotIn("relations", self.view())
+            service.record_decisions(self.root, [assignment])
+            history.append(path, [{"rule": "DEP-11", "decision": "note " * 300}])
+        self.assertEqual([r["role"] for r in self.view()["relations"]], ["scope"])
+        self.assertFalse(service.record_decisions(self.root, [assignment])["written"])
+
+    def test_invalid_scope_extensions_fail_closed_before_appending(self):
+        src, dst = self.example()
+        saved = service.record_decisions(self.root, [decision(src, dst)])["recorded"]
+        path = self.root / ".cleararch/decisions.jsonl"
+        link = saved["doc_relations"][0]
+        scoped = {**link, "kind": "scope", "partition": "service"}
+        for extensions in (None, "scope", [{}], [link], [scoped],
+                           [{**scoped, "key": f"{i:064x}"} for i in range(64)]):
+            before = json.dumps({**saved, "doc_scopes": extensions}).encode()
+            path.write_bytes(before)
+            with self.assertRaisesRegex(service.ServiceError, "document relation"):
+                service.record_decisions(self.root, [decision(src, dst)])
+            self.assertEqual(path.read_bytes(), before)
+
     def test_merged_scope_assignments_fail_open_and_can_be_resolved(self):
         self.write("a.md", "# A\n\ntimeout defaults to 3\n")
         self.write("b.md", "# B\n\ntimeout defaults to 4\n")

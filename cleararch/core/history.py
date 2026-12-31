@@ -54,7 +54,7 @@ def load(root: Path, version: str) -> dict[str, float | None]:
 # Publish the head last so a failed batch never becomes partially visible.
 PAGE_BYTES = 64 * 1024
 _DECISION_INDEX_CACHE: dict[Path, tuple[str, str, dict]] = {}
-_INDEX_FORMAT = 7  # Include the rule and reviewer for idempotent document judgements.
+_INDEX_FORMAT = 8  # Earlier readers rebuild a valid but incomplete index without scopes.
 
 
 def _line(record: dict) -> bytes:
@@ -79,6 +79,21 @@ def _rows(line: bytes):
         yield _line({"fragment": text[i:i + width], "first": i == 0})
 
 
+def _stored_decision(entry: dict) -> dict:
+    # Earlier readers reject an entire page on an unknown relation kind. They
+    # can safely ignore a scope and keep comparing the two groups instead.
+    relations = entry.get("doc_relations", [])
+    scopes = [r for r in relations if r["kind"] == "scope"]
+    if not scopes:
+        return entry
+    row = {**entry, "doc_scopes": scopes}
+    if len(scopes) == len(relations):
+        del row["doc_relations"]
+    else:
+        row["doc_relations"] = [r for r in relations if r["kind"] != "scope"]
+    return row
+
+
 def append(path: Path, entries: list[dict]) -> bytes:
     """Caller holds the project lock. Re-page legacy logs on their next write."""
     page = bytearray()
@@ -95,6 +110,8 @@ def append(path: Path, entries: list[dict]) -> bytes:
             for row in _rows(line.rstrip(b"\r\n") + b"\n"):
                 add(row)
     for entry in entries:
+        if path.name == "decisions.jsonl":
+            entry = _stored_decision(entry)
         for row in _rows(_line(entry)):
             add(row)
     head = bytes(page)
@@ -109,7 +126,7 @@ def journal_head(path: Path) -> bytes:
         return b""
 
 
-def _validate_decision(row: dict) -> None:
+def _read_decision(row: dict) -> dict:
     for key in ("rule", "decision"):
         if not isinstance(row.get(key), str) or not row[key].strip():
             raise ValueError(f"invalid decision {key}")
@@ -123,10 +140,15 @@ def _validate_decision(row: dict) -> None:
                                      or not re.fullmatch("[0-9a-f]{64}", row["document_review"])):
         raise ValueError("invalid document review signature")
     relations = row.get("doc_relations", [])
+    scopes = row.pop("doc_scopes", [])
     retired = row.get("retire_doc_relations", [])
-    if (not isinstance(relations, list) or not isinstance(retired, list) or len(relations) + len(retired) > 64
+    if (not all(isinstance(items, list) for items in (relations, scopes, retired))
+            or len(relations) + len(scopes) + len(retired) > 64
+            or any(not isinstance(r, dict) or r.get("kind") != "scope" for r in scopes)
             or any(not isinstance(k, str) or not re.fullmatch("[0-9a-f]{64}", k) for k in retired)):
         raise ValueError("invalid document relation list")
+    if scopes:
+        relations = row["doc_relations"] = relations + scopes
     for relation in relations:
         validate_relation(relation)
     if retired or relations:
@@ -134,6 +156,7 @@ def _validate_decision(row: dict) -> None:
             raise ValueError("document relation decision needs a reason")
         if len({*(r["key"] for r in relations), *retired}) != len(relations) + len(retired):
             raise ValueError("duplicate document relation key")
+    return row
 
 
 def newest(path: Path, head: bytes | None = None):
@@ -172,7 +195,7 @@ def newest(path: Path, head: bytes | None = None):
                 elif fragments:
                     raise ValueError("incomplete fragmented record")
                 if path.name == "decisions.jsonl":
-                    _validate_decision(row)
+                    row = _read_decision(row)
                 yield row
             except (ValueError, RecursionError) as exc:
                 if path.name == "decisions.jsonl":

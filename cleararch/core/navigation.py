@@ -151,13 +151,19 @@ def phrase_groups(groups):
                    for group in groups for t in group)):
         raise ValueError("doc_terms needs 1–6 groups of 1–8 nonblank phrases, at most 16 phrases "
                          "in total and 96 printable characters per phrase")
-    return tuple(tuple(_literal(t.strip(), wrapped=True) for t in group) for group in groups)
+    def compile_term(value):
+        # Only an explicitly quoted identifier opts into exact inline-code matching.
+        if match := re.fullmatch(r"`([^\W\d]\w*(?:\.[^\W\d]\w*)*)`", value):
+            return match[1]
+        return _literal(value, wrapped=True)
+
+    return tuple(tuple(compile_term(t.strip()) for t in group) for group in groups)
 
 
 _ADDRESS = re.compile(r"""\b(?:[a-z][a-z0-9+.-]*://|mailto:)[^\s<>\[\]`"'，。；！？\ufffc]+""", re.I)
 
 
-def _prose(text, spans, *, captions):
+def _prose(text, spans, *, captions, identifiers=None):
     """Apply parser offsets without letting a phrase bridge a literal or change line numbers."""
     cuts = []
     for span in spans:
@@ -170,6 +176,10 @@ def _prose(text, spans, *, captions):
     for left, right, separator in sorted(cuts):
         if right <= pos:
             continue
+        # Outer cuts already exclude link destinations, embedded media and attributes.
+        if (identifiers is not None and left >= pos and separator and text.startswith("`", left)
+                and (code := re.fullmatch(r"(`+) *([\w.]{1,94}) *\1", text[left:right]))):
+            identifiers.setdefault(code[2], left)
         chunks.extend((text[pos:left], separator, "\n" * text.count("\n", max(left, pos), right)))
         pos = right
     if chunks:
@@ -178,11 +188,17 @@ def _prose(text, spans, *, captions):
     return _ADDRESS.sub("\ufffc", text) if ":" in text else text
 
 
-def _group_hits(text, start, groups):
+def _group_hits(text, start, groups, source, identifiers):
     """Find one witness per group inside this unit, including across hard line wraps."""
     hits = []
     for group in groups:
         for k, term in enumerate(group):
+            if isinstance(term, str):
+                if term not in identifiers:
+                    continue
+                hits.append({"line": start + source.count("\n", 0, identifiers[term]),
+                             "term_index": k, "kind": "inline_code"})
+                break
             if m := term.search(text):
                 hits.append({"line": start + text.count("\n", 0, m.start()), "term_index": k})
                 break
@@ -209,6 +225,7 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
     """Look for unmarked text on demand. No prose index, implicit dependency or generated snippet."""
     terms = [s.casefold() for s in query.split()[:8] if 0 < len(s) <= 128]
     lookup = _definition_lookup(facts, focus, query)
+    inline = any(isinstance(t, str) for group in groups for t in group)
     if not groups and (not terms or (not lookup and re.fullmatch(r":\d{1,9}", query.strip()))):
         return {}
     files_by_name, units = {}, defaultdict(list)
@@ -244,9 +261,11 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
                 if spans is None:
                     skipped_units += 1
                     continue
-                text = _prose("\n".join(lines[line - 1:u["end"]]), spans, captions=bool(groups))
+                source = "\n".join(lines[line - 1:u["end"]])
+                identifiers = {} if inline else None
+                text = _prose(source, spans, captions=bool(groups), identifiers=identifiers)
             if groups:
-                evidence = _group_hits(text, line, groups)
+                evidence = _group_hits(text, line, groups, source, identifiers)
                 if not evidence:
                     continue
                 hit = min(row["line"] for row in evidence) - 1

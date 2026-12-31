@@ -828,5 +828,10 @@ class Semantics(Documents):
                 docs = (await call("arch_context", doc_terms=terms))["architecture"]["documents"]
                 self.assertEqual([r["file"] for r in docs["occurrences"]], ["help.md"])
                 self.assertEqual(docs["search"]["kind"], "grouped_terms")
+                self.write("cli.md", "只允许管理员修改 `job.limit`。\n")
+                fields = [["`job.limit`"], ["管理员"]]
+                docs = (await call("arch_context", doc_terms=fields))["architecture"]["documents"]
+                self.assertEqual([r["file"] for r in docs["occurrences"]], ["cli.md"])
+                self.assertEqual(docs["occurrences"][0]["matches"][0]["kind"], "inline_code")
                 self.assertEqual(docs["totals"]["relation"], 3)
         asyncio.run(exercise())

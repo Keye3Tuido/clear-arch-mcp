@@ -15,7 +15,7 @@ cleararch 把“只允许外层依赖内层”这类架构规则变成可以自�
 | agent 第一次在某项目里调用工具 | 任一工具调用 | 项目没有 `arch.yml` 时自动扫描源码、推断分层、生成 `arch.yml` 和基线 |
 | agent 每次调用工具 | 任一工具调用 | 按源码目录刷新 `arch.yml`：新目录登记为组件，没有源码的目录移出 |
 | agent 写代码前 | `arch_context`、`arch_can_depend` | 查询所在层和允许的依赖，新增导入前预检 |
-| agent 结束任务前 | `arch_check` | 检查本次改动，给出阻断项和告警，判断项目整体是否达标，逐条评估 52 条规则并更新 ADR；需要语义判断的规则分两类：证据点名了文件的列入 `review`，agent 判断后用一次 `arch_record_decision` 记录；笼统问题列入 `checklist`，在交付总结里回答 |
+| agent 结束任务前 | `arch_check` | 检查本次改动，给出阻断项和告警，逐条评估 52 条规则。日常增量检查默认保留 ADR，刷新条件见 [MCP 检查](mcp.md#33-arch_check)。对 `review` 点名的文件逐项判断并用 `arch_record_decision` 批量记录，在交付总结里回答 `checklist`。 |
 | 提交时（可选） | 在项目里运行一次 `cleararch setup` 后的 pre-commit | 检查暂存区内容，有阻断项就拒绝提交 |
 | CI（可选） | `cleararch check --require-standard` | 不达标即失败 |
 

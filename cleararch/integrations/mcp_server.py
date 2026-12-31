@@ -301,6 +301,7 @@ def build() -> MCPServer:
                      doc_terms: Annotated[list[list[str]] | None, Field(description=(
                          "Instead of query, match all phrase groups within one document unit. Each group lists "
                          "literal alternatives, e.g. [['free user','free account'],['export','download']]. "
+                         "Quote a name in backticks for exact inline code, e.g. ['blocking','`blocking`']. "
                          "Use 1–6 groups, at most 8 phrases per group, 16 total, 96 characters per phrase."
                      ))] = None,
                      doc_offset: Annotated[int, Field(ge=0, description=(
@@ -440,6 +441,7 @@ def build() -> MCPServer:
             "audience and scope. Preserve facts, attribution, uncertainty, exceptions, negation, quantities, "
             "units, conditions, instructions, links, attachments and unknown syntax. Keep sequences intact. "
             "Use doc_terms to look for alternate phrasings in the same unit. Verify every match in context. "
+            "For a known field, include its exact backtick form alongside prose alternatives. "
             "Compare claims per fact and version. A code default, a specification and an example may differ "
             "deliberately. Use arch_record_decision with doc_relations for verified relationships. "
             "A dependency can violate its contract. Record uses and conflict under separate subjects, "

@@ -492,6 +492,32 @@ class GroupedSearch(Knowledge):
         self.assertFalse(self.graph()[0].deps)
         self.assertFalse(self.find("notes")["occurrences"])
 
+    def test_explicit_inline_name_is_local_exact_and_preserves_witness_lines(self):
+        self.write("rules.md", "完成检查后请修复\n所有 `blocking` 项。\n\n阻断时重查。\n")
+        self.write("workflow.md", "`blocking` 非空时修复后重查。\n")
+        terms = [["阻断", "blocking"], ["修复", "重查"]]
+        self.assertEqual(len(self.find(terms=terms)["occurrences"]), 1)
+        terms[0].append("`blocking`")
+        rows = self.find(terms=terms)["occurrences"]
+        self.assertEqual([(r["file"], r["line"]) for r in rows],
+                         [("rules.md", 1), ("rules.md", 4), ("workflow.md", 1)])
+        self.assertEqual(rows[0]["matches"][0], {"line": 2, "term_index": 2, "kind": "inline_code"})
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_inline_field_excludes_destinations_comments_literals_and_partial_names(self):
+        terms = [["`job.limit`"], ["retry"]]
+        self.write("skip.md", "\n\n".join([
+            "retry job.limit", "retry `Job.limit`", "retry `job.limit_ms`", "retry `job.limit = 50`",
+            'retry [doc](a.md "`job.limit`")', "retry ![`job.limit`](a.png)",
+            "retry <!-- `job.limit` -->", 'retry <span title="`job.limit`">x</span>',
+            "~~~\nretry `job.limit`\n~~~", "retry\n\n`job.limit`", "retry \\`job.limit`"]))
+        self.assertFalse(self.find(terms=terms)["occurrences"])
+        self.write("guide.md", "\n\n".join(f"Retry {n} [``job.limit``](a.md)." for n in range(13)))
+        first = self.find(terms=terms)
+        self.assertEqual(first["next_offset"], 12)
+        last = self.find(terms=terms, offset=12)
+        self.assertEqual([r["line"] for r in last["occurrences"]], [25])
+
     def test_word_boundaries_markup_private_paths_and_scan_limits(self):
         terms = [["account", "visitor"], ["A+B", "download"]]
         self.write("ok.md", "Visitor may use A+B but cannot download a PDF.\n")

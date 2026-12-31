@@ -26,15 +26,37 @@ def validate_relation(item):
             raise ValueError(f"invalid document relation {side}")
 
 
+def _differences(groups, subject, reviewed):
+    """Expose an unreviewed contrast for each claim without enumerating all pairs."""
+    if len(groups) < 2:
+        return
+    covered = set()
+    for value, occurrences in groups.items():
+        for point, line in occurrences:
+            if point in covered:
+                continue
+            # Skip the whole same-value bucket. A previous pairwise decision
+            # does not answer whether a third use applies in the same context.
+            match = next(((p, n, v) for v, rows in groups.items() if v != value
+                          for p, n in rows if p != point and (frozenset((point, p)), subject) not in reviewed), None)
+            if not match:
+                continue
+            (dst, at, old), (src, start, current) = sorted((match, (point, line, value)))
+            covered.update((src, dst))
+            yield {"file": src[0], "line": src[1], "kind": "doc.candidate", "detail": {
+                "target": dst[0], "target_line": dst[1], "role": "compare", "subject": subject,
+                "status": "candidate", "document_value": current, "value_line": start,
+                "target_value": old, "target_value_line": at}}
+
+
 def candidates(facts, declarations=()):
-    """One representative per group avoids generating every pair of a repeated definition."""
-    copies, claims = {}, {}
+    """Group evidence by subject before selecting representative comparisons."""
+    copies, claims = {}, defaultdict(lambda: defaultdict(list))
     reviewed = set()
     code = defaultdict(list)
     for f in declarations:
         d = f["detail"]
-        if (isinstance(d.get("value"), str) and isinstance(d.get("name"), str)
-                and d.get("aspect") in ("default", "definition")):
+        if isinstance(d.get("name"), str) and d.get("aspect") in ("default", "definition"):
             code[d["name"], d["aspect"]].append(f)
     for f in facts:
         if f["kind"] == "doc.relation" and f["detail"]["status"] == "confirmed":
@@ -44,18 +66,23 @@ def candidates(facts, declarations=()):
     unit = None
     for f in facts:
         d = f["detail"]
-        point = (f["file"], f["line"])
         if f["kind"] == "doc.unit":
-            unit = point
+            unit = (f["file"], f["line"])
             if d["type"] != "paragraph":
                 continue
+            point = unit
             other = copies.setdefault(d["content"], point)
-            role, subject = "duplicate", "identical paragraph"
-            values = {}
+            subject = "identical paragraph"
+            if point != other and (frozenset((point, other)), subject) not in reviewed:
+                yield {"file": point[0], "line": point[1], "kind": "doc.candidate", "detail": {
+                    "target": other[0], "target_line": other[1], "role": "duplicate",
+                    "subject": subject, "status": "candidate"}}
         elif (f["kind"] == "doc.definition" and unit and d.get("value") and not d.get("qualified")):
             label = (d["name"], d["aspect"])
             point = unit
-            if len(code.get(label, ())) == 1:
+            claims[label][d["value"]].append((point, f["line"]))
+            # A dynamic value prevents comparison but still counts as a declaration.
+            if len(code.get(label, ())) == 1 and isinstance(code[label][0]["detail"].get("value"), str):
                 decl = code[label][0]
                 declared = (decl["file"], decl["line"])
                 subject = f'{d["name"]} ({d["aspect"]})'
@@ -64,19 +91,8 @@ def candidates(facts, declarations=()):
                         "target": declared[0], "target_line": declared[1], "role": "compare",
                         "subject": subject, "status": "candidate", "document_value": d["value"],
                         "value_line": f["line"], "code_value": decl["detail"]["value"]}}
-            other, previous, previous_line = claims.setdefault(label, (point, d["value"], f["line"]))
-            if d["value"] == previous:
-                continue
-            role, subject = "compare", f'{d["name"]} ({d["aspect"]})'
-            values = {"document_value": d["value"], "value_line": f["line"],
-                      "target_value": previous, "target_value_line": previous_line}
-        else:
-            continue
-        if point == other or (frozenset((point, other)), subject) in reviewed:
-            continue
-        yield {"file": point[0], "line": point[1], "kind": "doc.candidate",
-               "detail": {"target": other[0], "target_line": other[1], "role": role,
-                          "subject": subject, "status": "candidate", **values}}
+    for (name, aspect), groups in claims.items():
+        yield from _differences(groups, f"{name} ({aspect})", reviewed)
 
 
 def _section(units, name, line):

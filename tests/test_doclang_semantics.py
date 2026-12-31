@@ -31,6 +31,88 @@ def decision(src, dst, kind="uses", **kwargs):
 
 
 class Semantics(Documents):
+    def test_reference_in_a_sibling_section_is_part_of_the_source_evidence(self):
+        body = "# Plan\n\n## Charge\n\nRequires: [policy][x]\n\n## Notes\n\n[x]: old.md\n\n[unused]: old.md\n"
+        self.write("guide.md", body)
+        self.write("old.md", "# Policy\n\nquota: 3\n")
+        self.write("new.md", "# Policy\n\nquota: 7\n")
+        view = self.view()
+        item = decision(unit(view, "guide.md", 5), unit(view, "old.md", 3))
+        service.record_decisions(self.root, [item])
+        self.write("guide.md", body.replace("[unused]: old", "[unused]: new"))
+        self.assertEqual(self.view()["relations"][0]["status"], "confirmed")
+        self.write("guide.md", body.replace("[x]: old", "[x]: new"))
+        self.assertEqual(self.view()["relations"][0]["status"], "stale")
+        self.assertEqual([(e.kind, e.dst) for e in self.graph()[0].deps], [("doc_uses", "new.md")])
+        self.assertIn("BND-05", self.check(scope="files", files=["guide.md"])["self_review"])
+        with self.assertRaisesRegex(service.ServiceError, "stale"):
+            service.record_decisions(self.root, [item])
+
+    def test_blank_line_ending_a_quote_changes_paragraph_authority(self):
+        body = "# Plan\n\n> A proposed plan\nquota defaults to 5.\n"
+        self.write("policy.md", body)
+        self.write("example.md", "Request number six.")
+        view = self.view()
+        point = next(u for u in view["units"] if u["file"] == "policy.md" and u["line"] <= 4 <= u["end"])
+        service.record_decisions(self.root, [decision(unit(view, "example.md", 1),
+                                                       unit(view, "policy.md", point["line"]))])
+        self.write("policy.md", body.replace("\nquota", "\n\nquota"))
+        self.assertEqual(self.view()["relations"][0]["status"], "stale")
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_moved_identical_text_does_not_capture_a_different_paragraph(self):
+        body = "# Users\n\nBasic.\n\nValid.\n\nPaid.\n\nValid.\n"
+        self.write("plan.md", body)
+        self.write("app.md", "Paid users only.")
+        view = self.view()
+        service.record_decisions(self.root, [decision(unit(view, "app.md", 1), unit(view, "plan.md", 9))])
+        self.write("plan.md", body.replace("Users\n", "Users\n\n\n\n\n"))
+        relation = self.view()["relations"][0]
+        self.assertTrue(relation["status"] == "stale" or relation["target_line"] == 13, relation)
+
+    def test_deleting_last_document_preserves_the_code_endpoint_for_retirement(self):
+        self.write("app.py", "def send(timeout=3): pass\n")
+        policy = self.write("plan.md", "# API\n\nRequest timeout.\n")
+        view = self.view("app.py", "plan.md")
+        src = {"file": "app.py", "line": 1, "hash": view["code"][0]["hash"]}
+        service.record_decisions(self.root, [decision(src, unit(view, "plan.md", 3))])
+        self.commit()
+        policy.unlink()
+        for scope in ("full", "changed"):
+            with self.subTest(scope=scope):
+                result = self.check(scope=scope)
+                a = result["standard"]["assessment"]
+                bnd = next(row for row in a["rules"] if row["id"] == "BND-05")
+                self.assertEqual(bnd["doclang"]["count"], 1)
+                self.assertEqual(a["evidence_files"]["BND-05"], ["app.py"])
+                self.assertFalse(a["verification_errors"])
+        stale = self.view()["relations"][0]
+        self.assertEqual(stale["status"], "stale")
+        self.assertFalse(self.graph()[0].deps)
+        service.record_decisions(self.root, [{"rule": "BND-05", "decision": "Retire old policy.",
+                                              "reason": "Spec removed.", "retire_doc_relations": [stale["key"]]}])
+        self.assertNotIn("documents", self.check(scope="full")["architecture"])
+
+    def test_dynamic_default_does_not_hide_an_ambiguous_declaration(self):
+        self.write("guide.md", "send.timeout defaults to 7\n")
+        self.write("a.py", "def send(timeout=5): pass\n")
+        self.write("b.py", "def send(timeout=load_default()): pass\n")
+        self.assertNotIn("candidates", self.view("guide.md"))
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_one_pair_cannot_resolve_a_third_claim_even_if_values_match(self):
+        self.write("a.md", "# Windows\n\nlimit defaults to 5\n")
+        self.write("b.md", "# Linux\n\nlimit defaults to 7\n")
+        self.write("z.md", "# Linux user guide\n\nlimit default: 5\n")
+        data = self.view()
+        item = decision(unit(data, "a.md", 3), unit(data, "b.md", 3),
+                        "independent", subject="limit (default)")
+        service.record_decisions(self.root, [item])
+        lead, = self.view("z.md")["candidates"]
+        self.assertEqual({lead["file"], lead["target"]}, {"z.md", "b.md"})
+        self.assertEqual({lead["document_value"], lead["target_value"]}, {"5", "7"})
+        self.assertIn("CMP-06", self.check(scope="files", files=["z.md"])["self_review"])
+
     def test_adjacent_defaults_have_distinct_evidence_and_propose_no_authority(self):
         text = "# 套餐\n额度默认值为 5 次。\n额度默认值为 10 次。\n"
         src = self.write("rules.md", text)

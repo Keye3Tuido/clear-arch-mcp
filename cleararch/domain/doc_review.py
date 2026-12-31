@@ -154,6 +154,14 @@ def apply(ctx, rows):
     """Keep code verdicts in mixed projects. Missing prerequisites are never a documentation pass."""
     pure = ctx.docs == ctx.i.graph.files
     leads = _leads(ctx)
+    if not ctx.docs:
+        # An orphaned judgement needs review without turning a code repository
+        # into a documentation-only project or replacing other code verdicts.
+        for n, row in enumerate(rows):
+            if row["id"] == "BND-05" and leads["BND-05"]:
+                row, basis = _review(ctx, row, leads["BND-05"], False)
+                rows[n] = {**row, "doclang": basis}
+        return
     public = any(c.public for c in ctx.cfg.components)
     edges = [d for d in ctx.i.graph.deps if d.src in ctx.docs or d.dst in ctx.docs]
     owners = {ctx.comp_name(f) for f in ctx.docs if ctx.comp_name(f)}

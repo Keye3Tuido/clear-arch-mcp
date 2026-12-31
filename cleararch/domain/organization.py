@@ -17,8 +17,12 @@ _SEQUENCE = re.compile(
     re.I)
 _MARKUP = re.compile(r"[#<>[\]{}|*_~!\\`]|\w+://|^\s*(?:[-+:;=]|\d+[.)、])")
 _HEADING = re.compile(r"^[\w \u3000.-]+$")
+_ORDINAL = re.compile(
+    r"^(?:[（(]?(?:\d{1,6}|[零一二三四五六七八九十百]+|[IVXLCDM]+)[.．、)）：:](?!\d)|"
+    r"第\s*[\d零一二三四五六七八九十百]+\s*(?:天|日|周|阶段|部分)|"
+    r"(?:day|phase|part|stage|week)\s+\d+\b)", re.I)
 _PRESERVE = {"metadata", "comment", "literal", "opaque", "mixed", "table", "quote", "step", "warning",
-             "destination", "claim"}
+             "destination", "claim", "continuation"}
 
 
 def _protected(units, lines):
@@ -31,8 +35,9 @@ def _protected(units, lines):
             stack.append((d["level"], n))
         chain = [v for _, v in stack] or [0]
         parents[n] = chain
-        if d["type"] in {"step", "warning"} or (d["type"] in {"heading", "paragraph", "item", "quote", "mixed"}
-                                               and _SEQUENCE.search("".join(lines[n - 1:d["end"]]))):
+        if (d["type"] in {"step", "warning"} or (d["type"] == "heading" and _ORDINAL.match(d["title"]))
+                or (d["type"] in {"heading", "paragraph", "item", "quote", "mixed", "continuation"}
+                    and _SEQUENCE.search("".join(lines[n - 1:d["end"]])))):
             blocked.add(chain[-1])
     return {n for n, chain in parents.items() if blocked.intersection(chain)}
 
@@ -208,8 +213,9 @@ def propose(name, raw, facts, actions, start=1, end=None, order=(), moves=None):
             continue
         body = lines[n - 1]
         if "deduplicate" in actions and not _MARKUP.search(body) and body[0].isalnum():
-            previous = (n, u["hash"])
-            if (prior and prior[1] == u["hash"] and n > prior[0] + 1
+            # Review identities distinguish the occurrences that this preview compares.
+            previous = (n, u["section"])
+            if (prior and prior[1] == u["section"] and n > prior[0] + 1
                     and lines[prior[0] - 1].rstrip("\r\n") == body.rstrip("\r\n")
                     and all(not s.strip() for s in lines[prior[0]:n - 1])):
                 patches.append((prior[0], n, "", "deduplicate", ""))

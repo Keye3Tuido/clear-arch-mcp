@@ -14,7 +14,7 @@ JOURNAL = Path(".cleararch") / "decisions.jsonl"
 
 def changed_endpoints(root, tree, base, graph):
     """A journal-only edit can introduce a conflict, retire a decision or reverse a dependency."""
-    if not any(f["kind"] == "doc.file" for f in graph.facts):
+    if not any(f["kind"] in ("doc.file", "doc.relation") for f in graph.facts):
         return set()
     path = tree / JOURNAL
     try:

@@ -144,10 +144,12 @@ def _assemble(root: Path, cfg: Config, files: list[str] | None, policy: dict | N
 
 def build(root: Path, cfg: Config, files: list[str] | None) -> tuple[Graph, list[Violation]]:
     graph, extra = _assemble(root, cfg, files, settings(cfg))
-    if files is None and any(f["kind"] == "doc.file" for f in graph.facts):
-        # A staged document dependency must be justified by the staged decision journal.
+    if files is None and (not cfg.languages or "doclang" in cfg.languages):
+        # Even the last document's deletion must leave a reviewable record at a
+        # surviving code endpoint. In staged checks use only the staged journal.
         doc_relations.restore(root, graph)
-        documents.compare(graph)
+        if any(f["kind"] == "doc.file" for f in graph.facts):
+            documents.compare(graph)
     return graph, extra
 
 

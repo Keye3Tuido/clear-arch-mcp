@@ -14,6 +14,108 @@ from tests.test_core import git
 
 
 class Maintenance(Documents):
+    def test_lazy_continuations_are_not_independent_repetitions(self):
+        for lead in ("> 草案称：", "- 本地套餐", "1. 本地套餐", "> - 本地套餐"):
+            with self.subTest(lead=lead):
+                raw = f"# 条件\n\n{lead}\n税率为 5%。\n\n税率为 5%。\n"
+                path = self.write("guide.md", raw)
+                self.assertEqual(self.plan("guide.md")["status"], "unchanged")
+                self.assertEqual(path.read_bytes(), raw.encode())
+
+    def test_numbered_headings_cannot_reverse_steps(self):
+        for left, right in (("1. 备份", "2. 恢复"), ("1、备份", "2、恢复"), ("一、备份", "二、恢复"),
+                            ("Day 1", "Day 2"), ("第 1 天", "第 2 天"), ("1) Export", "2) Import")):
+            with self.subTest(left=left):
+                raw = f"# 数据库迁移\n\n## {left}\n\n导出数据。\n\n## {right}\n\n导入数据。\n"
+                path = self.write("guide.md", raw)
+                units = service.context(self.root)["architecture"]["documents"]["units"]
+                order = [u["section"] for u in units if u.get("level") == 2][::-1]
+                with self.assertRaisesRegex(service.ServiceError, "order"):
+                    self.plan("guide.md", actions=["reorder"], section_order=order)
+                self.assertEqual(path.read_bytes(), raw.encode())
+
+    def test_export_all_rendered_media_in_lists_captions_and_multiline_targets(self):
+        cases = [
+            "1. Open the app.\n\n    ![Panel](panel.png)", "- Open.\n\n    ![Panel](panel.png)",
+            "1. Open.\n\n   ![Panel](panel.png)", "1. Open.\n\n    [Panel](panel.png)",
+            "1. Open.\n\n    [label]: panel.png\n\n    ![Panel][label]",
+            "![Open `]` now](panel.png)", '![Open](panel.png "label with (")',
+            '![Open](panel.png "label with )")', '[`open` <img src="panel.png">](https://example.org/)',
+            '[<img src="panel.png">](https://example.org/)', "![x](<panel.png>)", "![x](\n    panel.png\n)",
+            "`<a id=\"abc\">` ![x](panel.png)", "![Panel][id]\n\n[id]:\n  <panel.png>",
+            '![Panel][id]\n\n[id]: panel.png "title"', "![Panel](panel.png)",
+            "- Topic\n    - Setup\n\n      ![Nested](panel.png)",
+            "> ![Panel](\npanel.png\n)", "a <!-- start\n -->\n    ![panel](panel.png)",
+            '![Plot](panel.png "%s")' % ("x" * 8192), '<img alt="x <code>" src="panel.png">',
+        ]
+        data = b"\x89PNG\r\n\x1a\n\xff"
+        self.write("panel.png", data)
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, body in enumerate(cases):
+                with self.subTest(body=body):
+                    raw = (body + "\n").encode()
+                    src = self.write("guide.md", raw)
+                    out = Path(tmp).resolve() / str(i)
+                    plan = self.plan("guide.md", output_dir=str(out))
+                    self.assertEqual(plan["resources"], ["guide.md", "panel.png"])
+                    self.plan("guide.md", output_dir=str(out), apply_token=plan["apply_token"])
+                    self.assertEqual((out / "panel.png").read_bytes(), data)
+                    self.assertEqual((out / "guide.md").read_bytes(), raw)
+                    self.assertEqual(src.read_bytes(), raw)
+
+    def test_list_relative_code_and_repair_positions(self):
+        body = ("1. Open.\n\n    [panel]: old.png\n\n    ![Panel][panel]\n\n"
+                "    ```md\n    ![literal](old.png)\n    ```\n\n"
+                "        ![literal](old.png)\n\n"
+                "    [<img src=\"old.png\">](https://example.org/)\n")
+        path = self.write("guide.md", body)
+        self.write("updated.png", b"asset")
+        args = {"actions": ["repair"], "moves": {"old.png": "updated.png"}}
+        plan = self.plan("guide.md", **args)
+        self.assertEqual(len(plan["changes"]), 2)
+        self.plan("guide.md", apply_token=plan["apply_token"], **args)
+        expected = body.replace(": old.png", ": updated.png").replace('src="old.png"', 'src="updated.png"')
+        self.assertEqual(path.read_bytes(), expected.encode())
+        self.assertFalse(self.graph()[1])
+
+    def test_repair_wrapped_targets_ignores_literal_attribute_values_and_raw_markdown(self):
+        body = ('<div>\n![Example](old.png)\n<img title="try src=old.png " src="old.png">\n</div>\n\n'
+                '> ![Plot](\n>   old.png\n> )\n\n'
+                '![panel image]\n\n[panel\nimage]: old.png\n')
+        path = self.write("guide.md", body)
+        self.write("new.png", b"asset")
+        options = {"actions": ["repair"], "moves": {"old.png": "new.png"}}
+        plan = self.plan("guide.md", **options)
+        self.assertEqual([c["line"] for c in plan["changes"]], [3, 7, 13])
+        self.plan("guide.md", apply_token=plan["apply_token"], **options)
+        expected = body.replace('src="old.png"', 'src="new.png"').replace(" old.png\n", " new.png\n")
+        self.assertEqual(path.read_bytes(), expected.encode())
+        self.assertFalse(self.graph()[1])
+
+    def test_markup_in_titles_and_image_descriptions_is_literal(self):
+        body = ('![<a id="alt">](panel.png "<!--")\n\n'
+                '![x](panel.png "text\n    <code>")\n\n'
+                '![x](\n  panel.png\n  "<!--")\n\n'
+                '![<span id="label">][ref]\n\n[ref]: panel.png "<code>"\n\n'
+                """[<span id="real">Read</span>](panel.png "<a id='example'>")\n\n"""
+                '![ignored](bad.png "start\n<!-- stops the paragraph -->")\n\n'
+                '![last](second.png)\n')
+        path = self.write("guide.md", body)
+        self.write("panel.png", b"first")
+        self.write("second.png", b"second")
+        graph, issues = self.graph()
+        self.assertFalse(issues)
+        anchors = [f["detail"]["name"] for f in graph.facts if f["kind"] == "doc.anchor"]
+        self.assertEqual(anchors, ["real"])
+        targets = [f["detail"]["target"] for f in graph.facts if f["kind"] == "doc.link"]
+        self.assertEqual(targets, ["panel.png"] * 6 + ["second.png"])
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp).resolve() / "book"
+            plan = self.plan("guide.md", output_dir=str(out))
+            self.assertEqual(plan["resources"], ["guide.md", "panel.png", "second.png"])
+            self.plan("guide.md", output_dir=str(out), apply_token=plan["apply_token"])
+            self.assertEqual((out / "guide.md").read_bytes(), path.read_bytes())
+
     def test_repair_changes_only_destinations_and_reuses_reference_definitions(self):
         original = """# Guide
 

@@ -11,13 +11,20 @@ _REQUIRES = re.compile(
     r"(?:\s*[:：]\s*|\s+)$", re.I)
 _WIKI = re.compile(r"(!?)\[\[([^\[\]|\n]+)(?:\|([^\[\]\n]*))?\]\]")
 _REFERENCE = re.compile(r"^ {0,3}\[([^\]\n]+)\]:[ \t]*(?:<([^>\n]*)>|(\S+))")
-_MEDIA = r"<(?:a|img|source|audio|video|iframe|object|track|embed|link|area|image)\b"
-_HTML = re.compile(_MEDIA + r"""(?:[^>"']|"[^"]*"|'[^']*')*>""", re.I)
-_ATTR = re.compile(r"""(?:^|\s)(href|src|srcset|poster|data|xlink:href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.I)
+_TAG_START = r"</?[a-zA-Z][\w-]*(?=[\s/>])"
+_TAG = re.compile(_TAG_START + r"""(?:[^<>"']|"[^"]*"|'[^']*')*>""")
+_MEDIA = re.compile(r"<(?:a|img|source|audio|video|iframe|object|track|embed|link|area|image)(?=[\s/>])", re.I)
+_ANCHOR = re.compile(r"<(?:a|h[1-6]|span)(?=\s)", re.I)
+# Consume complete attributes, including uninteresting ones. A title can itself
+# contain an example such as 'src=sample.png' or an entire tag.
+_ATTR = re.compile(r"""\s([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""")
+_RESOURCES = {"href", "src", "srcset", "poster", "data", "xlink:href"}
 _SCHEME = r"(?:https?://|mailto:|file://)"
 _URL = re.compile(_SCHEME + r"""[^\s<>\[\]`"'，。；！？]+""", re.I)
-_START = re.compile(r"`+|!?\[|" + _MEDIA + "|" + _SCHEME, re.I)
-_HIDDEN = re.compile(r"`+|<!--|<(pre|code|script|style|textarea|template|svg|math)\b", re.I)
+_START = re.compile(r"!?\[|" + _TAG_START + "|" + _SCHEME, re.I)
+_HIDDEN = re.compile(r"`+|<!--|<(pre|code|script|style|textarea|template|svg|math)\b|" + _TAG_START, re.I)
+_BRACKETS = re.compile(r"\\.|[\[\]<]")
+_DELIMITER = re.compile(r"""\\.|[()]|(?<=\s)["']|<""")
 _COMMENT_END = re.compile("-->")
 _ENTITY = re.compile(r"\\([!\"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])")
 _TERM = re.compile(r"`([^`\n]{1,120})`|\*\*([^*\n]{1,120})\*\*")
@@ -49,19 +56,27 @@ def reference(text):
     return None
 
 
-def visible(line, pending=None):
+def visible(line, pending=None, *, scan=None):
     """Mask HTML comments and raw elements without shifting the offsets of adjacent links."""
     if pending is None and "<" not in line:
         return line, None
+    if scan is None:
+        scan = _html_view(line)
     cursor, chunks = 0, []
     while cursor < len(line):
         if not pending:
-            m = _HIDDEN.search(line, cursor)
+            m = _HIDDEN.search(scan, cursor)
             if not m:
                 break
             if m[0].startswith("`"):
                 end = line.find(m[0], m.end())
                 i = m.end() if end < 0 else end + len(m[0])
+                chunks.append(line[cursor:i])
+                cursor = i
+                continue
+            if escaped(line, m.start()) or not m[1] and m[0] != "<!--":
+                tag = _TAG.match(line, m.start())
+                i = tag.end() if tag else m.end()
                 chunks.append(line[cursor:i])
                 cursor = i
                 continue
@@ -81,34 +96,154 @@ def visible(line, pending=None):
     return "".join(chunks) + line[cursor:], pending
 
 
-def _balanced(s, start, opening, closing):
-    """Match nested labels and destinations with a finite scan on malformed input."""
-    stop = min(len(s), start + 4096)
-    if s.find(closing, start + 1, stop) < 0:
-        return -1
-    depth = 1
-    i = start + 1
-    while i < stop:
-        if s[i] == "\\":
-            i += 2
+def html_only(text):
+    """Preserve tag positions in raw blocks while masking unrendered Markdown."""
+    pieces, pos = [], 0
+    for element in _TAG.finditer(text):
+        pieces.extend((re.sub(r"[^\n]", " ", text[pos:element.start()]), element[0]))
+        pos = element.end()
+    pieces.append(re.sub(r"[^\n]", " ", text[pos:]))
+    return "".join(pieces)
+
+
+def escaped(text, pos):
+    start = pos
+    while start and text[start - 1] == "\\":
+        start -= 1
+    return (pos - start) % 2
+
+
+def anchors(text, refs):
+    """A quoted attribute containing an example tag cannot define a destination."""
+    for tag in _TAG.finditer(_html_view(text, refs)):
+        if escaped(text, tag.start()) or not _ANCHOR.match(tag[0]):
             continue
-        if s[i] == closing:
+        for attr in _ATTR.finditer(tag[0]):
+            if attr[1].lower() in ("id", "name") and (name := attr[2] or attr[3] or attr[4]):
+                yield tag.start(), html.unescape(name)
+                break
+
+
+def inline_text(s):
+    """Mask complete code spans, keeping newlines and source positions for diagnostics and repairs."""
+    if "`" not in s:
+        return s
+    runs = list(re.finditer(r"`+", s))
+    # A closer must have exactly as many backticks as its opener. Precompute the next
+    # such run so unmatched openers cannot repeatedly scan the rest of the paragraph.
+    next_run, ends = {}, {}
+    for m in reversed(runs):
+        size = m.end() - m.start()
+        if size in next_run:
+            ends[m.start()] = next_run[size]
+        next_run[size] = m.end()
+    parts, pos = [], 0
+    for m in runs:
+        a = m.start()
+        if a < pos or a not in ends:
+            continue
+        if escaped(s, a):
+            continue
+        parts.extend((s[pos:a], re.sub(r"[^\n]+", lambda v: "\ufffc" * len(v[0]), s[a:ends[a]])))
+        pos = ends[a]
+    return "".join(parts) + s[pos:]
+
+
+def _labels(s):
+    """Pair all link text brackets once, including long captions and nested images."""
+    positions, stack, i = {}, [], 0
+    if "[" not in s or "]" not in s:
+        return positions
+    while (m := _BRACKETS.search(s, i)):
+        i = m.end()
+        if m[0] == "[":
+            stack.append(m.start())
+        elif m[0] == "]" and stack:
+            positions[stack.pop()] = m.start()
+        elif m[0] == "<" and (tag := _TAG.match(s, m.start())):
+            i = tag.end()
+    return positions
+
+
+def _destination_end(s, start):
+    """Bound nesting, not title length. Punctuation in a quoted title is literal."""
+    depth, i = 1, start + 1
+    first = i
+    while first < len(s) and s[first].isspace():
+        first += 1
+    while (m := _DELIMITER.search(s, i)):
+        i = m.end()
+        if m[0] == ")":
             depth -= 1
             if not depth:
-                return i
-        elif s[i] == opening:
+                return m.start()
+        elif m[0] == "(":
             depth += 1
-        i += 1
+            if depth > 33:
+                return -1
+        elif depth == 1 and (m[0] in "\"'" or m[0] == "<" and m.start() == first):
+            quote = ">" if m[0] == "<" else m[0]
+            while (end := s.find(quote, i)) >= 0:
+                i = end + 1
+                if not escaped(s, end):
+                    break
+            else:
+                return -1
     return -1
 
 
-def _inline(s, start, refs):
-    close = _balanced(s, start, "[", "]")
-    if close < 0:
+def _html_view(s, refs=None):
+    """HTML in a link title or image description is literal, even when it resembles a comment."""
+    if "<" not in s or "[" not in s or "]" not in s:
+        return s
+    labels = _labels(inline_text(s))
+    spans = []
+    for start, close in labels.items():
+        image = start > 0 and s[start - 1] == "!" and not escaped(s, start - 1)
+        i = close + 1
+        if s[i:i + 1] == "(":
+            end = _destination_end(s, i)
+            if end >= 0:
+                spans.append((start + 1 if image else i + 1, end))
+        elif image and refs:
+            label = s[i + 1:labels[i]] if i in labels else ""
+            if label_key(label or s[start + 1:close]) in refs:
+                spans.append((start + 1, close))
+    if not spans:
+        return s
+    pieces, pos = [], 0
+    for left, right in sorted(spans):
+        if right <= pos:
+            continue
+        pieces.append(s[pos:left])
+        pieces.append(s[max(left, pos):right].replace("<", "\ufffc"))
+        pos = right
+    return "".join(pieces) + s[pos:]
+
+
+def block_scan(lines):
+    """Keep tag-like text in wrapped Markdown titles from opening HTML blocks."""
+    if not any("<" in line for line in lines):
+        return lines
+    scan, start, tag, label = list(lines), 0, False, False
+    for i in range(len(lines) + 1):
+        if i < len(lines) and lines[i].strip():
+            tag |= "<" in lines[i]
+            label |= "[" in lines[i]
+            continue
+        if tag and label:
+            scan[start:i] = _html_view("\n".join(lines[start:i])).split("\n")
+        start, tag, label = i + 1, False, False
+    return scan
+
+
+def _inline(s, labels, start, refs):
+    close = labels.get(start)
+    if close is None:
         return None
-    caption, i = s[start + 1:close], close + 1
+    i = close + 1
     if s[i:i + 1] == "(":
-        end = _balanced(s, i, "(", ")")
+        end = _destination_end(s, i)
         if end < 0:
             return None
         arg = s[i + 1:end].strip()
@@ -116,31 +251,35 @@ def _inline(s, start, refs):
             target = arg[1:arg.index(">")]
         else:
             target = re.split(r"\s+(?=[\"'(])", arg, maxsplit=1)[0]
-        return end + 1, target, caption, "inline", s.find(target, i + 1, end)
+        return end + 1, target, s[start + 1:close], "inline", s.find(target, i + 1, end)
     if s[i:i + 1] == "[":
-        end = s.find("]", i + 1, i + 4096)
-        if end < 0:
+        end = labels.get(i)
+        if end is None:
             return None
+        caption = s[start + 1:close]
         key = label_key(s[i + 1:end] or caption)
         return end + 1, refs.get(key), caption if key in refs else key, "reference", start
+    if not refs or close - start > 1000:
+        return None
+    caption = s[start + 1:close]
     key = label_key(caption)
     if key in refs:
-        return i, refs[key], key, "reference", start
+        return i, refs[key], caption, "reference", start
     return None
 
 
-def links(s, refs, *, nested=False):
+def links(s, refs, *, nested=False, visible=None):
     """Yield (offset, detail). Literal code and escaped punctuation cannot create edges."""
+    if visible is None:
+        visible = inline_text(s)
+    labels = _labels(visible)
     i, last_dependency = 0, -1
-    while (m := _START.search(s, i)):
+    while (m := _START.search(visible, i)):
         start, i = m.span()
         token = m[0]
-        if start and s[start - 1] == "\\" and (start < 2 or s[start - 2] != "\\"):
-            continue
-        if token.startswith("`"):
-            end = s.find(token, i)
-            if end >= 0:
-                i = end + len(token)
+        if escaped(s, start):
+            if token == "![":
+                i -= 1  # Escaping the exclamation mark leaves a normal link.
             continue
         begin = s.rfind("\n", max(0, start - 129), start) + 1
         prefix = s[begin:start] if start - begin <= 128 else ""
@@ -148,9 +287,14 @@ def links(s, refs, *, nested=False):
                      re.fullmatch(r"[ \t]*(?:,|，|、|和|与|and)[ \t]*", s[last_dependency:start], re.I))
         role = "uses" if following or _REQUIRES.fullmatch(prefix) else "navigation"
         if token.startswith("<"):
-            tag = _HTML.match(s, start)
+            tag = _TAG.match(s, start)
             if tag:
+                i = tag.end()
+                if not _MEDIA.match(tag[0]):
+                    continue
                 for attr in _ATTR.finditer(tag[0]):
+                    if attr[1].lower() not in _RESOURCES:
+                        continue
                     group = next(n for n in (2, 3, 4) if attr[n] is not None)
                     value, position = attr[group], start + attr.start(group)
                     if attr[1].lower() == "srcset":
@@ -161,7 +305,6 @@ def links(s, refs, *, nested=False):
                         continue
                     yield position, {"raw": html.unescape(value), "syntax": "html",
                                   "role": role if attr[1].lower() == "href" else "asset"}
-                i = tag.end()
             continue
         if (url := _URL.match(s, start)):
             i = url.end()
@@ -178,10 +321,10 @@ def links(s, refs, *, nested=False):
             yield wiki.start(2) + len(wiki[2]) - len(wiki[2].lstrip()), {
                 "raw": wiki[2].strip(), "syntax": "wiki", "role": "embed" if wiki[1] else role}
             continue
-        link = _inline(s, i - 1, refs)
+        link = _inline(s, labels, i - 1, refs)
         if link:
             i, target, caption, syntax, position = link
-            if not nested and "![" in caption:
+            if not nested and token == "[" and ("![" in caption or "<" in caption):
                 for pos, child in links(caption, refs, nested=True):
                     yield start + len(token) + pos, child
             if target is None:

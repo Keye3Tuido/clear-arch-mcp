@@ -37,6 +37,84 @@ class Documents(unittest.TestCase):
 
 
 class Adapter(Documents):
+    def test_link_visibility_in_containers_titles_and_html_attributes(self):
+        asset = "![Plot](panel.png)"
+        visible = [
+            r"\![Plot](panel.png)", "![%s](panel.png)" % ("x" * 5000),
+            '![Plot](panel.png "%s")' % ("x" * 8192), "![Plot](panel.png (%s))" % ("x" * 8192),
+            "> ![Plot](\npanel.png\n)", "- ![Plot](\npanel.png\n)", "![Plot\n2. Text](panel.png)",
+            "![panel image]\n\n[panel\nimage]: panel.png", "> [p]:\n>    panel.png\n\n![Plot][p]",
+            "a <!-- comment -->\n    " + asset, "a <!-- start\n  -->\n    " + asset,
+            "a <code>sample</code> ![Plot](\n    panel.png\n)", "a <!-- note --> ![Plot](\n    panel.png\n)",
+            '<img alt="x <!--" src="panel.png">', '<img alt="x <code>" src="panel.png">',
+            '[![``x ` ] y``](panel.png)](https://example.org/)', "``Example ` <code>`` " + asset,
+            "> ~~~md\n> example\n\n" + asset, "> > ![plot](\n> > panel.png\n> > )",
+        ]
+        hidden = [
+            "<!----> " + asset, "<div>\n" + asset + "\n</div>", r"\<img src='panel.png'>",
+            '<a href="https://example.org/" title="try src=panel.png ">x</a>',
+            """<span title='<img src="panel.png">'>x</span>""", "``code `\n" + asset + "``",
+            "> > ~~~\n> > " + asset + "\n> > ~~~", "![text " + asset + "](real.png)",
+        ]
+        for marker in ("- ", "1. ", "11) ", "  * ", "+ ", "  3. "):
+            for extra in (0, 1, 2, 3, 4, 6):
+                pad = " " * (len(marker) + extra)
+                visible.append(marker + "Top\n" + pad + asset)
+                (visible if extra < 4 else hidden).append(marker + "Top\n\n" + pad + asset)
+        self.write("panel.png", b"visible")
+        self.write("real.png", b"image")
+        for i, body in enumerate(visible + hidden):
+            self.write(f"p{i}.md", body + "\n")
+        graph, issues = self.graph()
+        self.assertFalse(issues)
+        rendered = {f["file"] for f in graph.facts
+                    if f["kind"] == "doc.link" and f["detail"].get("target") == "panel.png"}
+        for i, body in enumerate(visible + hidden):
+            with self.subTest(index=i, text=body[:50]):
+                self.assertEqual(f"p{i}.md" in rendered, i < len(visible))
+
+    def test_missing_resources_in_list_containers_are_diagnosed(self):
+        self.write("guide.md", "1. Open.\n\n    ![Panel](panel.png)\n\n- Other.\n\n    [x](readme.md)\n")
+        paths = [self.write("panel.png", b"image"), self.write("readme.md", "# Readme\n")]
+        self.check(scope="full")
+        for path in paths:
+            path.unlink()
+        result = self.check(scope="full")
+        self.assertEqual({(v["line"], v["subject"]) for v in result["warnings"] if v["rule"] == "DOC-LINK"},
+                         {(3, "missing-file:panel.png"), (7, "missing-file:readme.md")})
+
+    def test_inline_code_cannot_define_a_real_anchor(self):
+        self.write("defs.md", '# Topic\n\nSee `<a id="fake"></a>` and <a id="real"></a>.\n\n'
+                   'Try ``code ` and\n<span id="other">demo</span>`` here.\n\n'
+                   """<span title='<a id="sample">'>Text</span> and \\<a id="escaped">.\n\n"""
+                   '<a\n name = "multiline">Visible</a>\n')
+        self.write("guide.md", "Requires: [a](defs.md#fake)\nRequires: [b](defs.md#other)\n")
+        graph, issues = self.graph()
+        self.assertFalse(graph.deps)
+        self.assertEqual(len(issues), 2)
+        self.assertEqual([(f["line"], f["detail"]["name"]) for f in graph.facts if f["kind"] == "doc.anchor"],
+                         [(3, "real"), (10, "multiline")])
+        allowed = service.can_depend(self.root, "guide.md", ["defs.md#fake", "defs.md#other", "defs.md#real"])
+        self.assertEqual([r["allowed"] for r in allowed["results"]], [None, None, True])
+
+    def test_target_only_change_activating_cycle_is_in_scope(self):
+        self.write("domain/a.md", "# A\n\nRequires: [quota](../entities/target.md#quota)\n")
+        target = self.write("entities/target.md", "# T\n\n## Old\n")
+        self.write("entities/consumer.md", "# Consumer\n\nRequires: [A](../domain/a.md)\n")
+        self.write("entities/other.md", "# Other\n")
+        self.assertFalse(self.check(scope="full")["blocking"])
+        self.commit()
+        target.write_bytes(b"# T\n\n## Quota\n")
+        git(self.root, "add", "entities/target.md")
+        cycle = [v for v in self.check(scope="full")["blocking"] if v["rule"] == "DEP-02"]
+        self.assertEqual(len(cycle), 1)
+        for scope in ("changed", "files", "staged"):
+            with self.subTest(scope=scope):
+                result = self.check(scope=scope, files=["entities/target.md"] if scope == "files" else [])
+                self.assertEqual([v for v in result["blocking"] if v["rule"] == "DEP-02"], cycle)
+        unrelated = self.check(scope="files", files=["entities/other.md"])
+        self.assertFalse(unrelated["blocking"])
+
     def test_title_only_links_follow_removals_staged_edits_and_ignore_unrelated_orphans(self):
         spec = self.write("domain/rules.md", "# 套餐\n")
         self.write("web/example.md", "依据：[[套餐]]\n")

@@ -832,7 +832,7 @@ def evaluate(i: Inputs) -> Evaluation:
         _emb04(c),
         _dec01(c), _dec02(c), _dec03(c), _dec04(c), _dec05(c), _dec06(c),
     ]
-    if c.docs:
+    if c.docs or any(f["kind"] == "doc.relation" for f in i.graph.facts):
         doc_review.apply(c, out)
     return Evaluation(out, c.evidence, c.coupling)
 

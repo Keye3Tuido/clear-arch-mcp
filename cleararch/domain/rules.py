@@ -262,19 +262,23 @@ def cycle_violations(cfg: LayerPolicy, graph: DependencyGraph, touched: set[str]
     For component cycles only edges that stay in one layer are listed: outward edges are
     already DEP-01, and outer-to-inner edges are legitimate. A cycle made
     only of DEP-01 edges is not reported again. With ``touched`` (incremental check) a
-    cycle is reported only when one of its listed edges starts in a touched file.
+    cycle is reported when a listed edge starts in a touched file, or when a
+    touched destination can activate an existing document use or embed.
     The reported file and line are the first listed edge, so baselines stay stable.
     """
     out = []
     comp = {c.name: c for c in cfg.components}
     pair_edges: dict[tuple[str, str], list[tuple[str, str, int]]] = {}
     dir_pairs: dict[tuple[str, str], list[tuple[str, str, int]]] = {}
+    incoming = set()
     for d in sorted(graph.deps, key=lambda d: (d.src, d.line, d.dst)):
         if cfg.is_ignored(d.src) or cfg.is_ignored(d.dst) or cfg.is_test(d.src) or cfg.is_test(d.dst):
             continue
         a, b = cfg.component_of(d.src), cfg.component_of(d.dst)
         if not (a and b):
             continue
+        if touched is not None and d.dst in touched and d.kind in {"doc_uses", "doc_embed", "doc_semantic"}:
+            incoming.add((d.src, d.dst, d.line))
         if a.name != b.name:
             pair_edges.setdefault((a.name, b.name), []).append((d.src, d.dst, d.line))
         else:
@@ -283,7 +287,7 @@ def cycle_violations(cfg: LayerPolicy, graph: DependencyGraph, touched: set[str]
                 dir_pairs.setdefault((da, db), []).append((d.src, d.dst, d.line))
 
     def report(scc, listed, what, fix):
-        if not listed or (touched is not None and not any(s in touched for s, _, _ in listed)):
+        if not listed or (touched is not None and not any(e[0] in touched or e in incoming for e in listed)):
             return
         s, d, l = listed[0]
         out.append(Violation("DEP-02", s, l, f"cycle:{','.join(scc)}",

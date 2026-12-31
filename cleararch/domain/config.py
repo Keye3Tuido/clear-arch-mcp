@@ -19,6 +19,7 @@ DEFAULT_SEVERITY: dict[str, Severity] = {
     "MET-05": "warning",    # zone of pain
     "MET-06": "warning",    # zone of uselessness
     "EXC-01": "blocking",   # expired exception
+    "DOC-LINK": "warning",  # unresolved or ambiguous document destination
     "TST-01": "blocking",   # production code depends on test code
     "DEP-04": "blocking",   # inner layer constructs an outer-layer type
     "DEP-10": "blocking",   # inner layer inherits from or is annotated with a forbidden framework type

@@ -4,14 +4,14 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-from cleararch.core import DEFAULT_INCLUDE, Include, Scope, catalog, navigation, service
+from cleararch.core import DEFAULT_INCLUDE, Include, Scope, catalog, doc_maintenance, navigation, service
 
 from . import output
 
 
 def context(root: str | Path, paths: Iterable[str], *, query: str = "", notes: Iterable[str] = (),
-            fmt: str = "summary") -> tuple[dict, str]:
-    data = service.context(root, paths)
+            fmt: str = "summary", doc_offset: int = 0) -> tuple[dict, str]:
+    data = service.context(root, paths, query=query, doc_offset=doc_offset)
     data["notes"] = [*data.get("notes", []), *notes]
     if query.strip():
         data["matches"] = navigation.locate(Path(data["root"]), query)
@@ -38,6 +38,19 @@ def check(root: str | Path, *, scope: Scope = "changed", base: str = "HEAD",
     return payload, output.check(payload, fmt)
 
 
+def organize(root: str | Path, path: str, **options) -> tuple[dict, str]:
+    data = doc_maintenance.organize(root, path, **options)
+    lines = [f"{data['status']} {data['file']} ({len(data['changes'])} edits)"]
+    for edit in data["changes"]:
+        lines.append(f"{edit['action']} at line {edit['line']}: {edit['before']!r} -> {edit['after']!r}")
+    if data.get("apply_token"):
+        lines.append("Inspect the proposed changes in context. Apply only within the user's edit authorization. "
+                     "Repeat with the same arguments and apply_token=" + data["apply_token"])
+    elif data["status"] in {"applied", "exported"}:
+        lines.append("Recheck the resulting files with arch_check and verify the reading order.")
+    return data, "\n".join(lines)
+
+
 def metrics(root: str | Path, components: Iterable[str], compare_to: str | None, *,
             save_as: str | None = None, fmt: str = "agent") -> tuple[dict, str]:
     data = service.metrics(root, components, compare_to, save_as)
@@ -62,7 +75,8 @@ def request_exception(root: str | Path, rule: str, path: str, reason: str, expir
 def record_decisions(root: str | Path, items: Iterable[dict], *, full_project: bool = False) -> tuple[dict, str]:
     data = service.record_decisions(root, items, "agent", full_project=full_project)
     rules = ", ".join(e["rule"] for e in data["recorded_all"])
-    return data, f"recorded {rules}; {data['next_step']}"
+    action = "recorded" if data["written"] else "already recorded"
+    return data, f"{action} {rules}. {data['next_step']}"
 
 
 def for_mcp(fn, data: dict, text: str, *, compact: bool) -> tuple[dict, str]:

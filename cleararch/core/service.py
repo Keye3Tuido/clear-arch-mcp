@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Iterable, get_args
 
 from . import DEFAULT_INCLUDE, Include, Scope, ServiceError
-from . import configstore, extraction, measurements, ports
+from . import configstore, doc_relations, documents, extraction, measurements, ports
 from . import assess as _assess
 from .checks import build_graph, finding, scoped
 from . import config as _config
@@ -32,7 +32,9 @@ from .project import (
 
 # ---------------------------------------------------------------- arch_context
 
-def context(project_root: str | Path, paths: Iterable[str] = ()) -> dict:
+def context(project_root: str | Path, paths: Iterable[str] = (), *, query: str = "", doc_offset: int = 0) -> dict:
+    if type(doc_offset) is not int or doc_offset < 0:
+        raise ServiceError("doc_offset must be a non-negative integer")
     try:
         root, notes = prepare(project_root)
     except NoAdapter as gap:
@@ -41,7 +43,8 @@ def context(project_root: str | Path, paths: Iterable[str] = ()) -> dict:
     cfg = _load(root)
     paths = [relative(root, p) for p in inputs(project_root, root, paths)]
     try:
-        architecture = _project_standard.preview(root, cfg, set(paths) | set(_dirty(root)))
+        architecture = _project_standard.preview(root, cfg, set(paths) | set(_dirty(root)),
+                                                 lookup=(paths, query, doc_offset))
     except (ports.PluginError, ServiceError, OSError, ValueError) as exc:
         notes.append(f"Dependency analysis unavailable: {exc}")
         architecture = None
@@ -126,7 +129,7 @@ def check(project_root: str | Path, scope: Scope = "changed", base: str = "HEAD"
         scope = "full"
     selected = _scope_files(root, scope, base, files)
     return _check_tree(root, root, scope, selected, include, use_baseline, today, prep_notes,
-                       routine=routine, refresh_adr=refresh_adr)
+                       routine=routine, refresh_adr=refresh_adr, base=base if scope == "changed" else "")
 
 
 def _check_staged(root: Path, include: set[str], use_baseline: bool, today: _dt.date | None,
@@ -164,9 +167,10 @@ def _dirty(root):
         return []
 
 
+@ports.file_snapshot()
 def _check_tree(root: Path, tree: Path, scope: str, selected: list[str] | None, include: set[str],
                 use_baseline: bool, today: _dt.date | None, notes: list[str],
-                *, routine=False, refresh_adr=True) -> dict:
+                *, routine=False, refresh_adr=True, base="HEAD") -> dict:
     """Run the check on ``tree`` (the project, or a snapshot of its index)."""
     cfg = _load(tree)
     commits = ports.vcs().commits(root, cfg.volatility_days)
@@ -174,13 +178,25 @@ def _check_tree(root: Path, tree: Path, scope: str, selected: list[str] | None, 
     # A hand-edited layout can change any result. An auto-layout refresh alone cannot.
     cfg = _project_standard.include_edits(cfg, selected or dirty)
     config_changed = selected is not None and _config.CONFIG_NAME in selected and not cfg.auto
+    decision_changed = selected is not None and any(
+        p == doc_relations.JOURNAL.as_posix() or p.startswith(".cleararch/archive/decisions/") for p in selected)
     only = None if config_changed else selected
     needs_full = only is None or bool(include & {"cycles", "metrics"})
+    if only and not needs_full:
+        # Even a deps-only check needs unchanged referrers on deletion. Reuse this
+        # complete graph for the project standard instead of extracting it twice.
+        needs_full = extraction.document_context(tree, cfg)
     graph = None
     extra = None
     snapshot = None
     if only != [] or "metrics" in include:
         graph, extra = build_graph(tree, cfg, None if needs_full else only)
+        if only:
+            affected = documents.wiki_affected(root, graph, set(only), base, notes)
+            if decision_changed:
+                affected.update(doc_relations.changed_endpoints(root, tree, base, graph))
+            if affected:
+                only = sorted(set(only).union(affected))
         if "metrics" in include:
             snapshot = measurements.measure(cfg, graph, commits, dirty)
 
@@ -297,9 +313,10 @@ def record_decision(project_root: str | Path, rule: str, decision: str, reason: 
 
 
 def _review_files(project_root: str | Path, rules_wanted: set[str], tokens: dict[str, str], *,
-                  full_project: bool) -> dict[str, list[str]]:
+                  full_project: bool) -> tuple[dict[str, list[str]], dict[str, str]]:
     """A full review binds all evidence. Otherwise prefer the change, falling back to full."""
     out: dict[str, list[str]] = {}
+    signatures = {}
     for scope in (("full",) if full_project else ("changed", "full")):
         if not full_project and scope == "full" and rules_wanted <= set(out) | tokens.keys():
             break
@@ -316,9 +333,13 @@ def _review_files(project_root: str | Path, rules_wanted: set[str], tokens: dict
                     raise ServiceError(f"{rule}: stale or unavailable evidence. Recheck and review the current findings.")
         # Every rule with file evidence, including ones already settled, so re-recording a
         # settled rule keeps it bound to its files.
+        current = _assess.document_reviews(a.get("rules", []))
         for rule, files in (a.get("evidence_files") or {}).items():
-            out.setdefault(rule, files)
-    return out
+            if rule not in out:
+                out[rule] = files
+                if rule in current:
+                    signatures[rule] = current[rule]
+    return out, signatures
 
 
 def record_decisions(project_root: str | Path, items: Iterable[dict], by: str = "agent",
@@ -331,6 +352,7 @@ def record_decisions(project_root: str | Path, items: Iterable[dict], by: str = 
     rows = rule_ids()
     clean = []
     tokens = {}
+    bindings = {}
     for it in items:
         if not isinstance(it, dict) or not all(isinstance(it.get(k, ""), str) for k in ("rule", "decision", "reason")):
             raise ServiceError("each decision needs text fields rule, decision and (optional) reason")
@@ -339,6 +361,14 @@ def record_decisions(project_root: str | Path, items: Iterable[dict], by: str = 
             raise ServiceError(f"unknown rule {it.get('rule')}; see arch_rule for valid ids")
         if not it.get("decision", "").strip():
             raise ServiceError(f"decision for {rule} must not be empty")
+        relations = it.get("doc_relations", [])
+        retired = it.get("retire_doc_relations", [])
+        if not isinstance(relations, list) or not isinstance(retired, list) or len(relations) + len(retired) > 64:
+            raise ServiceError("provide lists of at most 64 document relation changes per decision")
+        if relations or retired:
+            if not it.get("reason", "").strip() or it.get("review_token") or rule in ("CMP-02", "DEC-03"):
+                raise ServiceError("a document relation requires a reason and a separate non-history decision")
+            bindings[len(clean)] = (relations, retired)
         token = it.get("review_token", "")
         if token:
             if not isinstance(token, str) or not it.get("reason", "").strip():
@@ -348,16 +378,26 @@ def record_decisions(project_root: str | Path, items: Iterable[dict], by: str = 
     if any(sum(r == rule for r, _, _ in clean) != 1 for rule in tokens):
         raise ServiceError("provide one review per history rule")
     # Bind each decision to the rule's evidence as computed now, not to an earlier check.
-    files = _review_files(root, {r for r, _, _ in clean}, tokens, full_project=full_project)
+    reviews = {r for i, (r, _, _) in enumerate(clean) if i not in bindings}
+    files, signatures = _review_files(root, reviews, tokens, full_project=full_project) if reviews else ({}, {})
     try:
-        entries = [_assess.decision_entry(root, r, d, why, by, files.get(r, [])) for r, d, why in clean]
+        entries = [_assess.decision_entry(root, r, d, why, by, [] if i in bindings else files.get(r, []))
+                   for i, (r, d, why) in enumerate(clean)]
         for entry in entries:
+            if entry["files"] and entry["rule"] in signatures:
+                entry["document_review"] = signatures[entry["rule"]]
             if entry["rule"] in tokens:
                 entry["review_token"] = tokens[entry["rule"]]
         with _ConfigLock(root):
-            _assess.append_decisions(root, entries)
+            # Match the latest journal and file evidence while holding the writer lock.
+            # An individual relation never approves all other candidates of the rule.
+            if bindings:
+                graph, _ = build_graph(root, _load(root), None)
+                doc_relations.Endpoints(root, graph).bind(entries, bindings)
+            written = _assess.append_decisions(root, entries)
     except (ValueError, OSError) as e:
         raise ServiceError(str(e)) from e
-    return {"recorded": entries[0], "recorded_all": entries, "adr": str(root / _assess.ADR_PATH),
-            "next_step": "each decision stays valid until a file in its evidence changes; "
-                         "the ADR is regenerated on the next arch_check"}
+    return {"recorded": entries[0], "recorded_all": entries, "written": written, "adr": str(root / _assess.ADR_PATH),
+            "next_step": ("Recheck the source and target paths. Updated units or code require fresh evidence."
+                          if bindings else "each decision stays valid until a file in its evidence changes; "
+                          "the ADR is regenerated on the next arch_check")}

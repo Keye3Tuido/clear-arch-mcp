@@ -1,0 +1,362 @@
+"""Plans bind reviewed source bytes, linked resources and the requested destination."""
+import hashlib
+import os
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+from cleararch.adapters import reports
+from cleararch.core import service
+from cleararch.infra import storage
+from tests.test_doclang import Documents
+from tests.test_doclang_semantics import decision, unit
+from tests.test_core import git
+
+
+class Maintenance(Documents):
+    def test_repair_changes_only_destinations_and_reuses_reference_definitions(self):
+        original = """# Guide
+
+Uses: [old.md](old.md?lang=zh#terms "Read this")
+
+[![image](old.png)](old.md#terms)
+![icon][pic]
+[pic]:
+  <old.png>
+<img src="old.png" srcset="old.png 1x, large.png 2x">
+![[old#terms|terms]]
+https://example.org/old.md
+`[sample](old.md)`
+<!-- [draft](old.md) -->
+"""
+        src = self.write("docs/guide.md", b"\xef\xbb\xbf" + original.replace("\n", "\r\n").encode())
+        self.write("docs/large.png", b"unmoved")
+        self.write("domain/rules.md", "# Terms\n")
+        img = self.write("media/a 1.png", b"img")
+        old = src.read_bytes()
+        args = {"actions": ["repair"], "moves": {"docs/old.md": "domain/rules.md", "docs/old.png": "media/a 1.png"}}
+        p = self.plan("docs/guide.md", **args)
+        self.assertEqual(src.read_bytes(), old)
+        self.assertEqual(len(p["changes"]), 7)
+        self.assertEqual(set(p["resources"]), {"docs/guide.md", "domain/rules.md", "media/a 1.png"})
+        img.write_bytes(b"other")
+        with self.assertRaisesRegex(service.ServiceError, "stale"):
+            self.plan("docs/guide.md", apply_token=p["apply_token"], **args)
+        self.assertEqual(src.read_bytes(), old)
+        img.write_bytes(b"img")
+        self.plan("docs/guide.md", apply_token=p["apply_token"], **args)
+        expected = old.replace(b"(old.md?", b"(../domain/rules.md?").replace(
+            b"(old.md#", b"(../domain/rules.md#").replace(b"old.png", b"../media/a%201.png").replace(
+            b"[[old#", b"[[../domain/rules.md#")
+        self.assertEqual(src.read_bytes(), expected)
+        self.assertFalse(self.graph()[1])
+        self.assertEqual(self.plan("docs/guide.md", **args)["status"], "unchanged")
+
+    def test_repair_rejects_unverifiable_paths_ranges_and_anchors(self):
+        src = self.write("page.md", "[a](lost.md#topic)\n\n[ok](keep.md)\n")
+        old = src.read_bytes()
+        self.write("keep.md", "# Topic")
+        self.write("new.md", "# Not the same anchor")
+        self.write("binary.md", b"\xff")
+        self.write("new.py", "limit = 20\n")
+        for moves in ({}, {"lost.md": "new.md"}, {"lost.md": "missing.md"},
+                      {"lost.md": "../keep.md"}, {"/lost.md": "keep.md"}, {"lost.md": ".hidden"},
+                      {"lost.md": "binary.md"}):
+            with self.subTest(moves=moves), self.assertRaises(service.ServiceError):
+                self.plan("page.md", actions=["repair"], moves=moves)
+        self.assertEqual(src.read_bytes(), old)
+        self.assertEqual(self.plan("page.md", actions=["repair"], moves={"keep.md": "new.md"})["status"],
+                         "unchanged")
+        self.write("page.md", "[config](old.py#L1-L5)")
+        with self.assertRaisesRegex(service.ServiceError, "anchor"):
+            self.plan("page.md", actions=["repair"], moves={"old.py": "new.py"})
+        self.assertEqual(src.read_bytes(), b"[config](old.py#L1-L5)")
+
+    def test_repair_can_export_a_linked_copy_without_rewriting_the_original(self):
+        src = self.write("index.md", "![pic](old.jpg)\n")
+        self.write("photo.jpg", b"photo")
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp).resolve() / "new"
+            kw = {"actions": ["repair"], "moves": {"old.jpg": "photo.jpg"}, "output_dir": str(dest)}
+            p = self.plan("index.md", **kw)
+            self.plan("index.md", apply_token=p["apply_token"], **kw)
+            self.assertEqual(src.read_bytes(), b"![pic](old.jpg)\n")
+            self.assertEqual((dest / "index.md").read_bytes(), b"![pic](photo.jpg)\n")
+            self.assertEqual((dest / "photo.jpg").read_bytes(), b"photo")
+
+    def test_inline_comments_and_condition_or_time_context_protect_repetition(self):
+        for opening in ("Notes <!--", "第 1 步", "如果成功", "2025-03-01", "At 15:30", "Only if allowed"):
+            content = f"{opening}\n\nRecord the result.\n\nRecord the result.\n\n"
+            if "<!--" in opening:
+                content += "--> [visible](next.md)\n"
+            path = self.write("guard.md", content)
+            with self.subTest(opening=opening):
+                self.assertEqual(self.plan("guard.md")["status"], "unchanged")
+                self.assertEqual(path.read_bytes(), content.encode())
+
+    def test_unreadable_journal_cannot_remove_semantic_guards(self):
+        src = self.book()
+        old = src.read_bytes()
+        plan = self.plan()
+        self.write(".cleararch/decisions.jsonl", b"broken")
+        with self.assertRaisesRegex(service.ServiceError, "decision journal"):
+            self.plan(apply_token=plan["apply_token"])
+        self.assertEqual(src.read_bytes(), old)
+
+    def test_opaque_blocks_and_temporal_lists_preserve_repetition(self):
+        for opening, closing in (("<pre>", "</pre>"), ("<script>", "</script>"), ("$$", "$$"),
+                                 (":::warning", ":::"), ("{% raw %}", "{% endraw %}"),
+                                 ("---", ""), ("- 先打开阀门，再观察压力。", ""), ("- Before retrying", "")):
+            content = f"{opening}\n\nTick.\n\nTick.\n\n{closing}\n"
+            path = self.write("guard.md", content)
+            with self.subTest(opening=opening):
+                self.assertFalse(self.plan("guard.md")["changes"])
+                self.assertEqual(path.read_bytes(), content.encode())
+
+    def test_unknown_dependencies_and_absolute_paths_prevent_incomplete_copies(self):
+        self.write("legacy.md", b"\xff")
+        self.write("photo.jpg", b"image")
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp).resolve() / "new"
+            for content in ("[chapter](legacy.md)", "![pic](/photo.jpg)", "[doc](file:///D:/doc.md)",
+                            "See file:///D:/doc.md", "[photo](C:/photos/sun.jpg)",
+                            "---\ncover: photo.jpg\n---\n# Book", ":::include external.md\n:::"):
+                self.write("page.md", content)
+                with self.subTest(content=content), self.assertRaisesRegex(service.ServiceError, "complete export"):
+                    self.plan("page.md", output_dir=str(dest))
+                self.assertFalse(dest.exists())
+
+    def test_cannot_invalidate_a_reviewed_claim_in_the_same_section(self):
+        self.write("terms.md", "# Terms\nQuota: 5\n")
+        self.write("notes.md", "# Notes\nThis uses the quota.\n\nDouble.\n\nDouble.\n")
+        v = service.context(self.root)["architecture"]["documents"]
+        service.record_decisions(self.root, [decision(unit(v, "notes.md", 2), unit(v, "terms.md", 2))])
+        with self.assertRaisesRegex(service.ServiceError, "semantic"):
+            self.plan("notes.md")
+        self.assertEqual(len(self.graph()[0].deps), 1)
+
+    def test_preserves_non_generated_assessment_file(self):
+        path = self.write("docs/adr/architecture-assessment.md", "Hand-written notes.")
+        self.write("index.md", "# Library")
+        result = service.check(self.root, refresh_adr=True)
+        self.assertEqual(path.read_bytes(), b"Hand-written notes.")
+        self.assertTrue(any("cannot update" in s for s in result["notes"]))
+
+    def test_reviewed_section_order_preserves_prose_and_attachments(self):
+        src = self.write("index.md", "# 词典\n\n## 附录\n\n![图](chart.png)\n\n## 定义\n\n额度不超过 5 次。")
+        self.write("chart.png", b"\xff")
+        args = {"actions": ["reorder"], "section_order": ["定义", "附录"]}
+        p = self.plan("index.md", **args)
+        self.assertEqual(p["changes"][0]["action"], "reorder")
+        self.plan("index.md", apply_token=p["apply_token"], **args)
+        self.assertEqual(src.read_text(encoding="utf-8"), "# 词典\n\n## 定义\n\n额度不超过 5 次。\n\n"
+                         "## 附录\n\n![图](chart.png)\n\n")
+        self.assertEqual(self.plan("index.md", **args)["status"], "unchanged")
+        self.assertFalse(self.graph()[1])
+
+    def test_cannot_reorder_an_incomplete_or_ordered_set_of_sections(self):
+        for body in ("1. First", "前提：已授权", "~~~\nmetadata\n~~~", "### Nested", "[x](#b)", "Then stop."):
+            doc = self.write("i.md", f"# X\n\n## A\n\n{body}\n\n## B\n\nFact\n")
+            old = doc.read_bytes()
+            for order in (["b"], ["b", "b"], ["b", "a"]):
+                with self.subTest(body=body, order=order), self.assertRaises(service.ServiceError):
+                    self.plan("i.md", actions=["reorder"], section_order=order)
+                self.assertEqual(doc.read_bytes(), old)
+
+    def plan(self, name="docs/指南.md", **kwargs):
+        return reports.organize(self.root, name, **kwargs)[0]
+
+    def book(self):
+        self.write("docs/规则 书.md", "# 规范\n## 限制\n额度默认值为 5 次。\n")
+        self.write("附件/图.png", b"\0\x01\xff")
+        self.write("docs/other.md", "# More\n[返回](指南.md)\n![图](../附件/图.png)\n")
+        src = """# 使用指南
+
+## 范围
+
+账户按月计费。
+
+账户按月计费。
+
+## 账单
+
+检查 `额度` 的余额。
+
+## 详情
+
+[网站](https://example.invalid/?x=1&y=2#intro)
+[附录][details]
+
+[details]: other.md
+"""
+        return self.write("docs/指南.md", b"\xef\xbb\xbf" + src.replace("\n", "\r\n").encode())
+
+    def test_one_reviewed_application_is_byte_stable_and_preserves_resources(self):
+        src = self.book()
+        old = src.read_bytes()
+        actions = ["link", "outline", "deduplicate"]
+        p = self.plan(actions=actions)
+        self.assertEqual(src.read_bytes(), old)
+        self.assertEqual(p, self.plan(actions=actions))
+        self.assertEqual([d["action"] for d in p["changes"]], ["outline", "deduplicate", "link"])
+        r = self.plan(actions=actions, apply_token=p["apply_token"])
+        self.assertEqual(r["status"], "applied")
+        new = src.read_bytes()
+        self.assertEqual(hashlib.sha256(new).hexdigest(), p["after"])
+        self.assertTrue(new.startswith(b"\xef\xbb\xbf# "))
+        self.assertNotIn(b"\n", new.replace(b"\r\n", b""))
+        self.assertEqual(new.count("账户按月计费。".encode()), 1)
+        self.assertIn("[`额度`](".encode(), new)
+        self.assertTrue(new.endswith(old[old.index("[网站]".encode()):]))
+        self.assertFalse(self.graph()[1])
+        self.assertFalse(self.graph()[0].deps)
+        repeat = self.plan(actions=actions)
+        self.assertEqual(repeat["status"], "unchanged")
+        self.assertFalse(repeat["changes"])
+        self.assertNotIn("apply_token", repeat)
+        self.assertFalse(list(src.parent.glob("*.tmp")))
+
+    def test_export_follows_transitive_links_and_never_replaces_a_directory(self):
+        src = self.book()
+        old = src.read_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp).resolve() / "copy"
+            p = self.plan(output_dir=str(out))
+            self.assertFalse(out.exists())
+            self.assertEqual(set(p["resources"]), {"docs/指南.md", "docs/规则 书.md", "docs/other.md", "附件/图.png"})
+            with self.assertRaisesRegex(service.ServiceError, "stale"):
+                self.plan(apply_token=p["apply_token"])
+            r = self.plan(output_dir=str(out), apply_token=p["apply_token"])
+            self.assertEqual(r["status"], "exported")
+            self.assertEqual(old, src.read_bytes())
+            for name in r["resources"]:
+                if name != r["file"]:
+                    self.assertEqual((self.root / name).read_bytes(), (out / name).read_bytes())
+            self.assertFalse([w for w in service.check(out)["warnings"] if w["rule"] == "DOC-LINK"])
+            with self.assertRaises(service.ServiceError):
+                self.plan(output_dir=str(out), apply_token=p["apply_token"])
+
+    def test_stale_plan_after_edit_target_change_or_choice_change(self):
+        src = self.book()
+        p = self.plan()
+        with self.assertRaisesRegex(service.ServiceError, "stale"):
+            self.plan(actions=["link"], apply_token=p["apply_token"])
+        self.write("docs/规则 书.md", "# 规范\n## 限制\n额度默认值为 8 次。\n")
+        with self.assertRaisesRegex(service.ServiceError, "stale"):
+            self.plan(apply_token=p["apply_token"])
+        new = self.plan()
+        now = src.read_bytes() + b"Local edit.\n"
+        src.write_bytes(now)
+        with self.assertRaisesRegex(service.ServiceError, "stale"):
+            self.plan(apply_token=new["apply_token"])
+        self.assertEqual(src.read_bytes(), now)
+
+    def test_export_detects_attachment_change_and_broken_reference(self):
+        self.book()
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp).resolve() / "copy"
+            p = self.plan(output_dir=str(out))
+            image = self.write("附件/图.png", b"\1\x02\x00")
+            with self.assertRaisesRegex(service.ServiceError, "stale"):
+                self.plan(output_dir=str(out), apply_token=p["apply_token"])
+            self.assertFalse(out.exists())
+            image.unlink()
+            with self.assertRaisesRegex(service.ServiceError, "complete export"):
+                self.plan(output_dir=str(out))
+            self.assertFalse(out.exists())
+
+    def test_procedures_opaque_regions_and_repeated_links_are_out_of_bounds(self):
+        content = """---
+key: value
+---
+# Runbook
+
+## 操作步骤
+1. Confirm identity.
+2. Restart.
+
+重复执行。
+
+重复执行。
+
+### 复核
+Repeat the check.
+
+Repeat the check.
+
+## 其他
+[附件](plot.png)
+
+[附件](plot.png)
+
+<!-- comment -->
+
+```
+Some future syntax.
+
+Some future syntax.
+```
+
+> Quoted
+
+> Quoted
+
+:::unknown
+:::unknown
+"""
+        path = self.write("guide.md", content)
+        r = self.plan("guide.md", actions=["deduplicate", "outline"])
+        self.assertEqual(r["status"], "unchanged")
+        self.assertEqual(path.read_bytes(), content.encode())
+
+    def test_explicit_range_multiple_repeats_and_preservation_on_io_error(self):
+        path = self.write("doc.txt", "Alpha\n\nAlpha\n\nBeta\n\nBeta\n\nBeta")
+        old = path.read_bytes()
+        p = self.plan("doc.txt", start_line=5)
+        self.assertEqual(len(p["changes"]), 2)
+        with patch.object(storage.os, "replace", side_effect=OSError("read only")):
+            with self.assertRaisesRegex(service.ServiceError, "read only"):
+                self.plan("doc.txt", start_line=5, apply_token=p["apply_token"])
+        self.assertEqual(path.read_bytes(), old)
+        self.assertFalse(list(self.root.glob("*.tmp")))
+        self.plan("doc.txt", start_line=5, apply_token=p["apply_token"])
+        self.assertEqual(path.read_bytes(), b"Alpha\n\nAlpha\n\nBeta\n")
+        self.assertFalse(self.plan("doc.txt", start_line=5)["changes"])
+
+    def test_relation_endpoints_are_not_deduplicated(self):
+        self.write("a.md", "One claim.\n\nOne claim.\n")
+        self.write("b.md", "A related claim.")
+        v = service.context(self.root)["architecture"]["documents"]
+        service.record_decisions(self.root, [decision(unit(v, "a.md", 3), unit(v, "b.md", 1), "sync")])
+        self.assertFalse(self.plan("a.md")["changes"])
+
+    def test_rejects_non_document_output_inside_project_and_invalid_actions(self):
+        self.book()
+        self.write("tool.py", "pass\n")
+        for path in ("tool.py", "附件/图.png", "../unrelated.md", "missing.txt"):
+            with self.subTest(path=path), self.assertRaises(service.ServiceError):
+                self.plan(path)
+        with self.assertRaises(service.ServiceError):
+            self.plan(output_dir=str(self.root / "copy"))
+        with self.assertRaises(service.ServiceError):
+            self.plan(actions=["erase"])
+
+    def test_hardlinked_source_not_replaced(self):
+        src = self.book()
+        old = src.read_bytes()
+        os.link(src, src.parent / "linked.bin")
+        p = self.plan()
+        with self.assertRaisesRegex(service.ServiceError, "hard-linked"):
+            self.plan(apply_token=p["apply_token"])
+        self.assertEqual(src.read_bytes(), old)
+
+    def test_git_restore_is_sufficient_to_revert_the_document(self):
+        src = self.book()
+        self.commit()
+        old = src.read_bytes()
+        p = self.plan()
+        self.plan(apply_token=p["apply_token"])
+        self.assertNotEqual(src.read_bytes(), old)
+        git(self.root, "restore", "--", p["file"])
+        self.assertEqual(src.read_bytes(), old)
+        self.assertEqual(self.plan()["apply_token"], p["apply_token"])

@@ -30,6 +30,7 @@ def walk(root: Path) -> list[str]:
     out: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d not in SKIP_DIRS)
-        base = Path(dirpath).relative_to(root)
-        out.extend((base / f).as_posix() for f in filenames)
+        base = Path(dirpath).relative_to(root).as_posix()
+        prefix = "" if base == "." else base + "/"
+        out.extend(prefix + f for f in filenames)
     return sorted(out)

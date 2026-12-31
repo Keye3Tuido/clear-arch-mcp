@@ -11,10 +11,21 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from . import ports
+from cleararch.domain.changes import intersects
 from cleararch.domain.model import Violation
 
 BASELINE_PATH = Path(".cleararch") / "baseline.json"
 FORMAT = 1
+
+
+def touches(scope: set[str]):
+    """A finding belongs to a change if its origin or any evidence file is in scope."""
+    matches = intersects(scope)
+
+    def relevant(finding: Violation) -> bool:
+        return finding.file in scope or matches(finding.files)
+
+    return relevant
 
 
 def load(root: Path) -> set[str]:

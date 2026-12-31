@@ -155,10 +155,17 @@ components:
             self.assertIn(["left/a.cpp", "left/x.h"], data["architecture"]["file_cycles"])
 
     def test_ordinary_non_source_change_is_not_a_coverage_failure(self):
-        write(self.root, "README.md", "text")
+        write(self.root, "banner.svg", "<svg/>")
         data = service.check(self.root)
         self.assertTrue(data["architecture"]["coverage"]["complete"])
         self.assertEqual(data["warnings"], [])
+
+    def test_top_level_markdown_is_a_source_in_a_manual_layout(self):
+        write(self.root, "README.md", "text")
+        data = service.check(self.root)
+        self.assertEqual(data["files_checked"], 1)
+        self.assertEqual(data["architecture"]["documents"]["totals"]["file"], 1)
+        self.assertIn(("STR-04", "README.md"), [(v["rule"], v["file"]) for v in data["blocking"]])
 
     def test_changed_gitlink_is_checked_without_writing_child_state(self):
         with tempfile.TemporaryDirectory() as tmp:

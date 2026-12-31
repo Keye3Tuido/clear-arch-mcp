@@ -14,6 +14,24 @@ MAX_FILES_PER_COMMIT = 30
 _SUPPORT_DIRS = {"ci", "docs", "examples", "samples", "scripts", "tools"}
 
 
+def intersects(scope):
+    """Test each shared candidate group once per snapshot, even for thousands of callers."""
+    matched = {}
+
+    def includes(paths):
+        if not paths:
+            return False
+        if len(paths) < 12:
+            return not scope.isdisjoint(paths)
+        # Keep the tuple alive with the result. Hashing a long tuple also takes linear time.
+        ident = id(paths)
+        if ident not in matched:
+            matched[ident] = (paths, not scope.isdisjoint(paths))
+        return matched[ident][1]
+
+    return includes
+
+
 def production_components(cfg: Layout, graph: DependencyGraph) -> dict[str, Component]:
     """Use the same endpoints for fan-in, change rates and joint changes."""
     return {path: owner for path in graph.files
@@ -115,7 +133,7 @@ def dependency_paths(coupling: Coupling) -> dict[tuple[str, str], tuple[str, ...
     return paths
 
 
-def refactoring_evidence(coupling: Coupling) -> tuple[dict[str, set[str]], dict[str, Pair]]:
+def refactoring_evidence(coupling: Coupling, documents=frozenset()) -> tuple[dict[str, set[str]], dict[str, Pair]]:
     """An empty caller set denotes tooling-only fan-in. Independent co-changes still count."""
     callers: dict[str, set[str]] = {}
     owners = coupling.owners
@@ -124,7 +142,7 @@ def refactoring_evidence(coupling: Coupling) -> tuple[dict[str, set[str]], dict[
             if owners[src].name == owners[dst].name:
                 continue
             clients = callers.setdefault(owners[dst].name, set())
-            if not _tooling(src):
+            if src in documents or not _tooling(src):
                 clients.add(src)
 
     # Rank eligible pairs per endpoint. A stronger tooling pair must not mask
@@ -134,7 +152,7 @@ def refactoring_evidence(coupling: Coupling) -> tuple[dict[str, set[str]], dict[
     for pair in coupling.cross:
         a, b, count, ratio = pair
         for name in (owners[a].name, owners[b].name):
-            if name in support_only and (_tooling(a) or _tooling(b)):
+            if name in support_only and any(p not in documents and _tooling(p) for p in (a, b)):
                 continue
             previous = links.get(name)
             if previous is None or (count, ratio) > previous[2:]:

@@ -22,7 +22,8 @@ def build_graph(root: Path, cfg: Config, files: list[str] | None) -> tuple[Graph
 
 def inspect_layout(root: Path, cfg: Config, dirty: set[str] | None = None) -> list[Violation]:
     """Evaluate the proposed layout before saving a baseline or moving a boundary."""
-    graph, extra = build_graph(root, cfg, sorted(dirty) if dirty is not None else None)
+    only = sorted(dirty) if dirty is not None and not extraction.document_context(root, cfg) else None
+    graph, extra = build_graph(root, cfg, only)
     return rules.evaluate(cfg, graph, only_files=dirty, cycles=dirty is None, extra=extra)
 
 
@@ -35,7 +36,8 @@ def scoped(tree: Path, cfg: Config, graph: Graph, extra: list[Violation], only: 
            *, cycles: bool, today: _dt.date | None, use_baseline: bool, metrics: list[Violation]) -> dict:
     if only is not None:
         selected_set = set(only)
-        extra = [v for v in extra if v.file in selected_set]
+        touched = baseline.touches(selected_set)
+        extra = [v for v in extra if touched(v)]
     if metrics:
         extra = [*extra, *metrics]
     found = rules.evaluate(cfg, graph, only_files=only, cycles=cycles,

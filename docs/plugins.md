@@ -1,6 +1,6 @@
 # 语言插件设计
 
-`cleararch` 分为通用核心和语言插件两部分。核心不认识任何语言，只处理统一格式的依赖图。每种语言的插件负责把源码转成这种依赖图。
+语言插件负责从文件提取依赖、声明和可定位的事实。ClearArch 在合并后的项目图上解析跨语言引用，执行规则并组织复核。
 
 ## 遇到未支持的语言
 
@@ -46,7 +46,7 @@ cleararch/
 ├── infra/                     # frameworks：git、插件子进程、文件列表，实现 ports
 ├── integrations/              # frameworks：MCP 服务、安装、更新、客户端配置、git hook
 ├── plugins/
-│   └── languages/             # 各语言插件：c、cpp、python、java、javascript、typescript
+│   └── languages/             # c、cpp、python、java、javascript、typescript、swift、doclang
 ├── wiring.py、commands.py     # main：把 infra 接到 ports，把外层命令挂到 CLI
 └── __init__.py
 ```
@@ -80,6 +80,8 @@ checks: ./checks                # 可省略
 requires:                       # 用户自行安装，插件只调用不打包
   - { tool: clang, min: "15" }
 ```
+
+可选的 `exclude` 是文件模式列表。带 `/` 的模式匹配项目相对路径，其他模式只匹配文件名。例如 DocLang 用它排除自动生成的评估报告、CMake 和依赖清单。
 
 ## 3. 插件协议
 
@@ -154,6 +156,18 @@ extract 还可以输出两个可选字段：
 | `java` | `import`（含 `*` 和 `static`；`*` 只计入文件实际用到的类）、同包类引用、全限定名，按全项目的包名索引解析，不依赖目录布局 | `interface`、`abstract class` | CLS-02 `instanceof`（告警） |
 | `typescript` | `import`/`export from`/`require`/`import()`；`tsconfig.json` 的 `baseUrl` 和 `paths`；`.js` 说明符匹配同名 `.ts` | `interface`、`abstract class` | CLS-02 `instanceof`（告警） |
 | `javascript` | 同上，读 `jsconfig.json` | 无显式接口，A 值仅供参考 | CLS-02 `instanceof`（告警） |
+| `swift` | 模块导入，隐式跨文件类型引用需复核 | 依据插件返回的类型声明 | 见 Swift 插件 |
+| `doclang` | 文档单元、显式依赖、嵌入及经当前 Agent 确认的语义关系 | 缺少可测类型，A、D 不适用 | 合并后解析目标，报告 DOC-LINK |
+
+### 文档和代码如何关联
+
+DocLang 提取 `doc.file`、`doc.unit`、`doc.definition`、`doc.mention`、`doc.anchor` 和 `doc.link`。每条事实带项目相对路径和起始行。单元保存范围、类型、章节和摘要，正文仍在原文件中。
+
+代码插件可输出 `declaration` 事实。`detail.name` 是可见名称，比较参数时可附 `aspect`（`default` 或 `definition`）和字符串形式的 `value`。Python 插件只读取公共模块函数的默认参数和大写常量中的数字、布尔字面量，不执行表达式。类型仍从 `symbols` 读取，参数不纳入类型指标。
+
+核心在图合并后绑定目标，生成 `doc.candidate` 和已记录的 `doc.relation`。候选项只提供核对位置。语义判断的输入、失效条件与整理方法见 [DocLang 指南](doclang.md)。
+
+### 路径与插件选择
 
 解析路径时逐级核对真实文件名的大小写，所以在 macOS、Windows 这类大小写不敏感的文件系统上，`Order` 不会被误当成 `order.py`。C/C++ 的外部头文件名统一转为小写，include 路径中的 `\` 按 `/` 处理，`#if 0` 块被跳过。JS/TS 跟随 `tsconfig.json` 的相对 `extends`，字符串和成员调用（`obj.require(...)`）中的伪导入不计入。Java 还识别代码中的全限定类型引用（如 `new com.acme.db.Repo()`）。
 

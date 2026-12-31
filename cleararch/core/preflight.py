@@ -53,7 +53,7 @@ def can_depend(project_root: str | Path, src: str, targets: Iterable[str]) -> di
         try:
             target = resolved.get(t)
             res = _judge(root, cfg, src, t, target, today)
-            if test_src and not (target and target.candidates):
+            if test_src and not (target and (target.candidates or target.unverified)):
                 res = {k: v for k, v in res.items() if k in ("target", "resolved", "exists")}
                 res.update(allowed=True, reason="test code may depend on any production component or library")
             elif res.get("allowed"):
@@ -93,6 +93,9 @@ def _judge(root: Path, cfg: _config.Config, src: str, t: str, res: ports.Resolut
             return {"target": t, "allowed": False, "rule": v[0], "reason": v[1], "fix": v[2], **(extra or {})}
         return {"target": t, "allowed": True, **(extra or {})}
 
+    if res and res.unverified:
+        return {"target": t, "allowed": None, "reason": res.unverified,
+                "fix": "Check the destination, heading and project path before depending on it."}
     if res and res.candidates:
         return {"target": t, "allowed": False, "rule": None,
                 "reason": "ambiguous target: " + ", ".join(res.candidates),

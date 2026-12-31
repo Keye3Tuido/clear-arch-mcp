@@ -256,8 +256,9 @@ def report(root: Path, cfg: _config.Config, found: list, state: dict,
     unaccepted = [v for v in blocking if v.key not in accepted]
     suspicious = []
     if initial is not None and changed is not None:
+        touched = _baseline.touches(changed)
         for v in debt:
-            if v.key not in initial and ({v.file, *v.files} & changed):
+            if v.key not in initial and touched(v):
                 suspicious.append(v)
     by_rule: dict[str, int] = {}
     for v in blocking:

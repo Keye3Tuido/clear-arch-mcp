@@ -18,16 +18,31 @@ from cleararch.core.autoconfig import PROJECT_MARKERS
 from cleararch.core.ports import VcsError as GitError  # noqa: E402  (the port's error type)
 
 
+def _possible_repository(root: Path) -> bool:
+    """Avoid spawning Git for every inventory and history query in a standalone collection.
+
+    A worktree can have a .git file, a parent repository, or an explicit Git environment.
+    Check every time so initializing Git during a live MCP session takes effect immediately.
+    """
+    if os.environ.get("GIT_DIR") or os.environ.get("GIT_WORK_TREE"):
+        return True
+    return any((p / ".git").exists() or ((p / "HEAD").is_file() and (p / "objects").is_dir())
+               for p in (root, *root.parents))
+
+
 def _git(root: Path, *args: str) -> str:
+    if not _possible_repository(root):
+        raise GitError("not a git repository")
     try:
-        proc = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
+        proc = subprocess.run(["git", "-C", str(root), *args], capture_output=True,
                               timeout=30, check=False)
     except FileNotFoundError as e:
         raise GitError("git is not installed") from e
     if proc.returncode != 0:
-        msg = (proc.stderr.strip().splitlines() or [f"git {' '.join(args)} failed"])[0]
+        msg = (proc.stderr.decode("utf-8", "replace").strip().splitlines() or [f"git {' '.join(args)} failed"])[0]
         raise GitError(msg[:300])
-    return proc.stdout
+    # Text mode translates carriage returns, including ones inside NUL-delimited paths.
+    return proc.stdout.decode("utf-8", "surrogateescape")
 
 
 def _paths(out: str) -> list[str]:
@@ -50,7 +65,7 @@ def has_commits(root: Path) -> bool:
 
 
 def staged(root: Path) -> list[str]:
-    return _paths(_git(root, "diff", "--cached", "--relative", "--name-only", "-z", "--diff-filter=ACMR"))
+    return _paths(_git(root, "diff", "--cached", "--relative", "--name-only", "-z", "--no-renames", "--diff-filter=ACDMT"))
 
 
 def unstaged(root: Path) -> list[str]:
@@ -63,9 +78,10 @@ def changed(root: Path, base: str = "HEAD") -> list[str]:
     if base.startswith("-"):
         raise GitError(f"invalid base revision: {base!r}")
     if has_commits(root) or base != "HEAD":
-        tracked = _git(root, "diff", "--relative", "--name-only", "-z", "--diff-filter=ACMR", base, "--")
+        # Include both endpoints. A deletion can invalidate a reference in an untouched file.
+        tracked = _git(root, "diff", "--relative", "--name-only", "-z", "--no-renames", "--diff-filter=ACDMT", base, "--")
     else:
-        tracked = _git(root, "diff", "--cached", "--relative", "--name-only", "-z", "--diff-filter=ACMR")
+        tracked = _git(root, "diff", "--cached", "--relative", "--name-only", "-z", "--no-renames", "--diff-filter=ACDMT")
     untracked = _git(root, "ls-files", "--others", "--exclude-standard", "-z")
     return sorted(set(_paths(tracked)) | set(_paths(untracked)))
 
@@ -132,6 +148,8 @@ def is_project_root(root: Path) -> bool:
 
 def commits(root: Path, days: int) -> list[list[str]] | None:
     """Return [] for a quiet window and None when history cannot be established."""
+    if not _possible_repository(root):
+        return None
     try:
         proc = subprocess.run(["git", "-C", str(root), "log", f"--since={int(days)}.days",
                                "--no-merges", "--relative", "--name-only", "-z", "--format=%x00%H", "--", "."],

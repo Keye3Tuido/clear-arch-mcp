@@ -1,7 +1,9 @@
 """Find compact, project-relative pointers for a symbol or command lookup."""
 from __future__ import annotations
 
+import hashlib
 import re
+from collections import defaultdict
 from pathlib import Path
 
 from .ports import files, storage
@@ -128,3 +130,78 @@ def locate(root: Path, query: str) -> list[str]:
                     result.append(pointer)
                     remaining -= len(pointer) + 1
     return result
+
+
+_PROSE_MARKUP = re.compile(r"`+[^`]*`+|<[^<>\n]+>|!?\[[^\[\]\n]*\](?:\([^\n()]*\)|\[[^\[\]\n]*\])?|\b\w+://\S+")
+
+
+def _definition_lookup(facts, focus, query):
+    """A selected definition supplies a search term, never authority over the other occurrences."""
+    if len(focus) != 1 or not (m := re.fullmatch(r":(\d{1,9})", query.strip())):
+        return None
+    path, number = next(iter(focus)), int(m[1])
+    term = next((f["detail"]["name"] for f in facts if f["kind"] == "doc.definition"
+                 and f["file"] == path and f["line"] == number), None)
+    if not term or not 2 <= len(term) <= 100:
+        return None
+    definitions = {(f["file"], f["line"]) for f in facts if f["kind"] == "doc.definition"
+                   and f["detail"]["name"].casefold() == term.casefold()}
+    # Latin identifiers must not match a substring of another identifier. Han text need not have spaces.
+    start = r"(?<![a-z0-9_])" if term[0].isascii() and term[0].isalnum() else ""
+    end = r"(?![a-z0-9_])" if term[-1].isascii() and term[-1].isalnum() else ""
+    return term, re.compile(start + re.escape(term) + end, re.I), definitions
+
+
+def document_matches(root: Path, facts: list[dict], focus: set[str], query: str, *, offset=0) -> dict:
+    """Look for unmarked text on demand. No prose index, implicit dependency or generated snippet."""
+    terms = [s.casefold() for s in query.split()[:8] if 0 < len(s) <= 128]
+    lookup = _definition_lookup(facts, focus, query)
+    if not terms or (not lookup and re.fullmatch(r":\d{1,9}", query.strip())):
+        return {}
+    files_by_name, units = {}, defaultdict(list)
+    for f in facts:
+        name = f["file"]
+        if not lookup and focus and name not in focus:
+            continue
+        if f["kind"] == "doc.file":
+            files_by_name[name] = f["detail"]["hash"]
+        elif f["kind"] == "doc.unit":
+            units[name].append((f["line"], f["detail"]))
+    matches, consumed, skipped, scanned, seen = [], 0, 0, 0, 0
+    more = False
+    for name, digest in files_by_name.items():
+        p = Path(name)
+        if (any(part.startswith(".") or part.lower() in _SKIP_PARTS or _PRIVATE_NAME.search(part.lower())
+                for part in p.parts) or consumed >= _SCAN_LIMIT or more):
+            skipped += 1
+            continue
+        raw = storage().source(root, p, min(_FILE_LIMIT, _SCAN_LIMIT - consumed))
+        consumed += len(raw)
+        if hashlib.sha256(raw).hexdigest() != digest:
+            skipped += 1
+            continue
+        scanned += 1
+        lines = raw.decode("utf-8-sig").splitlines()
+        for line, u in units[name]:
+            if u["type"] in {"metadata", "comment", "literal", "opaque", "mixed", "destination"}:
+                continue
+            if lookup:
+                _, pattern, definitions = lookup
+                hit = next((i for i in range(line - 1, u["end"]) if (name, i + 1) not in definitions
+                            and pattern.search(_PROSE_MARKUP.sub(" ", lines[i]))), None)
+            else:
+                hit = next((i for i in range(line - 1, u["end"])
+                            if any(t in lines[i].casefold() for t in terms)), None)
+            if hit is not None:
+                seen += 1
+                if seen <= offset:
+                    continue
+                if len(matches) == 12:
+                    more = True
+                    break
+                matches.append({"file": name, "line": line, "end": u["end"], "hash": u["hash"],
+                                "match_line": hit + 1, "type": u["type"]})
+    search = {"scanned": scanned, "skipped": skipped, "limited": bool(skipped or more), "more": more}
+    if lookup:
+        search.update(term=lookup[0], definitions=len(lookup[2]), kind="possible_usage")
+    return {"occurrences": matches, "search": search}

@@ -1,15 +1,21 @@
 # cleararch
 
-让 AI agent 写代码、改代码时遵守项目的分层架构。它检查源码依赖是否越层、是否有循环、是否引用了内层不该用的库，计算组件的稳定性和抽象度指标，并把问题连同文件、行号和修复建议交给 AI 或人。
+ClearArch 帮助 Agent 维护代码和知识文档的依赖关系。它检查分层、依赖环和禁止使用的库，计算组件指标，给出问题位置、影响范围和修复建议。
 
 - **不绑定 agent**：通过 `AGENTS.md`、本地 stdio MCP 服务和命令行三种通用方式接入，任何支持其中一种的 agent 都能用。
 - **只有一个强制点**：git pre-commit hook，人和任何 agent 提交时都会检查。
 - **先看依赖事实**：`context` 和 `check` 展示源码依赖、循环、未覆盖文件和子模块风险。即使把所有组件设成同一层，也能看到哪些依赖没有受到分层约束。
 - **区分新增和遗留问题**：每次检查都报告仍存在的问题，基线中的违规默认不阻断提交。
-- **语言插件化**：核心不认识任何语言，各语言通过子进程和 JSON 协议提供依赖图。
+- 语言插件通过子进程和 JSON 协议提供依赖、声明和文档事实。核心在项目内解析跨语言关系。
 - **核心零依赖**：只用 Python 3.10+ 标准库。MCP 服务是可选功能。
 
-> 当前版本：1.0.0，通过 GitHub Releases、PyPI 和 npm 发布。核心、CLI、pre-commit hook、MCP 服务以及 C、C++、Python、Java、JavaScript、TypeScript、Swift 七个内置语言插件已实现并有测试。Swift 目前检查模块导入、类型声明和部分代码指标，无法解析隐式跨文件类型引用。其他语言可按[插件协议](docs/plugins.md)自行编写。项目里没有 `arch.yml` 时，cleararch 在第一次被调用时自动扫描并生成，之后随源码目录自动维护，不需要手动执行任何命令。
+内置代码插件覆盖 C、C++、Python、Java、JavaScript、TypeScript 和 Swift。Swift 支持模块导入、类型声明和部分代码指标，隐式跨文件类型引用仍需核对。其他语言可按[插件协议](docs/plugins.md)扩展。
+
+### 维护知识文档
+
+本分支提供 [DocLang](docs/doclang.md)，适用于知识库、Wiki、参数说明和操作手册。直接编辑 Markdown 或纯文本，再让当前 Agent 查找定义、追踪依赖、核对冲突和预览局部整理。普通跳转、图片和附件保持原有用途。只有明确的依赖和经核实的语义关系参与依赖检查。
+
+试用 DocLang 时请从本分支源码启动 `python -m cleararch mcp`。以下发布包的安装说明适用于已发布版本。
 
 ## 安装
 
@@ -89,18 +95,19 @@ CI 中可用 `cleararch check --require-standard`，不达标即失败。
 
 ## MCP 服务
 
-| 工具 | 只读 | 作用 |
+| 工具 | 可能写入 | 作用 |
 |---|---|---|
-| `arch_context` | 是 | 同 `cleararch context` |
-| `arch_can_depend` | 是 | 同 `cleararch can-depend`，目标可以按源码里的写法传入（include、别名、相对路径、点分模块名） |
-| `arch_check` | 是 | 同 `cleararch check`，`blocking` 为空才算通过 |
-| `arch_metrics` | 是 | 同 `cleararch metrics`，不保存历史 |
-| `arch_rule` | 是 | 按编号或分组查规则 |
-| `arch_layout` | 否 | 修正推断出的组件分层或公开入口，标记测试目录，确认分层 |
-| `arch_record_decision` | 否 | 记录需要语义判断的规则的结论，写入 ADR |
-| `arch_request_exception` | 否 | 只写例外申请文件，人批准后才生效 |
+| `arch_context` | 项目配置 | 定位声明、调用方、文档单元及反向影响 |
+| `arch_can_depend` | 项目配置 | 批量预检拟引入的依赖 |
+| `arch_check` | 配置、指标、评估报告 | 检查指定范围，同时评估全项目 |
+| `arch_metrics` | 项目配置 | 查看组件指标 |
+| `arch_rule` | 无 | 按编号或分组查规则 |
+| `arch_layout` | 布局与登记记录 | 维护组件、公开入口和测试目录 |
+| `arch_record_decision` | 决策日志 | 记录复核结论和具体文档关系 |
+| `arch_request_exception` | 申请文件 | 提交例外申请，人工批准后生效 |
+| `arch_organize` | 配置，执行时写文档 | 预览局部整理，核对后更新原件或导出副本 |
 
-另有资源 `cleararch://rules`、`cleararch://rules/{编号}` 和提示 `arch_self_review`。每个工具都要求传入绝对路径 `project_root`，服务使用本地缓存，不收集使用数据。唯一的联网行为是启动时按 PyPI、npm、GitHub Releases 的顺序查询新版本，可用 `CLEARARCH_NO_UPDATE=1` 关闭。设计说明见 [docs/mcp.md](docs/mcp.md)。
+服务提供规则资源 `cleararch://rules`、`cleararch://rules/{编号}` 和提示 `arch_self_review`、`doclang`。操作项目时传入绝对路径 `project_root`。本地服务使用进程缓存，版本检查可用 `CLEARARCH_NO_UPDATE=1` 关闭。详见 [MCP 服务](docs/mcp.md)。
 
 ## 规则
 
@@ -121,7 +128,8 @@ CI 中可用 `cleararch check --require-standard`，不达标即失败。
 
 ## 文档
 
-- [docs/how-it-works.md](docs/how-it-works.md)：工作原理：什么时候生效、对什么项目、检查范围、用哪些检查评估、哪些规则不自动检查及原因
+- [DocLang 使用指南](docs/doclang.md) 涵盖知识文档的整理、依赖分析、变更复核与成本验证。
+- [docs/how-it-works.md](docs/how-it-works.md) 介绍项目发现、检查范围和规则评估依据。
 - [docs/workflow.md](docs/workflow.md)：AI 编码时的检查流程、pre-commit、CI 和接入步骤
 - [docs/mcp.md](docs/mcp.md)：MCP 服务设计
 - [docs/clients.md](docs/clients.md)：安装、客户端登记和自动更新
@@ -137,7 +145,7 @@ CI 中可用 `cleararch check --require-standard`，不达标即失败。
 python -m unittest discover -s tests -t .
 ```
 
-未安装 MCP SDK 时，MCP 相关测试会被跳过。修改 `docs/architecture-rules.md` 后，需要同步复制到 `cleararch/data/`，测试会检查两者是否一致。
+未安装 MCP SDK 时，MCP 相关测试会被跳过。修改 `docs/architecture-rules.md` 或 `docs/sources.md` 后，将对应文件同步到 `cleararch/data/`。测试会检查打包副本与文档是否一致。
 
 ## 来源与许可
 

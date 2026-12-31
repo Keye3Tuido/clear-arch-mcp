@@ -16,6 +16,9 @@ components:
   - { name: cleararch-integrations, layer: frameworks, path: cleararch/integrations }
   - { name: npm-bin, layer: main, path: npm/bin }
   - { name: scripts, layer: main, path: scripts }
+  - { name: cleararch-data, layer: entities, path: cleararch/data }
+  - { name: cleararch-templates, layer: adapters, path: cleararch/templates }
+  - { name: docs, layer: main, path: docs }
 forbidden:
   entities: [windows.h, sqlite3*, cocos2d*, qt*, sdl*, gl/*, vulkan/*, react*, vue, express, "@nestjs/*", typeorm, prisma, "@prisma/*", django*, flask*, fastapi*, sqlalchemy*, requests, java.sql.*, javax.*, jakarta.*, org.springframework*, android.*]
   usecases: [windows.h, sqlite3*, cocos2d*, qt*, sdl*, gl/*, vulkan/*, react*, vue, express, "@nestjs/*", typeorm, prisma, "@prisma/*", django*, flask*, fastapi*, sqlalchemy*, requests, java.sql.*, javax.*, jakarta.*, org.springframework*, android.*]

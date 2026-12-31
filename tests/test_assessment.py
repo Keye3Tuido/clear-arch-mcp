@@ -138,10 +138,12 @@ class AssessmentTest(unittest.TestCase):
         self.assertIn("| CLS-01 | semantic | pass |", first)
         service.check(root, scope="full")
         self.assertEqual(adr.read_text(), first)  # deterministic: no churn between checks
-        adr.write_text("older report")
+        # Preserve ClearArch's ownership marker while simulating a stale assessment.
+        older = first.replace("| CMP-01 | semantic | review |", "| CMP-01 | semantic | pass |")
+        adr.write_text(older)
         check = service.check(root, scope="full", refresh_adr=False)
         self.assertTrue(check["standard"]["assessment"]["adr_stale"])
-        self.assertEqual(adr.read_text(), "older report")
+        self.assertEqual(adr.read_text(), older)
         service.check(root, scope="full")
         self.assertEqual(adr.read_text(), first)
         service.record_decision(root, "CMP-01", "a.py serves one actor (ordering)", "single use case")

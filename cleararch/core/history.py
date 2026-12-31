@@ -9,6 +9,8 @@ import re
 import zlib
 from pathlib import Path
 
+from cleararch.domain.knowledge import validate_relation
+
 from . import ports
 
 HISTORY_DIR = Path(".cleararch") / "metrics"
@@ -52,7 +54,7 @@ def load(root: Path, version: str) -> dict[str, float | None]:
 # Publish the head last so a failed batch never becomes partially visible.
 PAGE_BYTES = 64 * 1024
 _DECISION_INDEX_CACHE: dict[Path, tuple[str, str, dict]] = {}
-_INDEX_FORMAT = 3  # Previous readers silently skipped malformed decisions.
+_INDEX_FORMAT = 7  # Include the rule and reviewer for idempotent document judgements.
 
 
 def _line(record: dict) -> bytes:
@@ -117,6 +119,21 @@ def _validate_decision(row: dict) -> None:
     files = row.get("files", {})
     if not isinstance(files, dict) or any(v is not None and not isinstance(v, str) for v in files.values()):
         raise ValueError("invalid decision files")
+    if "document_review" in row and (not isinstance(row["document_review"], str)
+                                     or not re.fullmatch("[0-9a-f]{64}", row["document_review"])):
+        raise ValueError("invalid document review signature")
+    relations = row.get("doc_relations", [])
+    retired = row.get("retire_doc_relations", [])
+    if (not isinstance(relations, list) or not isinstance(retired, list) or len(relations) + len(retired) > 64
+            or any(not isinstance(k, str) or not re.fullmatch("[0-9a-f]{64}", k) for k in retired)):
+        raise ValueError("invalid document relation list")
+    for relation in relations:
+        validate_relation(relation)
+    if retired or relations:
+        if not isinstance(row.get("reason"), str) or not row["reason"].strip():
+            raise ValueError("document relation decision needs a reason")
+        if len({*(r["key"] for r in relations), *retired}) != len(relations) + len(retired):
+            raise ValueError("duplicate document relation key")
 
 
 def newest(path: Path, head: bytes | None = None):
@@ -170,10 +187,31 @@ def newest(path: Path, head: bytes | None = None):
             raise ValueError("journal page checksum mismatch")
 
 
+def evidence_key(files: dict, document_review: str = "") -> str:
+    encoded = json.dumps([files, document_review], sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def relation_records(entry):
+    for relation in entry.get("doc_relations", []):
+        details = {k: entry[k] for k in ("rule", "decision", "reason", "by", "date") if entry.get(k)}
+        yield {**relation, **details}
+
+
 def add_evidence(index: dict, entries, *, appending: bool = False) -> None:
+    retired = set()
     for entry in entries:
         rule = entry.get("rule")
         files = entry.get("files")
+        for key in entry.get("retire_doc_relations", []):
+            if appending:
+                index.get("@doclang", {}).pop(key, None)
+            else:
+                retired.add(key)
+        for relation in relation_records(entry):
+            relations = index.setdefault("@doclang", {})
+            if appending or (relation["key"] not in relations and relation["key"] not in retired):
+                relations[relation["key"]] = relation
         # Rebuild reads newest first. Appends arrive in chronological order.
         # A later ordinary note also supersedes a prior risk review.
         if rule in ("CMP-02", "DEC-03") and entry.get("decision"):
@@ -181,8 +219,7 @@ def add_evidence(index: dict, entries, *, appending: bool = False) -> None:
             if appending or rule not in reviews:
                 reviews[rule] = {k: entry.get(k) for k in ("review_token", "decision", "reason", "date")}
         if isinstance(rule, str) and rule and entry.get("decision") and isinstance(files, dict) and files:
-            encoded = json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
-            key = hashlib.sha256(encoded).hexdigest()
+            key = evidence_key(files, entry.get("document_review", ""))
             index.setdefault(rule, {})[key] = files
 
 
@@ -207,6 +244,8 @@ def decision_index(path: Path, head: bytes, *, write: bool) -> dict:
                 isinstance(rows, dict) and all(isinstance(files, dict) for files in rows.values())
                 for rows in index.values()
             ):
+                for relation in index.get("@doclang", {}).values():
+                    validate_relation(relation)
                 _remember_index(cache, key, pages, index)
                 return index
     except (OSError, EOFError, ValueError, TypeError, KeyError, zlib.error):

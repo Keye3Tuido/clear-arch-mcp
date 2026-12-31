@@ -1,0 +1,187 @@
+"""Link document facts after all language adapters have supplied their declarations."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from cleararch.domain import documents, knowledge
+from cleararch.domain.model import Violation
+
+from . import doc_relations, navigation, ports
+from .graph import Dep, Graph
+
+
+def is_collection(root: Path) -> bool:
+    """A standalone notebook needs no build file. Never inventory an arbitrary ancestor."""
+    if root == Path.home() or root.parent == root:
+        return False
+    plugin = ports.plugins().discover(root=root).get("doclang")
+    if not plugin:
+        return False
+    pending = [root]
+    inspected = 0
+    for folder in pending:
+        try:
+            for item in folder.iterdir():
+                inspected += 1
+                if inspected > 4096:
+                    return False
+                if item.name.startswith(".") or item.is_symlink():
+                    continue
+                if item.is_file() and plugin.handles(item.relative_to(root).as_posix()):
+                    return True
+                if (len(pending) < 128 and item.is_dir() and item.name not in
+                        {"node_modules", "__pycache__", "venv", "build", "dist", "target", "vendor"}
+                        and item.resolve() == item and not (item / ".git").exists()):
+                    pending.append(item)
+        except (OSError, RuntimeError):
+            continue
+    return False
+
+
+def resolve(root, cfg, adapter, source, targets):
+    """Preflight wiki titles and anchors with the same path and ambiguity rules as extraction."""
+    paths = ports.inventory(root)
+    # A plain link needs the inventory only. Never reinterpret a missing file as a library.
+    facts = []
+    if any(t.startswith(("[[", "![[")) or "#" in t for t in targets):
+        assigned = [p for p in paths if adapter.handles(p) and not cfg.is_ignored(p)]
+        facts = ports.plugins().extract(adapter, root, assigned).facts
+    owners = ports.plugins().discover(root=root).values() if any("#" in t for t in targets) else ()
+    index = documents.Index(facts, paths, is_document=adapter.handles,
+                            is_source=lambda name: any(p.handles(name) for p in owners))
+    endpoints = doc_relations.Endpoints(root, Graph(files=index.paths), code_only=True)
+    results = {}
+    for t in targets:
+        wiki = t.startswith(("[[", "![["))
+        raw = t.removeprefix("!").removeprefix("[[").removesuffix("]]").split("|", 1)[0].strip() if wiki else t
+        d = {"raw": raw, "syntax": "wiki" if wiki else "inline", "role": "uses"}
+        bind_link(index, {"file": source, "detail": d}, endpoints)
+        if d["status"] == "ambiguous":
+            results[t] = ports.Resolution(candidates=tuple(d["candidates"]))
+        elif d["status"] == "resolved":
+            results[t] = ports.Resolution(file=d["target"])
+        else:
+            results[t] = ports.Resolution(unverified="DocLang " + d["status"])
+    return results
+
+
+def _valid_range(data, lines):
+    first = data["target_line"]
+    return 1 <= first <= data.get("target_end", first) <= lines
+
+
+def _previous_names(root, base, paths):
+    """Consult a small number of old headings only when a name lookup needs them."""
+    if len(paths) > 4 or sum(map(len, paths)) > 4096 or base.startswith("-"):
+        return None
+    try:
+        run = ports.vcs().run
+        listing = run(root, "--literal-pathspecs", "ls-tree", "-lz", base or "HEAD", "--", *sorted(paths))
+        names = set()
+        remaining = 1024 * 1024
+        for item in filter(None, listing.split("\0")):
+            meta, path = item.split("\t", 1)
+            mode, kind, oid, size = meta.split()
+            if kind != "blob" or mode == "120000" or int(size) > remaining:
+                return None
+            remaining -= int(size)
+            raw = run(root, "cat-file", "blob", oid).encode("utf-8", "surrogateescape")
+            previous = ports.plugins().document_preview(root, path, raw)
+            if previous.notes:
+                return None
+            names.update(documents.Index(previous.facts, ()).titles)
+        return names
+    except (ports.VcsError, ports.PluginError, OSError, ValueError):
+        return None
+
+
+def wiki_affected(root, graph, selected, base, notes):
+    """Expand only title-based callers whose former target may no longer be in the graph."""
+    callers, aliases = documents.wiki_callers(graph.facts, selected)
+    if aliases:
+        adapter = ports.plugins().discover(root=root).get("doclang")
+        paths = {p for p in selected if adapter and adapter.handles(p)}
+        if paths:
+            old = _previous_names(root, base, paths)
+            if old is None:
+                notes.append("DocLang could not narrow the prior Wiki titles within the history budget. "
+                             "Rechecked all callers that depend on name lookup.")
+            for title, sources in aliases.items():
+                if old is None or title in old:
+                    callers.update(sources)
+    return callers
+
+
+def bind_link(index, fact, endpoints):
+    """Use identical source ranges when checking a project and a proposed document edit."""
+    data = fact["detail"]
+    data.update(index.bind(fact["file"], data))
+    if (data.get("target_line") is not None and data["target"] in endpoints.files
+            and data["target"] not in index.docs):
+        _, lines = endpoints.code_digest(data["target"])
+        if not _valid_range(data, lines):
+            data["status"] = "missing-anchor"
+
+
+def link(root: Path, graph: Graph, inventory: list[str] | None = None, *, is_document=None) -> list[Violation]:
+    """Rebind even cached fragments. A moved target can break an unchanged source."""
+    facts = [f for f in graph.facts if f["kind"].startswith("doc.")]
+    if not facts:
+        return []
+    paths = inventory if inventory is not None else ports.inventory(root)
+    index = documents.Index(facts, paths, graph.symbols, graph.facts, is_document=is_document,
+                            is_source=graph.files.__contains__)
+    issues = []
+    edges = set()
+    endpoints = doc_relations.Endpoints(root, graph, code_only=True)
+    for f in facts:
+        data, src, line = f["detail"], f["file"], f["line"]
+        if f["kind"] == "doc.mention":
+            data.update(index.mentions(data))
+        if f["kind"] != "doc.link":
+            continue
+        bind_link(index, f, endpoints)
+        if issue := documents.problem(f):
+            issues.append(issue)
+        if data["status"] != "resolved" or data["role"] not in {"uses", "embed"}:
+            continue
+        dst = data["target"]
+        if dst in graph.files and src != dst:
+            edges.add(Dep(src, dst, line, "doc_" + data["role"]))
+    graph.deps.extend(sorted(edges, key=lambda d: (d.src, d.line, d.dst, d.kind)))
+    return issues
+
+
+def describe(root, graph, selected, lookup=None):
+    facts = [f for f in graph.facts if f["kind"].startswith("doc.")]
+    if not facts:
+        return {}
+    paths, query, offset = lookup or ([], "", 0)
+    focus = set(paths if lookup is not None else selected or ())
+    if paths:
+        prefixes = tuple(p.rstrip("/") + "/" for p in paths)
+        focus.update(p for p in graph.files if p.startswith(prefixes) or "." in paths)
+    result = knowledge.describe(facts, focus, query, context=lookup is not None, deps=graph.deps, offset=offset)
+    if query:
+        result.update(navigation.document_matches(root, facts, focus, query, offset=offset))
+        if result.get("search", {}).get("more"):
+            result["next_offset"] = offset + len(result["occurrences"])
+    if paths:
+        endpoints = doc_relations.Endpoints(root, graph)
+        code = []
+        for p in paths:
+            digest, count = endpoints.code_digest(p)
+            if digest:
+                code.append({"file": p, "hash": digest, "lines": count})
+                if len(code) == 12:
+                    break
+        if code:
+            result["code"] = code
+    return {"documents": result}
+
+
+def compare(graph):
+    facts = [f for f in graph.facts if f["kind"].startswith("doc.")]
+    if facts:
+        declarations = [f for f in graph.facts if f["kind"] == "declaration" and isinstance(f["detail"], dict)]
+        graph.facts.extend(knowledge.candidates(facts, declarations))

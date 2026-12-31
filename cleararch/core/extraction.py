@@ -7,7 +7,7 @@ from pathlib import Path
 
 from cleararch.domain.model import Violation
 
-from . import ports
+from . import doc_relations, documents, ports
 from .config import Config
 from .graph import Graph
 
@@ -32,7 +32,15 @@ def _project(root: Path) -> Path:
 
 def sources(root: Path) -> list[str]:
     available = ports.plugins().discover(root=_project(root)).values()
-    return [f for f in ports.files().list_files(root) if any(p.handles(f) for p in available)]
+    return [f for f in ports.inventory(root) if any(p.handles(f) for p in available)]
+
+
+def document_context(root: Path, cfg: Config) -> bool:
+    """A selected asset, code declaration or heading can change an untouched document."""
+    if cfg.languages and "doclang" not in cfg.languages:
+        return False
+    adapter = ports.plugins().discover(root=_project(root)).get("doclang")
+    return bool(adapter and any(adapter.handles(f) and not cfg.is_ignored(f) for f in ports.inventory(root)))
 
 
 def _selection(host: ports.PluginCatalog, root: Path, cfg: Config, files: list[str]):
@@ -58,8 +66,13 @@ def resolve(root: Path, cfg: Config, source: str, targets: list[str]) -> tuple[d
     if owner is None:
         return {}, []
     try:
+        if owner.name == "doclang":
+            return documents.resolve(root, cfg, owner, source, targets), []
         return host.resolve(owner, root, source, targets), []
     except ports.PluginError as exc:
+        if owner.name == "doclang":
+            return {t: ports.Resolution(unverified="DocLang could not verify the destination")
+                    for t in targets}, [str(exc)]
         return {}, [f"plugin {owner.name} could not resolve targets ({exc}); "
                     "they were judged as paths or library names"]
 
@@ -70,8 +83,11 @@ def settings(cfg: Config) -> dict:
             "components": [{"name": c.name, "layer": c.layer, "path": c.path} for c in cfg.components]}
 
 
-def _assign(host: ports.PluginCatalog, root: Path, cfg: Config, files: list[str] | None):
-    listed = ports.files().list_files(root) if files is None else [f for f in files if (root / f).is_file()]
+def _assign(host: ports.PluginCatalog, root: Path, cfg: Config, files: list[str] | None, *, inventory=None):
+    if files is None:
+        listed = inventory if inventory is not None else ports.inventory(root)
+    else:
+        listed = [f for f in files if (root / f).is_file()]
     plugins, parts = _selection(host, root, cfg, [f for f in listed if not cfg.is_ignored(f)])
     for plugin in plugins:
         yield plugin, parts[plugin.name]
@@ -103,29 +119,42 @@ def _verify_includes(graph: Graph, cfg: Config) -> Graph:
     return graph
 
 
-def build(root: Path, cfg: Config, files: list[str] | None) -> tuple[Graph, list[Violation]]:
+def _assemble(root: Path, cfg: Config, files: list[str] | None, policy: dict | None) -> tuple[Graph, list[Violation]]:
+    """Merge all declarations before resolving references, including in read-only layout previews."""
     host = ports.plugins()
-    policy = settings(cfg)
     graph = Graph()
     extra: list[Violation] = []
-    for plugin, assigned in _assign(host, root, cfg, files):
+    inventory = ports.inventory(root) if files is None else None
+    is_document = None
+    for plugin, assigned in _assign(host, root, cfg, files, inventory=inventory):
+        if plugin.name == "doclang":
+            is_document = plugin.handles
+        if not assigned and policy is None:
+            continue
         fragment = host.extract(plugin, root, assigned)
         graph.merge(fragment)
         for path in sorted(set(assigned) - fragment.files):
             graph.notes.append({"file": path, "line": 0,
                                 "message": f"plugin {plugin.name} omitted this file. Analysis may be incomplete."})
-        extra.extend(host.checks(plugin, root, assigned, policy))
+        if policy is not None:
+            extra.extend(host.checks(plugin, root, assigned, policy))
+    extra.extend(documents.link(root, graph, inventory, is_document=is_document))
     return _verify_includes(graph, cfg), extra
+
+
+def build(root: Path, cfg: Config, files: list[str] | None) -> tuple[Graph, list[Violation]]:
+    graph, extra = _assemble(root, cfg, files, settings(cfg))
+    if files is None and any(f["kind"] == "doc.file" for f in graph.facts):
+        # A staged document dependency must be justified by the staged decision journal.
+        doc_relations.restore(root, graph)
+        documents.compare(graph)
+    return graph, extra
 
 
 def dependencies(root: Path, cfg: Config, files: list[str]) -> Graph:
     """Extract facts without running optional policy checks or writing project state."""
-    host = ports.plugins()
-    graph = Graph()
-    for plugin, assigned in _assign(host, root, cfg, files):
-        if assigned:
-            graph.merge(host.extract(plugin, root, assigned))
-    return _verify_includes(graph, cfg)
+    graph, _ = _assemble(root, cfg, files, None)
+    return graph
 
 
 def disabled_owners(root: Path, cfg: Config, paths: set[str]) -> dict[str, list[str]]:
@@ -145,7 +174,7 @@ def unsupported(root: Path, selected: set[str] | None = None, *, paths: list[str
     host: ports.PluginCatalog = ports.plugins()
     available = host.discover(root=_project(root)).values()
     groups = {}
-    for path in ports.files().list_files(root) if paths is None else paths:
+    for path in ports.inventory(root) if paths is None else paths:
         language = host.source_language(root, path)
         if not language or any(p.handles(path) for p in available):
             continue

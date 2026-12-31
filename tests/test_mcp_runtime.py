@@ -131,6 +131,8 @@ class RuntimeTests(unittest.TestCase):
                     self.assertIn("automatically restarted on 9.0.0", switched)
                     self.assertIn("NEW-WORKER", switched)
                     self.assertIn("NEW-WORKER", await rule())
-                    self.assertEqual(len((await client.list_tools()).tools), 8)
+                    tools = (await client.list_tools()).tools
+                    self.assertEqual(len(tools), 9)
+                    self.assertIn("arch_organize", {t.name for t in tools})
 
             asyncio.run(asyncio.wait_for(exercise(), 30))

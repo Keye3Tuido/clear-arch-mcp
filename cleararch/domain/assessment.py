@@ -16,7 +16,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-from . import changes
+from . import changes, doc_review
 from .assessment_report import (
     ADR_BYTES as ADR_BYTES, ADR_DECISIONS as ADR_DECISIONS, ADR_WINDOW as ADR_WINDOW,
     adr as adr, overview as overview,
@@ -90,6 +90,7 @@ class _Ctx:
         self.i = i
         self.cfg = i.cfg
         self.comp = {f: i.cfg.component_of(f) for f in i.graph.files}
+        self.docs = {f["file"] for f in i.graph.facts if f["kind"] == "doc.file"}
         self.evidence: dict[str, Evidence] = {}
         self.coupling = changes.coupling(i.cfg, i.graph, i.co_change)
         self.paths = changes.dependency_paths(self.coupling)
@@ -187,7 +188,8 @@ def _dep05(ctx: _Ctx) -> dict:
 
 
 def _dep03(ctx: _Ctx) -> dict:
-    outward = len(ctx.found.get("DEP-01", []))
+    code = [v for v in ctx.found.get("DEP-01", []) if v.file not in ctx.docs and v.subject not in ctx.docs]
+    outward = len(code)
     inner_abs = [s for s in ctx.i.graph.symbols if s.abstract and ctx.inner(s.file)]
     implemented = {u.dst for u in ctx.i.graph.uses if u.kind == "extends" and u.dst and ctx.inner(u.dst)
                    and not ctx.inner(u.src)}
@@ -195,7 +197,7 @@ def _dep03(ctx: _Ctx) -> dict:
          "inner_abstractions_implemented_outside": len({s.file for s in inner_abs} & implemented)}
     if outward:
         return ctx.rule("DEP-03", "auto", "fail", f"{outward} outward dependencies are not inverted through interfaces",
-                        [f"{v.file}:{v.line} -> {v.subject}" for v in ctx.found["DEP-01"]], metrics=m)
+                        [f"{v.file}:{v.line} -> {v.subject}" for v in code], metrics=m)
     return ctx.rule("DEP-03", "auto", "pass", "no outward dependency; control flow outward goes through inner interfaces",
                     metrics=m)
 
@@ -205,7 +207,7 @@ def _dep06(ctx: _Ctx) -> dict:
     files: set[str] = set()
     total = 0
     for d in ctx.i.graph.deps:
-        if not ctx.inner(d.src) or not ctx.in_scope(d.src):
+        if d.src in ctx.docs or d.dst in ctx.docs or not ctx.inner(d.src) or not ctx.in_scope(d.src):
             continue
         a, b = ctx.comp_name(d.src), ctx.comp_name(d.dst)
         if not b or a == b:
@@ -408,7 +410,7 @@ def _met07(ctx: _Ctx) -> dict:
 # ---------------------------------------------------------------- class rules
 
 def _cls01(ctx: _Ctx) -> dict:
-    mods = sorted(f for f in ctx.i.modified if f in ctx.i.graph.files and ctx.inner(f))
+    mods = sorted(f for f in ctx.i.modified if f not in ctx.docs and f in ctx.i.graph.files and ctx.inner(f))
     if not mods:
         return ctx.rule("CLS-01", "semantic", "pass", "no existing inner-layer file was modified in scope")
     return ctx.rule("CLS-01", "semantic", "review", f"{len(mods)} existing inner-layer files were modified", mods,
@@ -575,7 +577,8 @@ def _tests(ctx: _Ctx):
     graph = ctx.i.test_graph
     if graph is None:
         return frozenset(), ()
-    return graph.files, [d for d in graph.deps if d.dst in ctx.coupling.owners]
+    code = graph.files.difference(ctx.docs)
+    return code, [d for d in graph.deps if d.src in code and d.dst in ctx.coupling.owners and d.dst not in ctx.docs]
 
 
 def _tst02(ctx: _Ctx) -> dict:
@@ -620,7 +623,7 @@ def _tst03(ctx: _Ctx) -> dict:
 
 
 def _tst04(ctx: _Ctx) -> dict:
-    ev = sorted(f for f in ctx.i.graph.files if TEST_SUPPORT.search(f) and ctx.comp.get(f))
+    ev = sorted(f for f in ctx.i.graph.files if f not in ctx.docs and TEST_SUPPORT.search(f) and ctx.comp.get(f))
     if ev:
         return ctx.rule("TST-04", "auto", "fail", f"{len(ev)} test-support files are inside production components", ev)
     return ctx.rule("TST-04", "auto", "pass", "no test-support code inside production components")
@@ -637,7 +640,8 @@ def _tst05(ctx: _Ctx) -> dict:
         return ctx.rule("TST-05", "measure", "n/a", ctx.i.test_error)
     _, deps = _tests(ctx)
     tested = {ctx.comp_name(d.dst) for d in deps if ctx.comp_name(d.dst)}
-    inner = [c.name for c in ctx.cfg.components if c.layer in INNER]
+    doc_only = {ctx.comp_name(f) for f in ctx.docs} - {ctx.comp_name(f) for f in ctx.i.graph.files - ctx.docs}
+    inner = [c.name for c in ctx.cfg.components if c.layer in INNER and c.name not in doc_only]
     untested = [c for c in inner if c not in tested]
     m = {"inner_components": inner, "without_tests": untested, "platform_ties_in_inner": len(platform)}
     status = "warn" if untested or platform else "info"
@@ -704,7 +708,7 @@ def _dec03(ctx: _Ctx) -> dict:
                "window_days": ctx.i.window_days, "history_available": ctx.i.history_available}
     if not ctx.i.history_available:
         return ctx.rule("DEC-03", "measure", "info", "change history unavailable", metrics=m)
-    callers, links = changes.refactoring_evidence(ctx.coupling)
+    callers, links = changes.refactoring_evidence(ctx.coupling, ctx.docs)
     pain = {v.component for v in ctx.found.get("MET-05", [])}
     ranked = []
     for name, count in rates.items():
@@ -828,6 +832,8 @@ def evaluate(i: Inputs) -> Evaluation:
         _emb04(c),
         _dec01(c), _dec02(c), _dec03(c), _dec04(c), _dec05(c), _dec06(c),
     ]
+    if c.docs:
+        doc_review.apply(c, out)
     return Evaluation(out, c.evidence, c.coupling)
 
 

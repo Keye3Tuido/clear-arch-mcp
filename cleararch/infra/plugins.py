@@ -13,6 +13,7 @@ import subprocess
 import sys
 from collections import OrderedDict
 from dataclasses import dataclass
+from functools import cached_property
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from threading import Lock
@@ -42,10 +43,21 @@ class Plugin:
     checks: tuple[str, ...] | None
     resolve: tuple[str, ...] | None = None
     priority: int = 0  # higher claims shared file patterns (such as *.h) first
+    exclude: tuple[str, ...] = ()
+
+    @cached_property
+    def _suffixes(self) -> tuple[str, ...]:
+        """Bundled patterns are simple suffixes. Custom globs keep fnmatch semantics."""
+        if all(p.startswith("*.") and not any(ch in p[1:] for ch in "*?[") for p in self.files):
+            return tuple(p[1:] for p in self.files)
+        return ()
 
     def handles(self, path: str) -> bool:
-        name = PurePosixPath(path).name
-        return any(fnmatch.fnmatchcase(name, pat) for pat in self.files)
+        name = path.rstrip("/").rsplit("/", 1)[-1]
+        matched = name.endswith(self._suffixes) if self._suffixes else any(
+            fnmatch.fnmatchcase(name, pat) for pat in self.files)
+        return matched and not any(
+            fnmatch.fnmatchcase(path if "/" in pat else name, pat) for pat in self.exclude)
 
     def detected_in(self, root: Path, files: list[str]) -> bool:
         return any(self.handles(f) for f in files) or any(any(root.glob(p)) for p in self.detect)
@@ -88,6 +100,9 @@ def load_plugin(directory: Path) -> Plugin:
     files = data.get("files") or []
     if not isinstance(files, list) or not files:
         raise PluginError(f"{manifest}: files must list at least one pattern")
+    exclude = data.get("exclude", [])
+    if not isinstance(exclude, list) or not all(isinstance(p, str) and p for p in exclude):
+        raise PluginError(f"{manifest}: exclude must list file or project path patterns")
     try:
         priority = int(data.get("priority", 0))
     except (TypeError, ValueError) as exc:
@@ -98,7 +113,7 @@ def load_plugin(directory: Path) -> Plugin:
         extract=_command(data.get("extract"), directory, "extract"),
         checks=_command(data["checks"], directory, "checks") if data.get("checks") else None,
         resolve=_command(data["resolve"], directory, "resolve") if data.get("resolve") else None,
-        priority=priority)
+        priority=priority, exclude=tuple(exclude))
 
 
 def discover(paths: list[Path] | None = None, *, root: Path | None = None) -> dict[str, Plugin]:
@@ -213,7 +228,10 @@ def parse_graph(root: Path, data: Any) -> Graph:
                                 int(s.get("line", 0) or 0)))
     for fct in data.get("facts", []):
         if isinstance(fct, dict) and fct.get("kind"):
-            g.facts.append({"file": _rel(root, fct.get("file"), "facts[].file"), "line": int(fct.get("line", 0)),
+            name = fct.get("file")
+            if not isinstance(name, str) or name not in g.files:
+                name = _rel(root, name, "facts[].file")
+            g.facts.append({"file": name, "line": int(fct.get("line", 0)),
                             "kind": str(fct["kind"]), "detail": fct.get("detail")})
     for u in data.get("uses", []):
         ext = u.get("external") or []
@@ -251,11 +269,11 @@ def parse_checks(root: Path, data: Any) -> list[Violation]:
 
 
 BUNDLED_PYTHON = BUNDLED / "python"
-PYTHON_CACHE_MAX_FILES = 8192
-PYTHON_CACHE_MAX_BYTES = 16 * 1024 * 1024
+FRAGMENT_CACHE_MAX_FILES = 8192
+FRAGMENT_CACHE_MAX_BYTES = 16 * 1024 * 1024
 
 
-class _PythonCache:
+class _FragmentCache:
     """Process-local LRU of encoded fragments, bounded by entries and payload bytes."""
 
     def __init__(self):
@@ -274,55 +292,82 @@ class _PythonCache:
         return {f: json.loads(entry) for f, entry in result.items()}
 
     def update(self, namespace: tuple, fragments: dict) -> None:
-        encoded = {f: json.dumps(entry, separators=(",", ":")).encode()
+        encoded = {f: json.dumps(entry, separators=(",", ":"), ensure_ascii=False).encode()
                    for f, entry in fragments.items()}
         with self._lock:
             for f, entry in encoded.items():
                 key = (*namespace, f)
                 self._size -= len(self._entries.pop(key, b""))
-                if len(entry) <= PYTHON_CACHE_MAX_BYTES:
+                if len(entry) <= FRAGMENT_CACHE_MAX_BYTES:
                     self._entries[key] = entry
                     self._size += len(entry)
-                while self._size > PYTHON_CACHE_MAX_BYTES or len(self._entries) > PYTHON_CACHE_MAX_FILES:
+                while self._size > FRAGMENT_CACHE_MAX_BYTES or len(self._entries) > FRAGMENT_CACHE_MAX_FILES:
                     _, evicted = self._entries.popitem(last=False)
                     self._size -= len(evicted)
 
 
-_PYTHON_CACHE = _PythonCache()
+_FRAGMENTS = _FragmentCache()
 
 
-def _python_cache_namespace(plugin: Plugin, root: str) -> tuple | None:
-    script = BUNDLED_PYTHON / "extract.py"
-    if plugin.directory != BUNDLED_PYTHON or plugin.extract != (sys.executable, "-I", str(script)):
+def _cache_namespace(plugin: Plugin, root: str) -> tuple | None:
+    # Only bundled extractors with a per-file invalidation protocol may skip parsing.
+    if plugin.name not in ("python", "doclang") or plugin.directory != BUNDLED / plugin.name:
+        return None
+    script = plugin.directory / "extract.py"
+    if plugin.extract != (sys.executable, "-I", str(script)):
         return None
     try:
-        sources = tuple(sha256(p.read_bytes()).digest() for p in (script, script.parent.parent / "_common.py"))
+        scripts = [*sorted(plugin.directory.glob("*.py")), BUNDLED / "_common.py"]
+        sources = tuple(sha256(p.read_bytes()).digest() for p in scripts)
         interpreter = Path(sys.executable).stat()
     except OSError:
         return None
     return root, plugin, sources, interpreter.st_mtime_ns, interpreter.st_ctime_ns
 
 
+def document_preview(root: Path, name: str, raw: bytes) -> Graph:
+    """Check the proposed document using the bundled parser without a worktree or cache write."""
+    plugin = discover(root=root).get("doclang")
+    if not plugin or not plugin.handles(name) or _cache_namespace(plugin, str(root)) is None:
+        raise PluginError("organizing requires the bundled DocLang plugin")
+    request = {"api": API_VERSION, "root": str(root), "files": [name], "doclang_preview": raw.decode("utf-8")}
+    return parse_graph(root, _run(plugin.extract, request, DEFAULT_TIMEOUT))
+
+
+def _unchanged_document(root: Path, name: str, entry: list) -> bool:
+    # A digest is required even when size and mtime are unchanged. Larger files and
+    # failed reads are always checked by the isolated extractor.
+    digest, size = entry[:2]
+    if not digest or not 0 < size <= 4 * 1024 * 1024:
+        return False
+    raw = storage.source(root, Path(name), size)
+    return len(raw) == size and sha256(raw).hexdigest() == digest
+
+
 def extract(plugin: Plugin, root: Path, files: list[str], timeout: int = DEFAULT_TIMEOUT) -> Graph:
     if not files:
         return Graph()
     request: dict = {"api": API_VERSION, "root": str(root.resolve()), "files": files}
-    namespace = _python_cache_namespace(plugin, request["root"])
+    namespace = _cache_namespace(plugin, request["root"])
     if namespace is None:
         return parse_graph(root, _run(plugin.extract, request, timeout))
 
-    cached = _PYTHON_CACHE.snapshot(namespace, files)
+    cached = _FRAGMENTS.snapshot(namespace, files)
     # Send just the signatures needed to decide which files need parsing.
-    request["python_cache"] = {f: entry[:2] for f, entry in cached.items()}
-    data = _run(plugin.extract, request, timeout)
-    if not isinstance(data, dict) or "python_cache_updates" not in data:
+    key = plugin.name + "_cache"
+    if plugin.name == "doclang":
+        # Only DocLang fragments are independent of all other files until graph merge.
+        request["files"] = [f for f in files if f not in cached or not _unchanged_document(root, f, cached[f])]
+    request[key] = {f: cached[f][:2] for f in request["files"] if f in cached}
+    data = _run(plugin.extract, request, timeout) if request["files"] else {key + "_updates": {}}
+    if not isinstance(data, dict) or key + "_updates" not in data:
         return parse_graph(root, data)
-    updates = data["python_cache_updates"]
+    updates = data[key + "_updates"]
     graph = Graph()
     for f in files:
         entry = updates[f] if f in updates else cached[f]
         graph.merge(parse_graph(root, {"api": API_VERSION, **entry[2]}))
-    _PYTHON_CACHE.update(namespace, updates)
+    _FRAGMENTS.update(namespace, updates)
     return graph
 
 

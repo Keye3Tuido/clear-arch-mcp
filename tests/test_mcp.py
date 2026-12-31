@@ -27,7 +27,7 @@ except ImportError:
     HAVE_MCP = False
 
 TOOLS = {"arch_context", "arch_can_depend", "arch_check", "arch_metrics", "arch_rule", "arch_request_exception",
-         "arch_layout", "arch_record_decision"}
+         "arch_layout", "arch_record_decision", "arch_organize"}
 
 
 class PackagedRulesTest(unittest.TestCase):
@@ -59,9 +59,11 @@ class PackagedRulesTest(unittest.TestCase):
                                     "cleararch/adapters/output.py", "cleararch/adapters/project_commands.py"})
 
     def test_packaged_copy_matches_docs(self):
-        self.assertEqual((REPO / "cleararch" / "data" / "architecture-rules.md").read_text(),
-                         (REPO / "docs" / "architecture-rules.md").read_text(),
-                         "run: cp docs/architecture-rules.md cleararch/data/")
+        for filename in ("architecture-rules.md", "sources.md"):
+            with self.subTest(filename=filename):
+                self.assertEqual((REPO / "cleararch" / "data" / filename).read_bytes(),
+                                 (REPO / "docs" / filename).read_bytes(),
+                                 f"copy docs/{filename} to cleararch/data/ with its local references")
 
     def test_rule_lookup(self):
         self.assertEqual(service.rule("dep-07")["rules"][0]["id"], "DEP-07")
@@ -177,7 +179,7 @@ class McpProtocolTest(ProjectCase):
             with self.subTest(tool=t.name):
                 self.assertTrue(t.output_schema, "every tool declares an output schema")
                 self.assertEqual(t.annotations.read_only_hint, t.name == "arch_rule")
-                self.assertFalse(t.annotations.destructive_hint)
+                self.assertEqual(t.annotations.destructive_hint, t.name == "arch_organize")
                 self.assertTrue(t.description)
 
     def test_facts_survive_compact_protocol_and_baseline(self):

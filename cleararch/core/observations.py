@@ -5,7 +5,7 @@ from pathlib import Path
 
 from cleararch.domain import rules
 
-from . import config, extraction, ports
+from . import config, documents, extraction, ports
 from .graph import Graph
 
 
@@ -68,7 +68,7 @@ def _profiles(cfg: config.Config, graph: Graph, focus: set[str], edges: list[dic
 
 
 def inspect(root: Path, cfg: config.Config, graph: Graph, sources: list[str],
-            selected: set[str] | None) -> dict:
+            selected: set[str] | None, *, lookup=None) -> dict:
     known = set(sources)
     focus = known if selected is None else known.intersection(selected)
     excluded = {f for f in known if cfg.is_ignored(f)}
@@ -102,12 +102,12 @@ def inspect(root: Path, cfg: config.Config, graph: Graph, sources: list[str],
                 "recognized": len(focus), "skipped": skipped, "excluded_total": len(excluded),
                 "source_total": len(known), "extracted_total": len(known & graph.files),
                 "diagnostics": list(dict.fromkeys(notes)), "complete": not incomplete}
-    return {**facts, "coverage": coverage}
+    return {**facts, "coverage": coverage, **documents.describe(root, graph, selected, lookup)}
 
 
 def observe(root: Path, cfg: config.Config, graph: Graph, sources: list[str],
-            selected: set[str] | None, repository: Path, scan_child, dirty=()) -> dict:
-    facts = inspect(root, cfg, graph, sources, selected)
+            selected: set[str] | None, repository: Path, scan_child, dirty=(), *, lookup=None) -> dict:
+    facts = inspect(root, cfg, graph, sources, selected, lookup=lookup)
     children = []
     # A files-only check may select just the parent caller while its implementation
     # changes in another checkout. Never substitute the worktree for an index scan.

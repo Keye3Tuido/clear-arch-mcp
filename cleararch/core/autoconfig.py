@@ -43,7 +43,7 @@ KEYWORDS = {
 }
 SKIP_ROOTS = {"third_party", "thirdparty", "3rdparty", "vendor",
               "vendors", "external", "externals", "deps", "dependencies", "node_modules", "build", "builds",
-              "dist", "out", "target", "bin", "obj", "generated", "gen", "docs", "doc", "examples", "example",
+              "dist", "out", "target", "bin", "obj", "generated", "gen", "examples", "example",
               "samples", "sample", "tools", "ref", "benchmarks", "bench"}
 PROJECT_MARKERS = ("Package.swift", "CMakeLists.txt", "package.json", "pyproject.toml", "setup.py", "setup.cfg", "pom.xml",
                    "build.gradle", "build.gradle.kts", "go.mod", "Cargo.toml", "Makefile", "meson.build")
@@ -284,7 +284,7 @@ def refresh(data: dict, files: list[str]) -> tuple[dict, list[str]]:
     names = {c.get("name") for c in kept}
     layers = list(data.get("layers") or [])
     for c in inferred:
-        if c["path"] == "." or covered(c["path"]):
+        if (c["path"] == "." and "." in paths) or covered(c["path"]):
             continue
         old = retired.pop(c["path"], None)
         how = ""

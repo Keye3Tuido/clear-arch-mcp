@@ -7,7 +7,7 @@ from cleararch.core import ports
 
 def configure() -> None:
     ports.DEFAULT = ports.Ports(repository=git, worktree=git, history=git, plugins=plugins,
-                                files=files, storage=storage)
+                                files=files, storage=storage, documents=storage)
 
 
 def configure_cli() -> None:

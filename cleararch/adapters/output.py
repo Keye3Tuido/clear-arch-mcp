@@ -63,6 +63,40 @@ def _architecture(data: dict) -> list[str]:
             lines.append(f"project rules: {policy['blocking_total']} blocking "
                          f"({policy['debt']} baseline), layout {state}")
         coverage = item["coverage"]
+        if docs := item.get("documents"):
+            n = docs["totals"]
+            lines.append(prefix + f"DocLang: {n.get('file', 0)} documents, {n.get('definition', 0)} definitions, "
+                         f"{n.get('link', 0)} references, {n.get('candidate', 0)} comparison candidates.")
+            for row in docs.get("units", [])[:8]:
+                lines.append(f"{row['file']}:{row['line']}-{row['end']} {row['type']} "
+                             f"{row['hash']} {row.get('title', '')}".rstrip())
+            for row in docs.get("code", []):
+                lines.append(f"{row['file']} ({row['lines']} lines) {row['hash']}")
+            if "lookup" in docs:
+                for row in docs.get("definitions", [])[:4]:
+                    lines.append(f"{row['file']}:{row['line']} {row['aspect']} {row['name']}"
+                                 + (f" = {row['value']}" if "value" in row else ""))
+                for row in docs.get("links", [])[:4]:
+                    lines.append(f"{row['file']}:{row['line']} {row['role']} {row['status']} "
+                                 f"{row.get('target') or row['raw']}")
+                if docs.get("search", {}).get("kind") == "possible_usage":
+                    lookup = docs["search"]
+                    lines.append(f"Possible uses of {lookup['term']} ({lookup['definitions']} definitions). "
+                                 "Read the matched units to verify scope and meaning.")
+            for row in docs.get("occurrences", [])[:6]:
+                lines.append(f"{row['file']}:{row['match_line']} text match in unit {row['line']} {row['hash']}")
+            for row in [*docs.get("relations", []), *docs.get("candidates", [])][:6]:
+                lines.append(f"{row['file']}:{row['line']} {row['status']} {row['role']} "
+                             f"{row['target']}:{row['target_line']} ({row['subject']})")
+            if impact := docs.get("impact"):
+                lines.append(f"DocLang impact: {impact['dependencies']} dependent files, "
+                             f"{impact['edges']} distinct references or review leads.")
+            if local := docs.get("unit_impact"):
+                lines.append(f"Selected unit: {local['local_units']} other local units, "
+                             f"{local['dependencies']} dependent files "
+                             f"including {local['documents']} documents.")
+            if docs.get("next_offset"):
+                lines.append(f"More DocLang results: repeat arch_context with doc_offset={docs['next_offset']}.")
         if coverage.get("adapter_question"):
             lines.append(prefix + coverage["adapter_question"])
         if coverage["excluded_total"]:
@@ -415,7 +449,8 @@ def bounded_report(data: dict, text: str) -> tuple[dict, str]:
             return {k: sample(v, f"{path}.{k}") for k, v in value.items()}
         if isinstance(value, list):
             limit = 3 if path.endswith((".evidence", ".diagnostics", ".cycle_edges", ".boundaries")) else 8
-            if path.endswith((".rules", ".submodules", ".paths", ".matches")):
+            if path.endswith((".rules", ".submodules", ".paths", ".matches")) or (
+                    ".documents." in path and not path.endswith("].candidates")):
                 limit = len(value)
             if len(value) > limit:
                 totals[path] = len(value)

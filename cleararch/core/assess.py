@@ -20,20 +20,26 @@ ADR_PATH = Path("docs") / "adr" / "architecture-assessment.md"
 DECISIONS = Path(".cleararch") / "decisions.jsonl"
 
 
+def document_reviews(rules):
+    return {r["id"]: r["doclang"]["signature"] for r in rules if r.get("doclang", {}).get("signature")}
+
+
 def _decision_summary(root: Path, journal_root: Path, evidence: dict, *, write: bool = True,
-                      reviews: dict | None = None) -> tuple[list, list]:
+                      reviews: dict | None = None, signatures: dict | None = None) -> tuple[list, list]:
     """Keep a small display window. Earlier decisions can still cover current evidence."""
     latest = {}
+    signatures = signatures or {}
     pending = {rid: risk_review.file_digests(root, files) for rid, files in evidence.items() if files}
     path = journal_root / DECISIONS
     head = history.journal_head(path)
     for index, d in enumerate(history.newest(path, head), 1):
         rid = d.get("rule")
         if isinstance(rid, str) and rid and d.get("decision") and rid not in latest:
-            latest[rid] = {k: v for k, v in d.items() if k != "files"}
+            latest[rid] = {k: v for k, v in d.items() if k not in ("files", "doc_relations", "retire_doc_relations")}
             # A decision may still be useful as history even when its evidence changed.
             latest[rid]["evidence_state"] = (
                 "evidence matches" if pending.get(rid) and pending[rid] == d.get("files")
+                and signatures.get(rid) == d.get("document_review")
                 else "historical")
         if index >= assessment.ADR_WINDOW or len(latest) == assessment.ADR_DECISIONS:
             break
@@ -42,8 +48,8 @@ def _decision_summary(root: Path, journal_root: Path, evidence: dict, *, write: 
         decisions = history.decision_index(path, head, write=write)
         if reviews is not None:
             reviews.update(decisions.get("@risk", {}))
-        settled = [rule for rule, files in pending.items() if any(
-            files == saved for saved in decisions.get(rule, {}).values())]
+        settled = [rule for rule, files in pending.items()
+                   if decisions.get(rule, {}).get(history.evidence_key(files, signatures.get(rule, ""))) == files]
     return list(latest.values()), sorted(settled)
 
 
@@ -56,14 +62,22 @@ def decision_entry(root: Path, rule: str, decision: str, reason: str, by: str, f
             "files": risk_review.file_digests(root, files)}
 
 
-def append_decisions(root: Path, entries: list[dict]) -> None:
+def append_decisions(root: Path, entries: list[dict]) -> bool:
     """Append all entries in one write, so a batch is recorded whole."""
     path = root / DECISIONS
-    previous = history.decision_index(path, history.journal_head(path), write=False)
+    head = history.journal_head(path)
+    previous = history.decision_index(path, head, write=False)
+    current = previous.get("@doclang", {})
+    if entries and all(e.get("doc_relations") and not e.get("retire_doc_relations") for e in entries):
+        # A retry on another day must not refresh the date of the original judgement.
+        if all({**current.get(r["key"], {}), "date": r["date"]} == r
+               for e in entries for r in history.relation_records(e)):
+            return False
     index = {rule: dict(rows) for rule, rows in previous.items()}
     head = history.append(path, entries)
     history.add_evidence(index, entries, appending=True)
     history.save_decision_index(path, head, index)
+    return True
 
 
 def _unchanged(root, evaluation: assessment.Evaluation, changed, cfg):
@@ -124,7 +138,7 @@ def run(root: Path, strict, graph: Graph, found: list, changed: set[str] | None,
     staged = repository != root
     touched = changed if changed is not None else set(dirty) & graph.files
     added = set(ports.vcs().added_files(repository, staged=staged)) if touched else set()
-    all_files = ports.files().list_files(root)
+    all_files = ports.inventory(root)
     links, targets = ports.files().build_links(root, all_files)
     inputs = assessment.Inputs(
         cfg=cfg, graph=graph, found=found, metrics=snapshot.table, summary=snapshot.summary,
@@ -147,6 +161,7 @@ def run(root: Path, strict, graph: Graph, found: list, changed: set[str] | None,
     verification_errors: list[str] = []
     try:
         recent, settled = _decision_summary(root, repository, evidence, write=write or routine,
+                                            signatures=document_reviews(results),
                                             reviews=reviews if can_review else None)
     except (OSError, ValueError, RuntimeError) as exc:
         recent, settled = [], []
@@ -171,8 +186,15 @@ def run(root: Path, strict, graph: Graph, found: list, changed: set[str] | None,
     if write or (not routine and not staged and not verification_errors and path.is_file()):
         try:
             text = assessment.adr(results, root.name, recent, full_project=changed is None)
+            if path.resolve() != path or path.is_symlink():
+                raise ValueError("linked destination; keeping the existing file")
             old = ports.storage().text(path) if path.is_file() else None
             if write:
+                if old is not None and not (
+                    old.startswith("# ADR: architecture assessment of ")
+                    and "\n\nGenerated by cleararch." in old[:512]
+                ):
+                    raise ValueError("not a generated assessment; keeping the existing file")
                 if old != text:
                     history.atomic_write(path, text.encode())
                 adr_file = str(path)

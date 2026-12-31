@@ -4,6 +4,7 @@ A test or embedding application can override them for its own execution context.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,6 +52,13 @@ class Storage(Protocol):
     def config_lock(self, root: Path, wait: float) -> ContextManager: ...
 
 
+class DocumentStorage(Protocol):
+    def document_digest(self, root: Path, relative: Path) -> str: ...
+    def replace_document(self, root: Path, relative: Path, old: str, data: bytes) -> None: ...
+    def export_documents(self, root: Path, folder: Path, expected: dict[str, str],
+                         name: str, data: bytes) -> None: ...
+
+
 class LockTimeout(TimeoutError):
     """A concurrent configuration update did not finish in time."""
 
@@ -62,6 +70,7 @@ class Resolution:
     inferred: bool = False
     candidates: tuple[str, ...] = ()
     libraries: tuple[str, ...] = ()
+    unverified: str = ""
 
 
 class PluginCatalog(Protocol):
@@ -74,6 +83,7 @@ class PluginCatalog(Protocol):
 
 class PluginRunner(Protocol):
     def extract(self, plugin: Any, root: Path, files: list[str]) -> Graph: ...
+    def document_preview(self, root: Path, name: str, raw: bytes) -> Graph: ...
     def checks(self, plugin: Any, root: Path, files: list[str], config: dict) -> list[Violation]: ...
     def resolve(self, plugin: Any, root: Path, src: str, specs: list[str]) -> dict[str, Resolution]: ...
 
@@ -97,11 +107,33 @@ class Ports:
     plugins: Plugins
     files: Files
     storage: Storage
+    documents: DocumentStorage
 
 
 # Initialized once during package import. New threads always have a usable default.
 DEFAULT: Ports
 _OVERRIDE: ContextVar[Ports | None] = ContextVar("cleararch_ports", default=None)
+_INVENTORY: ContextVar[dict[Path, list[str]] | None] = ContextVar("cleararch_inventory", default=None)
+
+
+@contextmanager
+def file_snapshot():
+    """Share one directory listing across the graph, coverage, and metrics of a read pass."""
+    token = _INVENTORY.set({})
+    try:
+        yield
+    finally:
+        _INVENTORY.reset(token)
+
+
+def inventory(root: Path) -> list[str]:
+    """Callers treat this list as read-only. Never carry it into another check or edit."""
+    snapshot = _INVENTORY.get()
+    if snapshot is None:
+        return files().list_files(root)
+    if root not in snapshot:
+        snapshot[root] = files().list_files(root)
+    return snapshot[root]
 
 
 def configure(ports: Ports) -> Token:

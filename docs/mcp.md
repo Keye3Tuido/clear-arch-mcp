@@ -26,29 +26,34 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 
 ## 2. 设计原则
 
-1. **工具少而粗**：只提供 6 个工具。工具描述会占用 AI 的上下文，工具越多，AI 越容易选错。
-2. **只读为主**：除提交例外申请外，全部工具标注 `readOnlyHint: true`，客户端可以不弹审批。没有任何工具修改源码或 `arch.yml`。
+1. 服务提供九个工具。代码和文档共用上下文、预检、检查和复核入口。
+2. `arch_rule` 标注为只读。涉及项目的工具可初始化或维护配置。`arch_organize` 标注为可能改写文件，执行前须核对预览及操作授权。
 3. **无状态**：每次调用显式传入 `project_root`，服务不保存会话。新版 MCP 规范已去掉协议层会话，并把 roots 标为弃用，所以不依赖它们获取项目目录。
 4. **结构化输出**：每个工具声明 `outputSchema`，同时返回结构化结果和一段简短文字摘要，兼容只读文字的客户端。
 5. **资源都有工具入口**：规则文本也通过 resources 提供，但部分客户端不支持 resources 和 prompts，所以同样的内容都能用工具取到。
-6. **本地**：默认 stdio 传输，不收集使用数据。唯一的联网行为是启动时后台按 PyPI、npm、GitHub Releases 的顺序查询新版（见 [clients.md](clients.md)），可关闭。所有路径限制在 `project_root` 内，越界直接报错。
+6. 默认使用本地 stdio。版本检查可在[客户端配置](clients.md)中关闭。分析输入限于项目，导出时可明确指定项目外的全新目录。
 7. **可预测**：相同输入得到相同输出，违规按文件和行号排序。错误以 `isError` 结果返回，附带下一步该做什么。
 8. **复用分析结果**。默认按改动范围报告本次问题，同时做全项目严格评估。同一生产依赖图上的指标只计算一次。
 
 ## 3. 工具
 
-| 工具 | 只读 | 用途 |
+| 工具 | 只读标注 | 用途 |
 |---|---|---|
-| `arch_context` | 是 | 查询路径的层和组件归属，以及适用规则 |
-| `arch_can_depend` | 是 | 写依赖前批量预检 |
-| `arch_check` | 是 | 检查改动或全量，同时报告遗留问题 |
-| `arch_metrics` | 是 | 组件 I、A、D 和区域判断 |
+| `arch_context` | 否 | 查询组件、规则、符号和文档单元 |
+| `arch_can_depend` | 否 | 写依赖前批量预检 |
+| `arch_check` | 否 | 检查改动或全量，同时报告遗留问题 |
+| `arch_metrics` | 否 | 组件 I、A、D 和区域判断 |
 | `arch_rule` | 是 | 按编号查规则全文和修复建议 |
 | `arch_layout` | 否 | 修正组件的层或公开入口，标记测试代码，确认分层 |
-| `arch_record_decision` | 否 | 记录复核结论，写入 ADR |
+| `arch_record_decision` | 否 | 将复核结论、文档关系写入项目决策日志 |
 | `arch_request_exception` | 否（只写申请文件） | 提交例外申请，等人确认 |
+| `arch_organize` | 否 | 预览或执行单份知识文档的局部整理 |
 
 ### 3.1 `arch_context`
+
+项目含文档时，`architecture.documents` 提供定义、提及、已解析引用、待核对候选及反向影响。用 `paths` 选择文件或目录。`query` 可以是普通词句，或用 `:42` 定位包含第 42 行的单元。返回的 `units[].hash` 和指定代码路径的 `code[].hash` 可用于记录语义关系。用法见 [DocLang 指南](doclang.md)。
+
+查询单份文档的具体行时，`unit_impact` 追踪相关单元和使用方，`impact` 保留整文件范围。将 `architecture.documents.next_offset` 作为 `doc_offset` 传回相同查询，可逐页获取文档结果。
 
 输入：
 
@@ -80,7 +85,8 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 
 - `file_cycles` 是源码文件的强连通分组，`cycle_edges` 给出组内引用位置。分组按文件名排列，列表顺序不代表调用顺序。插件推断的头文件路径保留 `inferred_include` 标记。
 - `component_edges` 每个方向给出一条引用证据，`component_cycles` 包含跨层的环。两者使用组件边界，不根据层级过滤。若全部跨组件依赖都落在同一层，`single_layer` 列出该层。此时层级顺序无法限制这些依赖，工具不会据此猜测哪个组件应当属于内层。
-- `coverage.recognized` 为本次范围内有插件能识别的源码数。对照 `files_checked` 和 `coverage.skipped` 查看未进入项目规则检查的文件。跳过的源码会产生非阻断的 `COVERAGE` 告警。自动配置按目录名排除的改动源码也会执行规则。`coverage.included` 记录这些文件，`coverage.unowned` 列出其中没有所属组件的生产源码，触发 STR-04。仅修改文档时无需检查源码。没有插件支持的语言不在分母中。
+- `coverage.recognized` 统计本次范围内插件能识别的文件，包括知识文档。对照 `files_checked` 和 `coverage.skipped` 查看覆盖缺口。跳过的源码会产生 `COVERAGE` 告警。`coverage.included` 记录从自动排除项中纳入检查的改动，`coverage.unowned` 列出没有所属组件的生产源码，触发 STR-04。没有插件支持的语言不在分母中。
+- 项目含文档时，完整评估中每项 `standard.assessment.rules[].doclang` 都说明该规则的适用依据。`DOC-LINK` 单独报告缺失、失效或歧义的目标。被引用文件、锚点或附件变化时，也会报告未修改文档中的相关问题。
 - `coverage.unsupported` 按语言提供项目文件数量、例子和本次范围内的路径。非空时，按 `coverage.adapter_question` 向用户询问是否制作适配器，同一任务合并询问。不等待回复，不影响开发和已有检查。用户未回复即不制作。只有未支持的源码时，MCP 正常返回，`passed` 和预检的 `allowed` 为 `null`，表示未检查。CLI 对此提示返回 0。
 - `coverage.complete` 标记本次范围是否存在已知缺口。`boundaries` 列出端点被排除、缺少组件或不在提取结果中的实际引用。`diagnostics` 保留插件诊断。静态依赖图无法证明运行时动态调用完整。
 - `policy.blocking_total` 和 `policy.debt` 分别为项目严格规则的阻断数和其中的基线条数。上下文只预览规则，不执行全部历史评估。检查时另看 `standard.meets_standard` 和 `standard.findings`。新增事实提示不改变 `passed` 和基线。
@@ -123,7 +129,7 @@ CMP-02 和 DEC-03 同时报告共同变更次数和当前生产依赖路径。�
 
 MET-05 结合窗口内变更和本次改动判断，无法读取历史时明确标记不确定性，`stable_exempt` 可豁免。DEC-03 对至少 3 次提交并且落入痛苦区、有至少 3 个其他组件的非工具类生产文件依赖或存在跨组件频繁共同变更的组件提示重构，优先列出痛苦区，再按提交数乘以依赖文件数排序。每个候选列出提交次数和调用文件数，有跨组件共同变更时还列出最频繁的一对文件。数字是工程启发式阈值。评估在调用检查时触发。
 
-内置 Python 提取器在 MCP 进程内缓存最多 8192 个文件、16 MiB 编码数据。每次核对源内容与导入解析结果。决策索引保存在用户缓存目录的 `cleararch/decisions` 中，可以删除并自动重建。完整历史仍保留，查询需要核对归档文件元数据。
+内置 Python 和 DocLang 提取器共享进程内缓存，最多 8192 个文件、16 MiB 编码载荷。每次核对内容，文档引用会在当前项目清单上重新解析。决策索引保存在用户缓存目录的 `cleararch/decisions` 中，按日志重建。完整历史保留在项目中，查询时核对归档元数据。
 
 MCP 日常检查（`changed` 和 `files`）默认不改写 ADR。要保持此前的每次刷新行为，请传 `refresh_adr: true`。全量检查和 `full_assessment: true` 默认刷新，`refresh_adr: false` 可关闭。暂存区快照不写 ADR。CLI 保留原有刷新行为。
 
@@ -148,7 +154,7 @@ MCP 和 CLI JSON 的 `guidance` 对象按结果提供处理指引，MCP 文本�
 
 ### 3.4 `arch_metrics`
 
-输入 `project_root`、可选的 `components` 和 `compare_to`（已保存的版本号）。保存指标历史只能用 CLI 的 `cleararch metrics --save <版本>`，MCP 工具保持只读。输出每个组件的 Fan-in、Fan-out、I、Nc、Na、A、D、是否落在痛苦区或无用区，以及与上一版的 D 差值（MET 系列规则）。
+输入 `project_root`、可选的 `components` 和 `compare_to`（已保存的版本号）。用 CLI 的 `cleararch metrics --save <版本>` 保存指定版本。输出组件的 Fan-in、Fan-out、I、Nc、Na、A、D、区域判断及 D 差值。缺少类型声明的文档组件没有可测的 A 和 D。
 
 ### 3.5 `arch_rule`
 
@@ -170,7 +176,9 @@ C/C++ 优先按项目根目录或 `build/` 中的 `compile_commands.json` 解析
 
 复核 `scope=full` 的所有证据后，传 `full_project=true` 直接绑定全量证据。默认优先绑定本次改动，缺失的规则再查全量。
 
-输入 `decisions`（每项为 `rule`、`decision`、可选的 `reason`），也可以只传一条 `rule` 和 `decision`。全部校验通过后一次写入 `.cleararch/decisions.jsonl`，有一条不合法就都不写。每条结论绑定该规则证据文件的当前摘要，证据文件改动后才重新要求复核。返回 `recorded`（第一条）和 `recorded_all`。
+输入 `decisions`（每项为 `rule`、`decision`、可选的 `reason`），也可以只传一条 `rule` 和 `decision`。全部校验通过后一次写入 `.cleararch/decisions.jsonl`。普通复核绑定整条规则的证据文件及当前文档线索。返回 `recorded`（第一条）和 `recorded_all`。
+
+文档判断在一项决定中附 `doc_relations` 或 `retire_doc_relations`，合计最多 64 条，必须填写 `reason`。这类决定只覆盖指定关系。该规则下的其他证据仍需复核。历史风险凭据必须单独提交。
 
 **历史风险需要单独复核。** CMP-02 和 DEC-03 超过阈值时，先逐项向用户报告。严格检查通过且分析完整、没有实际违规时，规则可能附带 `review_token`。逐对核对变更原因、依赖方向和共享协议，验证修复后，才可在 `decisions` 的对应条目中原样传回该值，并填写结论和 `reason` 中的验证依据。存在未解决风险时保留告警。普通备注、缺少验证依据或旧的凭据均不能关闭告警。
 
@@ -184,12 +192,20 @@ C/C++ 优先按项目根目录或 `build/` 中的 `compile_commands.json` 解析
 
 输入规则编号、路径、原因和建议的到期日期。服务把申请写入 `.cleararch/requests/<编号>.yml`，不修改 `arch.yml`。人用 `cleararch exception list` 查看，用 `cleararch exception approve <编号> --owner <姓名>` 或 `reject` 处理。批准时先校验加入例外后的 `arch.yml`，校验不通过则不做任何修改（规则文档第 13 节）。审批命令只在 CLI 中提供，不通过 MCP 暴露。这个工具标注 `readOnlyHint: false`、`destructiveHint: false`，客户端可按自身策略要求审批。
 
+### 3.9 `arch_organize`
+
+传 `project_root` 和相对路径 `path` 取得预览。默认动作包括相邻段落去重和术语加链。可用 `start_line`、`end_line` 限定行，或用 `output_dir` 指定全新导出目录。核对原文、`changes` 与 `resources` 后，在授权范围内用相同参数附上 `apply_token` 执行。令牌失效时重新预览。具体动作、章节顺序和保护边界见 [DocLang](doclang.md)。
+
+文档或附件迁移后，单独使用 `actions=["repair"]`。`moves` 指定核实过的新旧路径映射，只处理本页内能定位且原目标已缺失的链接。
+
 ## 4. 资源与提示
 
 | URI | 内容 |
 |---|---|
 | `cleararch://rules` | 规则文档全文 |
 | `cleararch://rules/{id}` | 单条规则，内容同 `arch_rule` |
+
+`doclang` 提示让当前 Agent 先核实信息范围和阅读顺序，再判断关系、预览和复检。可选的 `instructions` 用于补充本次整理约束。客户端不支持提示时，可直接向 Agent 描述任务并调用相同工具。
 
 提示 `arch_self_review`：给出交付前自查的五个问题，并附上 `arch_check` 返回的相关规则。不支持 prompts 的客户端从 `arch_check` 的 `self_review` 字段拿到同样内容。
 

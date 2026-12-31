@@ -110,10 +110,35 @@ def _annotation_names(node) -> list[str]:
     return names
 
 
+def _public_names(f, tree):
+    """Supply interface names and literal numeric defaults, never evaluate values or export strings."""
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith("_"):
+            yield {"file": f, "line": node.lineno, "kind": "declaration", "detail": {"name": node.name}}
+            args = node.args
+            positional = [*args.posonlyargs, *args.args]
+            defaults = list(zip(reversed(positional), reversed(args.defaults)))
+            defaults.extend(zip(args.kwonlyargs, args.kw_defaults))
+            for arg, value in defaults:
+                if value is not None:
+                    detail = {"name": node.name + "." + arg.arg, "aspect": "default"}
+                    if isinstance(value, ast.Constant) and type(value.value) in (int, float, bool):
+                        detail["value"] = str(value.value).lower()
+                    yield {"file": f, "line": arg.lineno, "kind": "declaration", "detail": detail}
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if isinstance(target, ast.Name) and target.id.isupper() and not target.id.startswith("_"):
+                    detail = {"name": target.id, "aspect": "definition"}
+                    if isinstance(node.value, ast.Constant) and type(node.value.value) in (int, float, bool):
+                        detail["value"] = str(node.value.value).lower()
+                    yield {"file": f, "line": target.lineno, "kind": "declaration", "detail": detail}
+
+
 def _facts(f: str, tree, text: str) -> list[dict]:
     """Signatures of public functions (DEP-07), module-level mutable state (CLS-04),
     branch count and SQL text (BND-01, BND-03, BND-04)."""
-    out = []
+    out = list(_public_names(f, tree))
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith("_"):
             types = []

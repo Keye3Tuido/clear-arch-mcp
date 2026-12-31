@@ -47,7 +47,9 @@ def evaluate(cfg: RulePolicy, graph: RuleGraph, *, only_files: Iterable[str] | N
                 component=c.name))
 
     for d in graph.deps:
-        if (scope is not None and d.src not in scope) or cfg.is_ignored(d.src) or cfg.is_test(d.src):
+        # A newly resolvable destination can activate an unchanged document dependency.
+        incoming = scope is not None and d.dst in scope and d.kind in {"doc_uses", "doc_embed", "doc_semantic"}
+        if (scope is not None and d.src not in scope and not incoming) or cfg.is_ignored(d.src) or cfg.is_test(d.src):
             continue  # test code is the outermost layer: it may depend on anything
         v = dependency_violation(cfg, d.src, d.dst)
         if v:
@@ -276,7 +278,7 @@ def cycle_violations(cfg: LayerPolicy, graph: DependencyGraph, touched: set[str]
         if a.name != b.name:
             pair_edges.setdefault((a.name, b.name), []).append((d.src, d.dst, d.line))
         else:
-            da, db = d.src.rsplit("/", 1)[0], d.dst.rsplit("/", 1)[0]
+            da, db = d.src.rpartition("/")[0], d.dst.rpartition("/")[0]
             if da != db:
                 dir_pairs.setdefault((da, db), []).append((d.src, d.dst, d.line))
 

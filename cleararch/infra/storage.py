@@ -1,7 +1,9 @@
 """Filesystem implementation for project state, evidence and bounded source reads."""
 from __future__ import annotations
 
+import hashlib
 import os
+import shutil
 import stat
 import sys
 import tempfile
@@ -68,6 +70,65 @@ def source(root: Path, relative: Path, limit: int) -> bytes:
             return stream.read(limit + 1)
     except OSError:
         return b""
+
+
+def _document_path(root: Path, relative: Path) -> Path:
+    if relative.is_absolute() or relative.drive or not relative.parts or ".." in relative.parts:
+        raise ValueError("expected a relative project path")
+    path = root / relative
+    if path.resolve(strict=True) != path or not stat.S_ISREG(path.lstat().st_mode):
+        raise ValueError(f"not a regular project file: {relative}")
+    return path
+
+
+def document_digest(root: Path, relative: Path) -> str:
+    digest = hashlib.sha256()
+    with _document_path(root, relative).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(256 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def replace_document(root: Path, relative: Path, old: str, data: bytes) -> None:
+    """Prepare in the same directory. Refuse stale plans and changes to shared file identities."""
+    path = _document_path(root, relative)
+    stat_before = path.stat()
+    if stat_before.st_nlink != 1 or not stat_before.st_mode & stat.S_IWUSR:
+        raise ValueError("read-only or hard-linked document; use a fresh output directory")
+    fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        shutil.copymode(path, tmp)
+        if document_digest(root, relative) != old or not os.path.samestat(stat_before, path.stat()):
+            raise ValueError("document changed during review; preview again")
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def export_documents(root: Path, folder: Path, expected: dict[str, str], name: str, data: bytes) -> None:
+    """Publish a complete directory only after verifying every reachable resource by content."""
+    with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:
+        stage = Path(tmp).resolve() / "collection"
+        for path, digest in expected.items():
+            relative = Path(path)
+            src = _document_path(root, relative)
+            dst = stage / relative
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if path == name:
+                dst.write_bytes(data)
+                shutil.copymode(src, dst)
+                digest = hashlib.sha256(data).hexdigest()
+            else:
+                shutil.copyfile(src, dst)
+            if document_digest(stage, relative) != digest:
+                raise ValueError(f"resource changed during export: {path}")
+        if folder.exists() or folder.is_symlink() or document_digest(root, Path(name)) != expected[name]:
+            raise ValueError("output exists or source changed; preview again")
+        stage.rename(folder)
 
 
 class ConfigLock:

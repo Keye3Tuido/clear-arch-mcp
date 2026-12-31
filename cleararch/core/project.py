@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Iterable
 
-from . import ServiceError, autoconfig, configstore, extraction, history, ports
+from . import ServiceError, autoconfig, configstore, documents, extraction, history, ports
 from . import baseline as _baseline
 from . import compliance as _compliance
 from . import config as _config
@@ -149,7 +149,7 @@ def prepare(project_root: str | Path) -> tuple[Path, list[str]]:
     notes = ports.plugins().project_notes(root)
     path = root / _config.CONFIG_NAME
     if not path.is_file():
-        if not ports.repository().is_project_root(root):
+        if not ports.repository().is_project_root(root) and not documents.is_collection(root):
             # Do not recursively inventory an arbitrary parent (especially HOME).
             if root != Path.home() and root.parent != root:
                 try:
@@ -168,7 +168,7 @@ def prepare(project_root: str | Path) -> tuple[Path, list[str]]:
                 raise NoAdapter(root, groups)
             hint = (" Its code is in git submodules, which are separate projects; pass one as project_root: "
                     + ", ".join(subs)) if subs else ""
-            raise ServiceError(f"no source files to check under {root} (outside test, vendor, tool and docs "
+            raise ServiceError(f"no source files to check under {root} (outside test, vendor and tool "
                                f"folders), so no {_config.CONFIG_NAME} was created.{hint}"
                                + (" " + " ".join(notes) if notes else "")
                                + " " + extraction.adapter_question(extraction.unsupported(root)))
@@ -439,12 +439,14 @@ def rebaseline_safely(root: Path, initial: bool = False, since: str | None = Non
             dirty |= set(ports.files().list_files(root))
     if initial and dirty is not None and not ports.repository().has_commits(root):
         dirty = None  # no commit yet: nothing tells old problems from new ones
+    touched = _baseline.touches(dirty or set())
+
     def accept(v) -> bool:
         if v.key in before:
             return True
         if dirty is None:
             return initial
-        return not ({v.file, *v.files} & dirty)
+        return not touched(v)
 
     keys = {v.key for v in found if v.rule != "EXC-01" and accept(v)}
     _baseline.save(root, keys)

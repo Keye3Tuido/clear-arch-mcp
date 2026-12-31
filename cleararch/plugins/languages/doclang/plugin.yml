@@ -1,0 +1,8 @@
+name: doclang
+version: 0.1.0
+api: 1
+files: ["*.md", "*.MD", "*.markdown", "*.mdown", "*.mkd", "*.txt", "*.TXT"]
+exclude: ["docs/adr/architecture-assessment.md", "CMakeLists.txt", "requirements*.txt", "constraints*.txt"]
+detect: []
+extract: ./extract.py
+resolve: ["./extract.py", "resolve"]

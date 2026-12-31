@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 try:
     from mcp.server import MCPServer
@@ -76,6 +76,8 @@ INSTRUCTIONS = (
     "For CMP-02 and DEC-03, report current paths and historical evidence. Only after verifying every item "
     "and testing the fix, include its review_token and reason in decisions. Keep unresolved risks open. "
     "Answer checklist and batch reviews in arch_record_decision. "
+    "For knowledge documents, inspect architecture.documents and the original units. Separate references from "
+    "dependencies. Record only evidence-backed doc_relations. Use arch_organize only for requested document edits. "
     "By default, track `arch.yml` and `.cleararch/` in Git, including archives, unless project policy says otherwise. Exclude `.cleararch/arch.lock`. "
     "Review layout_evidence examples and caller directions against source roles. Do not confirm a "
     "blanket layer or guess roles to clear findings. Leave uncertain components pending and continue. "
@@ -178,6 +180,17 @@ class MetricsResult(BaseModel):
     notes: list[str] = []
 
 
+class OrganizationResult(BaseModel):
+    file: str
+    status: str
+    before: str
+    after: str
+    changes: list[dict[str, Any]]
+    output_dir: str
+    resources: list[str]
+    apply_token: str | None = None
+
+
 class RuleEntry(BaseModel):
     id: str
     rule: str
@@ -207,16 +220,36 @@ class LayoutResult(BaseModel):
     notes: list[str] = []
 
 
+class DocumentEndpoint(BaseModel):
+    file: str
+    line: int = Field(ge=1)
+    hash: str = Field(description="Unit hash from arch_context, or the code file hash for a source line.")
+
+
+class DocumentRelation(BaseModel):
+    source: DocumentEndpoint
+    target: DocumentEndpoint
+    subject: str = Field(max_length=160, description="The precise fact, question and scope being compared.")
+    kind: Literal["uses", "reference", "equivalent", "sync", "conflict", "independent"] = Field(
+        description="Only uses adds a dependency edge.")
+    replaces: str = Field("", description="Previous relation key when rechecking the same subject after a move or edit.")
+
+
 class DecisionIn(BaseModel):
     rule: str = Field(description="Rule id, for example CMP-01.")
     decision: str = Field(description="What you concluded, in one or two sentences.")
     reason: str = Field("", description="Evidence or reasoning.")
+    doc_relations: list[DocumentRelation] = Field(default_factory=list, max_length=64,
+        description="Optional verified relations, with reason. Rechecked when their source or target changes.")
+    retire_doc_relations: list[str] = Field(default_factory=list, max_length=64,
+        description="Stale relation keys reviewed as obsolete, with reason. History is retained.")
     review_token: str = Field("", description=(
         "Optional for CMP-02/DEC-03 only. After verifying every reported item and testing the fix, "
         "supply the exact review_token from arch_check and a supporting reason. Never for unresolved risks."))
 
 
 class DecisionResult(BaseModel):
+    written: bool
     recorded: dict[str, Any]
     recorded_all: list[dict[str, Any]] = []
     adr: str
@@ -250,11 +283,15 @@ def build() -> MCPServer:
 
     @srv.tool(annotations=MAINTAIN, description=(
         "Start here. Pass query with symbols or command names for definition, caller, test and doc locations. "
-        "Optional paths for layer rules."))
+        "Optional paths for layer rules and DocLang units. Use paths plus query=':line' for an exact location. "
+        "Read the source before using doc_relations. Candidates do not establish authority."))
     def arch_context(project_root: ProjectRoot,
                      paths: Annotated[list[str], Field(description="Files or directories, relative to project_root.")] = [],
-                     query: str = "") -> Annotated[CallToolResult, ContextResult]:
-        return _report(reports.context, project_root, paths, query=query, notes=_update_note())
+                     query: str = "",
+                     doc_offset: Annotated[int, Field(ge=0, description=(
+                         "For more document results repeat the same query with architecture.documents.next_offset."
+                     ))] = 0) -> Annotated[CallToolResult, ContextResult]:
+        return _report(reports.context, project_root, paths, query=query, doc_offset=doc_offset, notes=_update_note())
 
     @srv.tool(annotations=MAINTAIN, description=(
         "Before adding imports or includes, check whether `source` may depend on each target. "
@@ -280,6 +317,32 @@ def build() -> MCPServer:
                    ) -> Annotated[CallToolResult, CheckResult]:
         return _report(reports.check, project_root, scope=scope, base=base, files=files, include=include,
                        compact=not full_assessment, refresh_adr=refresh_adr, notes=_update_note())
+
+    @srv.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True,
+                                         idempotent_hint=False, open_world_hint=False), description=(
+        "DocLang. Preview local edits to one knowledge document. Review exact changes and resources. "
+        "Only repeat with apply_token after checking the user's intent, authority and reading order. "
+        "Never remove intentional repetition or rewrite a story or procedure. Use arch_check afterwards."))
+    def arch_organize(
+        project_root: ProjectRoot,
+        path: Annotated[str, Field(description="One project-relative document path.")],
+        actions: list[Literal["deduplicate", "link", "outline", "reorder", "repair"]] = ["deduplicate", "link"],
+        moves: Annotated[dict[str, str] | None, Field(description=(
+            "With actions=['repair'] only. Map verified old project paths to new ones for missing local files. "
+            "Use forward slashes. Never guess moves from similar names."
+        ))] = None,
+        section_order: Annotated[list[str], Field(max_length=32, description=(
+            "With actions=['reorder'] only. List every independent level-two section by its anchor, in reader order."
+        ))] = [],
+        start_line: Annotated[int, Field(ge=1)] = 1,
+        end_line: Annotated[int | None, Field(ge=1)] = None,
+        output_dir: Annotated[str, Field(description="New directory outside the project for a linked copy. "
+                                                      "Empty means edit in place when applying.")] = "",
+        apply_token: Annotated[str, Field(description="Leave empty to preview. Binds all inputs.")] = "",
+    ) -> Annotated[CallToolResult, OrganizationResult]:
+        return _report(reports.organize, project_root, path, actions=actions, section_order=section_order,
+                       start_line=start_line, end_line=end_line, output_dir=output_dir, apply_token=apply_token,
+                       moves=moves)
 
     @srv.tool(annotations=MAINTAIN, description=(
         "Compute Fan-in, Fan-out, instability I, abstractness A and distance D for components, flag "
@@ -353,6 +416,21 @@ def build() -> MCPServer:
     def arch_self_review() -> str:
         return ("Before handing over, answer each question in your summary:\n"
                 + "\n".join(f"- {q}" for q in catalog.SELF_REVIEW_QUESTIONS))
+
+    @srv.prompt(description="Maintain a knowledge document with the current Agent. Optional editorial constraints.")
+    def doclang(instructions: str = "") -> str:
+        return (
+            "Use arch_context and read the relevant source spans. Classify each section by reading order, "
+            "audience and scope. Preserve facts, attribution, uncertainty, exceptions, negation, quantities, "
+            "units, conditions, instructions, links, attachments and unknown syntax. Keep sequences intact. "
+            "Compare claims per fact and version. A code default, a specification and an example may differ "
+            "deliberately. Use arch_record_decision with doc_relations for verified relationships. "
+            "Separate requested edits from protected material. If it is unclear what may be lost, show the "
+            "smallest disputed pair and ask one specific question before changing it. Continue independent edits. "
+            "Preview knowledge sections with arch_organize. Only apply reviewed edits within the user's scope. "
+            "Keep ordinary editable documents, without references to superseded drafts. Re-read the diff, "
+            "run arch_check on affected sources and preview again to check convergence."
+            + ("\nEditorial instructions from the user:\n" + instructions if instructions.strip() else ""))
 
     return srv
 

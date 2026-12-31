@@ -71,7 +71,8 @@ def _counts(found, accepted: set[str]) -> dict:
     return {"blocking_total": len(blockers), "debt": sum(v.key in accepted for v in blockers)}
 
 
-def preview(root: Path, cfg: config.Config | None = None, selected: set[str] | None = None) -> dict:
+@ports.file_snapshot()
+def preview(root: Path, cfg: config.Config | None = None, selected: set[str] | None = None, *, lookup=None) -> dict:
     """Snapshot source evidence and rule counts without updating another project's state."""
     sources = extraction.sources(root)
     if cfg is None and not (root / config.CONFIG_NAME).is_file():
@@ -95,7 +96,7 @@ def preview(root: Path, cfg: config.Config | None = None, selected: set[str] | N
     if cfg is None:
         facts = observations.inspect(root, layout, graph, sources, selected)
     else:
-        facts = observations.observe(root, layout, graph, sources, selected, root, preview)
+        facts = observations.observe(root, layout, graph, sources, selected, root, preview, lookup=lookup)
     try:
         accepted = baseline.load(root)
     except ValueError as exc:
@@ -156,7 +157,7 @@ def evaluate(root: Path, cfg: config.Config, graph: Graph | None, extra: list | 
         graph, extra = build_graph(root, strict, None)
         snapshot = None  # A different source set can change both fan-in and co-change evidence.
     elif extraction.settings(strict) != extraction.settings(cfg):
-        extra = extraction.recheck(root, strict)
+        extra = [*extraction.recheck(root, strict), *(v for v in extra if v.rule == "DOC-LINK")]
     found = rules.evaluate(strict, graph, cycles=True, today=today, extra=extra)
     waived = []
     if cfg.exceptions:

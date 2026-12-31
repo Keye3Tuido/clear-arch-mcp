@@ -66,6 +66,10 @@ python -m cleararch mcp
 
 Python 3.11 及以上还会比较同名项目的 `[project].dependencies`。直接依赖消失时，`removed_dependency` 定位“依赖项”“Dependencies”等章节中以行内代码包名开头的列表项。比较时忽略包名大小写和连字符、下划线、点号的差异。移除直接依赖后，它可能仍是可选依赖或间接依赖。修改前要核对下级条目，避免连带删除有效信息。
 
+新增可选安装组后，先检查 `optional_group` 指向的依赖清单，再核对 `support_statement` 指向的限制。后者要求组名至少三个字符，并在短段落或警告中匹配紧邻组名的中英文否定表述。例如新增 `client[socks]` 时，“暂不支持 SOCKS”值得复核。安装组名称相同不代表所有协议版本或平台都已支持。请根据实际实现保留适用条件和例外。
+
+可选组来自 `pyproject.toml` 或根目录 `setup.py` 的静态声明。后者限直接导入 setuptools、顶层调用一次、项目名及 `extras_require` 为字面量的情况。若两份清单同时改动，仅当能确认新旧 TOML 都没有项目声明时才读取安装脚本，否则按 `pyproject.toml` 检查并报告 `setup_comparison_skipped`。只在原有至少两个组全部保留、新增一至四个组时检查。正文和示例共用 64 个文件、1 MiB 的读取预算，`support_budget` 表示跳过了超过 1024 字符的段落。
+
 只在根目录清单变动时读取基准和当前两份文件，每份上限 256 KiB，每份最多比较 512 个直接依赖。不会执行构建脚本。`discovery_limits` 中的 `manifest_unverified` 表示清单无法读取或校验，`manifest_dependencies_unavailable` 表示依赖无法静态比较，例如项目使用动态依赖或当前环境是 Python 3.10。
 
 根目录 `package.json` 中的 `engines.node` 下限变化时，`runtime` 提示各语言手册中仍使用旧下限的位置。只比较包名未变且两侧均为整主版本下限的情况，如 `>=16` 与 `>=18.0.0`。识别独立的中英文要求和部分明确给出最低版本的长期支持说明。带包名的要求必须与清单一致。核对版本号时保留旧版兼容提示，并确认各译本适用相同的发布版本。

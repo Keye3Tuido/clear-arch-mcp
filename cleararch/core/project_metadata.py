@@ -1,4 +1,5 @@
 """Bounded evidence from tracked project declarations. Never run packaging code."""
+import ast
 import json
 from pathlib import Path
 import re
@@ -50,10 +51,14 @@ def _extras(old, new, name):
     before, after = (p.get("optional-dependencies", {}) for p in (old, new))
     if not all(isinstance(d, dict) and len(d) <= 64 for d in (before, after)):
         return {}
-    # A pure expansion is distinguishable from a rename or a migration.
-    if len(before) < 2 or not before.keys() < after.keys() or len(after) - len(before) > 4:
-        return {}
     if not all(_NAME.fullmatch(k) and isinstance(v, list) and v for k, v in after.items()):
+        return {}
+    return _expanded_groups(name, before, after)
+
+
+def _expanded_groups(name, before, after):
+    # A pure expansion is distinguishable from a rename or a migration.
+    if len(before) < 2 or not set(before) < set(after) or len(after) - len(before) > 4:
         return {}
     return {f"{name}[{k}]": k not in before for k in after}
 
@@ -85,6 +90,56 @@ def _unique(pairs):
     if len(obj) != len(pairs):
         raise ValueError("duplicate manifest key")
     return obj
+
+
+def _setup_groups(body):
+    """Read just literal project and extra names from a direct setuptools call."""
+    try:
+        tree = ast.parse(body)
+    except SyntaxError as exc:
+        raise ValueError("invalid setup script") from exc
+    calls = []
+    imports = set()
+    for stmt in tree.body:
+        if isinstance(stmt, ast.ImportFrom) and not stmt.level and stmt.module == "setuptools":
+            imports.update(item.asname or "setup" for item in stmt.names if item.name == "setup")
+        elif isinstance(stmt, ast.Import):
+            imports.update((item.asname or "setuptools") + ".setup"
+                           for item in stmt.names if item.name == "setuptools")
+        elif isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+            call = stmt.value
+            if isinstance(call.func, (ast.Name, ast.Attribute)) and ast.unparse(call.func) in imports:
+                calls.append(call)
+    if len(calls) != 1 or calls[0].args:
+        raise ValueError("ambiguous setup call")
+    fields = _unique([(kw.arg, kw.value) for kw in calls[0].keywords])
+    name, groups = fields.get("name"), fields.get("extras_require")
+    if None in fields or not isinstance(name, ast.Constant) or not isinstance(name.value, str):
+        raise ValueError("dynamic package name")
+    if groups is None:
+        return name.value, ()
+    if not isinstance(groups, ast.Dict) or len(groups.keys) > 64:
+        raise ValueError("dynamic optional groups")
+    result = []
+    for key, value in zip(groups.keys, groups.values):
+        if (not isinstance(key, ast.Constant) or not isinstance(key.value, str)
+                or not _NAME.fullmatch(key.value) or key.value in result):
+            raise ValueError("invalid optional group")
+        entries = value.elts if isinstance(value, (ast.List, ast.Tuple)) else [value]
+        if not entries or not all(isinstance(e, ast.Constant) and isinstance(e.value, str) and e.value
+                                  for e in entries):
+            raise ValueError("dynamic requirements")
+        result.append(key.value)
+    return name.value, result
+
+
+def _setup_extras(root, base, limits):
+    pair = manifest_pair(root, base, "setup.py", _setup_groups, limits)
+    if pair:
+        (name, old), (current, new) = pair
+        if name == current and _NAME.fullmatch(name):
+            return _expanded_groups(name, old, new)
+    return {}
 
 
 def _package(text):
@@ -142,10 +197,16 @@ def package_changes(root, base, limits, floors):
     return None
 
 
-def changes(root, base, limits, extras):
+def changes(root, base, limits, extras, dirty):
     """Compare public requirements and collect optional group names without storing their values."""
     empty = {}, set()
-    pair = manifest_pair(root, base, _FILE, _project, limits)
+    pair = manifest_pair(root, base, _FILE, _project, limits) if _FILE in dirty else None
+    if "setup.py" in dirty:
+        # Tool-only TOML edits can accompany a change to setuptools metadata.
+        if _FILE not in dirty or (tomllib and pair and not any(pair)):
+            extras.update(_setup_extras(root, base, limits))
+        else:
+            limits.add("setup_comparison_skipped")
     if not pair:
         return empty
     old, new = pair

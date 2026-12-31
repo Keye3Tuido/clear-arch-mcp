@@ -168,7 +168,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
             continue
         seen.add(identity)
         primary = ("heading", "predicate", "return_value", "option_behavior", "runtime", "removed_dependency",
-                   "environment_read")
+                   "environment_read", "support_statement")
         group = action if addition else "heading" if origin in primary else "option"
         if origin == "inline":
             if (name, option) in inline_seen:

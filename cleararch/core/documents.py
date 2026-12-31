@@ -299,8 +299,8 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
                                 reviews, limits, replacements) if ordinary and dirty and doc_base else set())
         paths_changed = navigation.code_paths(dirty, limits) if ordinary else ()
         extras = {}
-        metadata = (project_metadata.changes(root, doc_base, limits, extras)
-                    if ordinary and "pyproject.toml" in dirty else ({}, set()))
+        metadata = (project_metadata.changes(root, doc_base, limits, extras, dirty)
+                    if ordinary and dirty.intersection({"pyproject.toml", "setup.py"}) else ({}, set()))
         module = (project_metadata.package_changes(root, doc_base, limits, metadata[0])
                   if ordinary and "package.json" in dirty else None)
         growth = additions.compare(root, doc_base, candidates, limits)

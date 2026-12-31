@@ -22,7 +22,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | DEP-10 | auto | pass | no framework base classes or annotations inside |
 | DEP-11 | semantic | review | 0 type or platform switches found in inner layers |
 | CMP-01 | semantic | review | 22 files with many types or methods in scope |
-| CMP-02 | measure | warn | 108 of 139 frequently co-changing file pairs cross component boundaries (8 direct, 18 indirect, 8... |
+| CMP-02 | measure | warn | 115 of 147 frequently co-changing file pairs cross component boundaries (8 direct, 19 indirect, 8... |
 | CMP-03 | measure | info | no interface has 8 or more methods |
 | CMP-04 | measure | info | release metadata: CHANGELOG.md, pyproject.toml |
 | CMP-05 | measure | info | 13 components; changes often span components: consider grouping by change (CCP) |
@@ -67,7 +67,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 - **DEP-03** `{"inner_abstractions":28,"inner_abstractions_implemented_outside":0,"outward_dependencies":0}`
 - **DEP-06** `{"cross_component_dependencies_from_inner_layers":29,"on_concrete_only":0}`
-- **CMP-02** `{"co_changing_pairs":139,"cross_pairs_with_direct_dependency":8,"cross_pairs_with_indirect_dependency":18,"cross_pairs_without_path":82,"pairs_across_components":108,"pairs_within_components":31,"window_days":90}`
+- **CMP-02** `{"co_changing_pairs":147,"cross_pairs_with_direct_dependency":8,"cross_pairs_with_indirect_dependency":19,"cross_pairs_without_path":88,"pairs_across_components":115,"pairs_within_components":32,"window_days":90}`
 - **CMP-03** `{"interfaces":30,"max_methods":7,"wide_interfaces":0}`
 - **CMP-04** `{"change_log":true,"found":["CHANGELOG.md","pyproject.toml"],"version_file":true}`
 - **CMP-05** See full assessment for detailed metrics.
@@ -93,9 +93,9 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 领域层识别地址变更和示例位置 Reason: 特定站点的主机映射封装在应用层，领域接口只处理位置和匹配类别。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 保留已证实断链的处理优先级 Reason: 外部仓库身份只能产生核对提示。编辑引起的断链排在引用建议之前。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 复用单行变更识别与示例边界判断 Reason: 地址匹配在当前差异上限内计算摘要，多链接说明按已修改路径去重，复用相同的代码块及终端输出范围。
-- **DEP-07** [evidence matches] (2027-01-01, agent): 沿用现有变更和链接事实，在应用层比较地址 Reason: 维护结果只传递两端位置和证据类型，不传输原始地址，不新增外部访问端口。
-- **CLS-04** [evidence matches] (2026-12-31, agent): 沿用单份摘要缓存 Reason: 仅缓存至多 16 个消失的字面量键名，旧对象或工作树内容变化均失效，未缓存环境值或语法树。
+- **CLS-04** [evidence matches] (2027-01-01, agent): 本次安装组和限制定位只使用请求内数据 Reason: 现有 _LAST 单项缓存仍服务于源码声明比较，不保存安装脚本、限制性语句或新增匹配结果。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 对领域层传递安装组和限制语句的证据类型 Reason: Python 语法树及两份清单的冲突处理均留在应用层。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 将限制性表述作为复核提示 Reason: 新增可选组不能证明所有平台都支持，必须由维护者确认条件。没有修改依赖图。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 复用已有清单比较与短段落检查 Reason: 两种清单均按相同的安装组扩展条件筛选，限制性表述和既有示例共享文件预算。
+- **DEP-07** [evidence matches] (2027-01-01, agent): 沿用清单读取端口和文档定位证据 Reason: 安装脚本仅静态解析，外部返回安装组名和行号，不携带包版本内容或语法树。
 - **CMP-06** [evidence matches] (2026-12-31, agent): 保留打包副本和局部操作标签 Reason: 规则文档和包内资源比对一致，MCP 多处重复的输入标签属于各自操作。新增范围说明与协议和用户手册一致。

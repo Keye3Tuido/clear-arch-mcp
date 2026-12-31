@@ -141,6 +141,20 @@ def compare(root, base, candidates, limits):
     return neighbors, groups, tuple(sorted(configs)), changes, removed_env
 
 
+def unsupported_features(extras):
+    """A new install option can invalidate a nearby negative support statement."""
+    for term, added in extras.items():
+        feature = term.partition("[")[2][:-1]
+        if not added or len(feature) < 3:
+            continue
+        word = r"(?<![a-zA-Z0-9_-])" + re.escape(feature) + r"(?![a-zA-Z0-9_-])"
+        yield term, re.compile(
+            word + r"(?:\s+[a-z]+){0,2}\s+(?:is|are)\s+(?:not (?:yet )?supported|unsupported)\b"
+            r"|\b(?:(?:does|do) not support|no support for)\s+" + word
+            + r"|(?:暂不支持|尚未支持|不支持)\s*" + word
+            + r"|" + word + r"\s*(?:暂不支持|尚未支持|不受支持)", re.I)
+
+
 def evidence(facts, public, neighbors, groups, extras):
     """Return an existing reading location, never a position to write blindly."""
     mentions, headings, installs, ignored = {}, {}, {}, set()

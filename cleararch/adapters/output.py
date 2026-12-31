@@ -175,6 +175,8 @@ def _architecture(data: dict) -> list[str]:
                         marker += " [shared terms in code and comment, verify the behavior and exceptions]"
                     elif row.get("match") == "module_format":
                         marker += f" [changed module entry: {row['edited_name']}, check CommonJS compatibility]"
+                    elif row.get("match") == "support_statement":
+                        marker += f" [verify stated limitation against new optional group {row['edited_name']}]"
                     elif row.get("match") == "environment_read":
                         marker += f" [check other readers before revising {row['edited_name']}]"
                     elif row.get("match") == "removed_dependency":

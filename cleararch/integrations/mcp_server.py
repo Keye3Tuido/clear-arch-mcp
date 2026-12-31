@@ -99,6 +99,7 @@ INSTRUCTIONS = (
     "For source_address compare the former URL or repository with the current code. Verify labels and fragments. "
     "For previous_text compare the old statement, command or runtime requirement with the edited target. "
     "Check scope and exceptions before updating a copy. Preserve independent variants and release history. "
+    "For support_statement verify the actual capability, required installation and remaining exceptions. "
     "For runtime check the current manifest and all translations. For manifest_node_range inspect the full "
     "engines.node range before revising compatibility statements. "
     "For linked_example verify every manual linked to the changed source, including translated output. "

@@ -1161,6 +1161,72 @@ class OrdinaryMaintenance(Knowledge):
         self.write("modes.py", table % ', "short": Short')
         self.assertFalse(labels())
 
+    def test_static_setup_expansion_checks_real_restrictions_without_running_setup(self):
+        source = ("import setuptools as st\nraise RuntimeError('must not run')\n"
+                  "st.setup(name='lib', extras_require={'one': 'x', 'two': ['y']})\n")
+        self.write("setup.py", source)
+        items = "# Dependencies\n\n- `x` with `lib[one]`\n- `y` with `lib[two]`\n"
+        self.write("guide.md", items)
+        self.write("CHANGELOG.md", items)
+        self.write("use.md", "# Notes\n\nAt present,\nMIDI files are not yet supported.\n")
+        self.write("使用.md", "当前暂不支持 MIDI。\n")
+        self.write("ignore.md", "MIDI is supported. Other formats are not supported.\n\n"
+                   "MiniMIDI is unsupported.\n\n~~~txt\nMIDI is unsupported.\n~~~\n\n"
+                   "[MIDI is unsupported](https://example.org)\n\n# History\n\nMIDI is unsupported.\n")
+        self.write("secrets.md", "MIDI is unsupported.\n")
+        self.commit()
+        self.write("setup.py", source.replace("})", ", 'midi': 'codec'})"))
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            rows = docs["maintenance"]["items"]
+            self.assertCountEqual([(r["file"], r["line"], r["match"]) for r in rows],
+                                  [("guide.md", 4, "optional_group"), ("use.md", 4, "support_statement"),
+                                   ("使用.md", 1, "support_statement")])
+            self.assertTrue(all(r["edited_name"] == "lib[midi]" for r in rows))
+        self.write("guide.md", items + "- `codec` with `lib[midi]`\n")
+        self.write("use.md", "MIDI requires the optional codec.\n")
+        self.write("使用.md", "使用 MIDI 需要可选组件。\n")
+        self.assertNotIn("maintenance", self.view("setup.py"))
+
+    def test_toml_only_addition_finds_obsolete_limit_without_list(self):
+        if sys.version_info < (3, 11):
+            self.skipTest("requires standard TOML support")
+        old = '[project]\nname="lib"\n[project.optional-dependencies]\na=["one"]\nb=["two"]\n'
+        self.write("pyproject.toml", old)
+        self.write("faq.md", "We do not support MIDI.\n")
+        self.commit()
+        self.write("pyproject.toml", old + 'midi=["codec"]\n')
+        row, = self.view()["maintenance"]["items"]
+        self.assertEqual((row["match"], row["edited_name"]), ("support_statement", "lib[midi]"))
+
+    def test_setup_with_tool_only_toml_and_competing_project_metadata(self):
+        if sys.version_info < (3, 11):
+            self.skipTest("requires standard TOML support")
+        setup = "from setuptools import setup\nsetup(name='lib', extras_require={'one':'x','two':'y'})\n"
+        self.write("setup.py", setup)
+        self.write("pyproject.toml", "[tool.check]\nstrict=false\n")
+        self.write("guide.md", "MIDI is unsupported.\n")
+        self.commit()
+        self.write("setup.py", setup.replace("})", ", 'midi':'codec'})"))
+        self.write("pyproject.toml", "[tool.check]\nstrict=true\n")
+        self.assertEqual(self.view()["maintenance"]["items"][0]["match"], "support_statement")
+        self.write("pyproject.toml", "[project]\nname='other'\n")
+        docs = self.view()
+        self.assertIn("setup_comparison_skipped", docs["discovery_limits"])
+        self.assertNotIn("support_statement", str(docs.get("maintenance")))
+
+    def test_setup_rejects_dynamic_or_ambiguous_groups(self):
+        source = "from setuptools import setup\nsetup(name='lib', extras_require={'one':'x','two':'y'})\n"
+        self.write("setup.py", source)
+        self.write("notes.md", "MIDI is not supported.\n")
+        self.commit()
+        for entry in ("'midi':load()", "'midi':'z','midi':'w'", "**extras", "'midi':"):
+            self.write("setup.py", source.replace("})", ", " + entry + "})"))
+            docs = self.view()
+            self.assertIn("manifest_unverified", docs["discovery_limits"])
+            self.assertNotIn("support_statement", str(docs.get("maintenance")))
+        self.write("setup.py", source.replace("'two'", "'midi'"))
+        self.assertNotIn("maintenance", self.view())
+
     def test_optional_group_needs_two_distinct_list_entries_and_disappears_after_update(self):
         if sys.version_info < (3, 11):
             self.skipTest("extra comparison uses standard TOML support")

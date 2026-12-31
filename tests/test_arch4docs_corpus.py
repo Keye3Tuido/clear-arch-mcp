@@ -348,6 +348,26 @@ class HistoricalChanges(Documents):
             finally:
                 case.doCleanups()
 
+    def test_httpx_setup_expansion_reaches_list_and_unsupported_feature(self):
+        rev = "8dc9b6bd59114439128d23a60609bee09daf508c"
+        self.replay("httpx", rev, [("docs/advanced.md", 390, "SOCKS")], metadata=True)
+        rows = [r for r in self.first_page if r.get("edited_name") == "httpx[socks]"]
+        self.assertCountEqual([(r["file"], r["line"], r["match"]) for r in rows], [
+            ("docs/index.md", 123, "optional_group"),
+            ("docs/advanced.md", 390, "support_statement"),
+        ])
+        for row in rows:
+            page = self.root / row["file"]
+            lines = page.read_bytes().splitlines(keepends=True)
+            if row["match"] == "optional_group":
+                lines.insert(row["line"], b"* `socksio` - optional SOCKS5 support with `httpx[socks]`.\n")
+            else:
+                lines[row["line"] - 1] = b"Install `httpx[socks]` to use a SOCKS5 proxy.\n"
+            page.write_bytes(b"".join(lines))
+        docs = self.check(scope="changed")["architecture"]["documents"]
+        self.assertFalse(any(r.get("edited_name") == "httpx[socks]"
+                             for r in docs.get("maintenance", {}).get("items", ())))
+
     def test_mkdocs_new_api_has_an_existing_neighbor(self):
         rev = "dc45916aa1cc4b4d4796dd45656bd1ff60d4ce44"
         path = "docs/dev-guide/plugins.md"

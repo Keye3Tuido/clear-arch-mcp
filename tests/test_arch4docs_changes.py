@@ -773,6 +773,26 @@ class OrdinaryMaintenance(Knowledge):
         self.assertFalse(any(r["action"] == "review_navigation"
                              for r in self.view().get("maintenance", {}).get("items", [])))
 
+    def test_event_guard_reaches_related_calls_without_guessing_from_names(self):
+        self.write("bus.ts", "function reset() {\n}\n")
+        self.write("guide.md", "# Events\n\nFires on `.reset()`.\n\n调用 `.reset()` 时触发。\n\n"
+                   "Emitted on `.resetAll()`.\n\nCall `.reset()`.\n\nFires on `.Reset()`.\n\n"
+                   "Fires on [this link](https://example.org/`.reset()`).\n\n"
+                   "## History\n\nEmitted by `.reset()`.")
+        self.commit()
+        note = "  // Calling `.reset()` emits `ready`. privateNote\n"
+        guard = "  if (state.done) return;\n"
+        for change in (note, guard, note + "  log();\n" + guard, note + guard):
+            self.write("bus.ts", "function reset() {\n" + change + "}\n")
+            docs = self.view()
+            hits = [r["line"] for r in docs.get("maintenance", {}).get("items", []) if r.get("match") == "behavior"]
+            self.assertEqual(sorted(hits), [3, 5] if change == note + guard else [])
+            self.assertNotIn("privateNote", str(docs))
+        self.write("guide.md", "# Events\n\n" + "Emitted by `.reset()`.\n\n" * 5)
+        docs = self.view()
+        self.assertIn("behavior_budget", docs["discovery_limits"])
+        self.assertEqual(sum(r.get("match") == "behavior" for r in docs["maintenance"]["items"]), 3)
+
     def test_behavior_uses_code_and_comment_from_one_hunk_only(self):
         self.write("billing.js", "function submit() {\n  return;\n}\n")
         claim = "A shipment can be cancelled after the invoice is issued."

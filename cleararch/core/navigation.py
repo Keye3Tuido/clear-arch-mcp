@@ -330,7 +330,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
     prose, ignored = set(), set()
     owners = {digest: owner for digest, owner, _ in sentences}
     eligible = {}
-    search = behavior.Matches(changes.sources) if changes.sources else None
+    search = behavior.Matches(changes.sources, changes.events) if changes.sources or changes.events else None
     features = list(additions.unsupported_features(extras))
     restrictions = features or flags
     units = defaultdict(list)
@@ -466,9 +466,10 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
         for start, unit in units.get(name, ()):
             source = "\n".join(lines[start - 1:unit["end"]])
             if len(source) <= 1024:
-                text = _prose(source, unit.get("prose_spans", ()), captions=False, flags=True)
+                calls = {} if search and search.events else None
+                text = _prose(source, unit.get("prose_spans", ()), captions=False, flags=True, identifiers=calls)
                 if search:
-                    search.read(name, start, text)
+                    search.read(name, start, text, calls)
                 if restrictions and not doc_plan.is_archive(name):
                     if flags:
                         for delta, command in config_growth.command_limits(source, unit.get("prose_spans", ()), flags):

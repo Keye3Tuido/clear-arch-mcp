@@ -198,6 +198,7 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
                 returns.clear()
                 candidates.clear()
                 changes.sources.clear()
+                changes.events.clear()
                 return incomplete()
             lines.update((page, n) for n in range(first, first + size))
             in_hunk = True

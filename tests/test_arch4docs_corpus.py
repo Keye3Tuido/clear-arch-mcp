@@ -150,6 +150,27 @@ class Corpus(Documents):
 class HistoricalChanges(Documents):
     """Apply only upstream production edits to the parent. Never execute upstream code."""
 
+    def test_event_guard_covers_every_changed_event(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "p-queue"
+        if not repo.is_dir():
+            self.skipTest("requires p-queue under ARCH4DOCS_HISTORY")
+        rev = "aeedf53ccdbff336dfbacdea13cee24516f87978"
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        manual = self.write("readme.md", read(rev + "^", "readme.md"))
+        code = "source/index.ts"
+        self.write(code, read(rev + "^", code))
+        self.commit()
+        self.write(code, read(rev, code))
+        for docs in (service.context(self.root)["architecture"]["documents"],
+                     self.check(scope="changed")["architecture"]["documents"]):
+            hits = [(r["line"], r["target"], r["target_line"]) for r in docs["maintenance"]["items"]
+                    if r.get("match") == "behavior"]
+            self.assertEqual(sorted(hits), [(line, code, 857) for line in (588, 592, 629)])
+        self.assertEqual(manual.read_bytes(), read(rev + "^", "readme.md"))
+
     def replay(self, project, revision, witnesses, *, query="", metadata=False, site=False):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / project
 

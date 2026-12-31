@@ -11,6 +11,8 @@ _STOP = frozenset("""
 """.split())
 _COMMENT = re.compile(r"^\s*(?://+|#+|\*+)\s+(.+)")
 _CAMEL = re.compile(r"(?<=[a-z])(?=[A-Z])")
+_EVENT = re.compile(r"\b(?:emit(?:s|ted|ting)?|fire[sd]?|firing|dispatch(?:es|ed|ing)?)\b|触发|派发", re.I)
+_CALL = re.compile(r"`(\.[a-zA-Z_]\w{1,48}\(\))`")
 
 
 def words(text):
@@ -32,6 +34,7 @@ class Changes:
 
     def __init__(self):
         self.sources = []
+        self.events = {}
         self.hunk = []
         self.has_comment = False
         self.limited = False
@@ -57,6 +60,19 @@ class Changes:
                     comments.append((path, n, words(match[1])))
             elif not line.lstrip().startswith(("#", "/", "*")):
                 code.update(words(re.split(r"//|#", line, maxsplit=1)[0]))
+        # A guard can change several event contracts, even for events the
+        # comment does not name. Only follow explicit calls in the same hunk.
+        for (path, n, line), (_, next_line, guard) in zip(rows, rows[1:]):
+            if next_line != n + 1 or not re.match(r"\s*if\s*\(", guard):
+                continue
+            match = _COMMENT.match(line)
+            if not match or match[1].startswith(("@", "TODO", "FIXME")) or not _EVENT.search(match[1]):
+                continue
+            for call in _CALL.findall(match[1]):
+                if len(self.events) >= 24:
+                    self.limited = True
+                    break
+                self.events.setdefault(call, (path, n))
         for path, n, terms in comments:
             anchors = terms & code
             flags = {t for t in terms if t.startswith("--")}
@@ -69,7 +85,9 @@ class Changes:
 
 
 class Matches:
-    def __init__(self, sources):
+    def __init__(self, sources, events):
+        self.events = events
+        self.event_hits = {}
         self.sources = sources
         self.vocabulary = set().union(*(s[2] for s in sources))
         self.counts = Counter()
@@ -77,7 +95,17 @@ class Matches:
         self.units = 0
         self.limited = False
 
-    def read(self, name, start, text):
+    def read(self, name, start, text, identifiers):
+        if identifiers and _EVENT.search(text):
+            for call in identifiers:
+                if call in self.events:
+                    if len(self.event_hits) < 3:
+                        self.event_hits[name, start] = self.events[call]
+                    else:
+                        self.limited = True
+                    break
+        if not self.sources:
+            return
         self.units += 1
         # Tokens preserve substrings. Skip segmentation for unrelated paragraphs.
         if len(self.vocabulary) <= 32:
@@ -111,7 +139,9 @@ class Matches:
                 rank = (paired, score, len(shared))
                 if key not in best or rank > best[key][0]:
                     best[key] = rank, name, start, path, n
-        seen = set()
+        seen = set(self.event_hits)
+        for (name, start), target in self.event_hits.items():
+            yield name, start, target, "behavior"
         for _, name, start, path, n in sorted(best.values(), key=lambda x: x[0], reverse=True):
             if (name, start) in seen:
                 continue

@@ -12,7 +12,8 @@ import textwrap
 import unittest
 from pathlib import Path
 
-from cleararch.core import service
+from cleararch.core import ports, service
+from cleararch.infra import plugin_results
 from tests.test_core import git
 
 LAYOUT = """\
@@ -26,6 +27,40 @@ forbidden:
   core: [{forbidden}]
 ignore: [{ignore}]
 """
+
+
+class PluginResultsTest(unittest.TestCase):
+    def test_malformed_graph_cannot_become_architecture_evidence(self):
+        for field, value in [
+            ("files", "a.py"), ("files", ["C:\\outside.py"]), ("files", ["."]),
+            ("deps", [None]), ("symbols", [{"file": "a", "name": "A", "abstract": "false"}]),
+            ("facts", [{"file": "a", "kind": "signature", "detail": {"types": [[]]}}]),
+            ("facts", [{"file": "a", "kind": "branches", "detail": "bad"}]),
+            ("uses", [{"from": "a", "external": [None]}]), ("external", {}),
+            ("notes", [{"file": "a", "message": "x", "line": -1}]), ("api", True),
+        ]:
+            with self.subTest(field=field), self.assertRaises(ports.PluginError):
+                plugin_results.parse_graph(Path.cwd(), {"api": 1, field: value})
+
+    def test_invalid_checks_and_resolutions_use_plugin_error(self):
+        for line in ("bad", None, True, 1.5, -1):
+            with self.subTest(line=line), self.assertRaises(ports.PluginError):
+                plugin_results.parse_checks(Path.cwd(), [
+                    {"file": "a", "rule": "X", "message": "bad", "line": line}])
+        for data in ({"external": False}, {"file": []}, {"ambiguous": [None, "x"]}):
+            with self.subTest(data=data), self.assertRaises(ports.PluginError):
+                plugin_results.parse_resolutions(Path.cwd(), {"results": [{"spec": "x", **data}]})
+
+    def test_all_response_types_reject_escaping_paths(self):
+        root = Path("/project")
+        bad = "../foreign.py"
+        for parser, data in [
+            (plugin_results.parse_graph, {"api": 1, "files": [bad]}),
+            (plugin_results.parse_checks, [{"file": bad, "rule": "X", "message": "unsafe"}]),
+            (plugin_results.parse_resolutions, {"results": [{"spec": "x", "file": bad}]}),
+        ]:
+            with self.subTest(parser=parser.__name__), self.assertRaisesRegex(ports.PluginError, "escapes"):
+                parser(root, data)
 
 
 class PluginCase(unittest.TestCase):
@@ -78,6 +113,17 @@ class PluginCase(unittest.TestCase):
 
 
 class SourceReadTest(unittest.TestCase):
+    def test_web_root_imports_keep_the_full_external_name(self):
+        host = service.ports.plugins()
+        available = host.discover()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for lang, file in (("typescript", "app.ts"), ("javascript", "app.js")):
+                with self.subTest(language=lang):
+                    (root / file).write_text('import "/vendor/mod.js";')
+                    graph = host.extract(available[lang], root, [file])
+                    self.assertEqual([ref.name for ref in graph.external], ["/vendor/mod.js"])
+
     def test_missing_source_is_not_silently_treated_as_empty(self):
         host = service.ports.plugins()
         plugins = host.discover()

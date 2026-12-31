@@ -25,7 +25,8 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
     if not focus and not terms:
         return None
     buckets = {k: [] for k in ("repair_reference", "recheck_relation", "resolve_conflict", "disambiguate",
-                               "module_format", "direct", "review_resource", "review_addition", "related_name", "heading", "option", "constraint",
+                               "module_format", "direct", "review_resource", "review_addition", "related_name", "heading", "option",
+                               "behavior", "constraint",
                                "compare", "sync", "possible_use", "review_proposition", "other_mentions", "archive")}
     priority = 0
     seen = set()
@@ -107,6 +108,13 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
     # Keep every example address. Repeated inline mentions in one file can follow the first.
     inline_seen = set()
     for name, line, option, origin in evidence:
+        if origin == "behavior":
+            if not _archive(name):
+                seen.add((name, line, "possible_use", *option, origin))
+                priority += 1
+                buckets["behavior"].append({"file": name, "line": line, "action": "possible_use",
+                                           "target": option[0], "target_line": option[1], "match": origin})
+            continue
         addition = origin in ("api_neighbor", "optional_group", "registry_peers",
                               "config_neighbor", "config_list", "config_example")
         action = "review_addition" if addition else "possible_use"
@@ -132,7 +140,9 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
     if seen:
         rows = [r for group in buckets.values() for r in group]
         result = {"total": len(seen), "items": rows[offset:offset + _PAGE]}
-        if priority and any(buckets[k] for k in ("module_format", "direct", "review_resource", "review_addition", "related_name", "heading", "option")):
+        cues = ("module_format", "direct", "review_resource", "review_addition",
+                "related_name", "heading", "option", "behavior")
+        if priority and any(buckets[k] for k in cues):
             result["priority_total"] = priority
             result["offset"] = offset
         return result

@@ -6,7 +6,7 @@ from pathlib import Path
 from cleararch.domain import doc_plan, documents, knowledge
 from cleararch.domain.model import Violation
 
-from . import additions, doc_relations, navigation, ports, project_metadata
+from . import additions, behavior, doc_relations, navigation, ports, project_metadata
 from .graph import Dep, Graph
 
 
@@ -152,7 +152,7 @@ def link(root: Path, graph: Graph, inventory: list[str] | None = None, *, is_doc
     return issues
 
 
-def _edited_units(root, facts, scope, base, hints, returns, candidates):
+def _edited_units(root, facts, scope, base, hints, returns, candidates, changes):
     """Rank only. Keep file-level evidence on missing history, deletion or large changes."""
     pages = {f["file"] for f in facts if f["kind"] == "doc.file" and f["file"] in scope}
     # Include already bound endpoints even for languages outside symbol search.
@@ -177,8 +177,10 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates):
     if len(patch) > 2_000_000:
         return set()
     previous = old_id = ""
+    number = 0
     for row in patch.split("\n"):
         if row.startswith("diff --git "):
+            changes.flush()
             page = None
             old_id = ""
             in_hunk = False
@@ -188,15 +190,21 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates):
             page = row[6:].rstrip("\t")
         elif page in pages and row.startswith("@@ -"):
             start, _, count = row.split(" ", 3)[2][1:].partition(",")
+            changes.flush()
             first, size = int(start), int(count or 1)
+            number = first
             if len(lines) + size > 8192:
                 hints.clear()
                 returns.clear()
                 candidates.clear()
+                changes.sources.clear()
                 return set()
             lines.update((page, n) for n in range(first, first + size))
             in_hunk = True
         elif in_hunk and page in code and row.startswith(("+", "-")):
+            if row.startswith("+"):
+                changes.add(page, number, row[1:])
+                number += 1
             navigation.option_names(row[1:], hints, removed=row.startswith("-"))
             if page.endswith(".py"):
                 if row.startswith("+") and additions.interesting(row[1:]):
@@ -207,6 +215,7 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates):
                     and len(returns) < 64):
                 navigation.return_change(previous[1:], row[1:], returns)
         previous = row
+    changes.flush()
     if not lines:
         return set()
     for f in facts:
@@ -249,7 +258,8 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         ordinary = scope and not query.strip()
         dirty = scope & lookup[5] if lookup and len(lookup) > 5 else scope
         hints, returns, candidates = {}, {}, {}
-        edited = (_edited_units(root, facts, dirty & graph.files, doc_base, hints, returns, candidates)
+        changes = behavior.Changes()
+        edited = (_edited_units(root, facts, dirty & graph.files, doc_base, hints, returns, candidates, changes)
                   if ordinary and dirty and doc_base else set())
         limits = set()
         paths_changed = navigation.code_paths(dirty, limits) if ordinary else ()
@@ -260,7 +270,7 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
                   if ordinary and "package.json" in dirty else None)
         growth = additions.compare(root, doc_base, candidates, limits)
         evidence = navigation.option_evidence(root, facts, hints, returns, limits, paths_changed, metadata, growth,
-                                              extras, module)
+                                              extras, module, changes)
         mentions = navigation.edited_mentions(facts, edited) if edited else set()
         leads = navigation.proposition_leads(facts, scope, edited) if ordinary else ()
         if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file, leads=leads,

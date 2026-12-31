@@ -241,6 +241,8 @@ class HistoricalChanges(Documents):
                     points = case.replay(project, rev, [], metadata=metadata)
                 finally:
                     case.doCleanups()
+                print(rev[:7], "behavior", [(r["file"], r["line"]) for r in case.first_page
+                                             if r.get("match") == "behavior"])
                 patch = subprocess.check_output([
                     "git", "-C", str(repo), "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
                     "--diff-filter=M", "-U0", rev + "^", rev, "--", "docs/*.md", ":(exclude)docs/about/release-notes.md"
@@ -524,6 +526,15 @@ class CommanderHistory(Documents):
         "49423a288b6561190461bf91231a18085e60dad4",
     )
 
+    transfer = (
+        "5629947a2ff3e8f04ce593b50b26de4de16b8504",
+        "b9ca39062455d25b564269e832372c87a6569f8a",
+        "09244af7ab71d4241bb9566380db7fd56eceb969",
+        "ff08a02866d5431a9702edb43915b448c3002f82",
+        "0ae5b2fbaad3c1afe774ae2904a1d71ebd94a51a",
+        "2c7f687eaea6e7b29b917db8d71a06fe6fbfb53e",
+    )
+
     @staticmethod
     def git(*args):
         return subprocess.check_output(["git", "-C", os.environ["ARCH4DOCS_COMMANDER"],
@@ -542,7 +553,7 @@ class CommanderHistory(Documents):
                     self.write(path, archive.read(path))
 
     def test_manual_panel(self):
-        for rev in self.revisions:
+        for rev in self.revisions + self.transfer:
             with self.subTest(revision=rev):
                 case = CommanderHistory()
                 case.setUp()
@@ -561,6 +572,11 @@ class CommanderHistory(Documents):
                 hits = sum(bool(lines.intersection(range(n, n + size))) for n, size in spans)
                 print(rev[:7], "first page", len(rows), "old hunks", hits, "/", sum(s > 0 for _, s in spans),
                       "insertions", sum(s == 0 for _, s in spans))
+                candidates = [(r["file"], r["line"]) for r in rows if r.get("match") == "behavior"]
+                print(rev[:7], "behavior", candidates)
+                if rev in self.revisions:
+                    expected = {"63eed4a": 282, "8263b7f": 178, "49423a2": 962}.get(rev[:7])
+                    self.assertEqual(candidates, [("Readme.md", expected)] if expected else [])
                 if rev == self.revisions[0]:
                     self.assertEqual(lines, {79, 106, 154, 161, 1060})
                     self.assertEqual(hits, 4)
@@ -569,8 +585,7 @@ class CommanderHistory(Documents):
                     case.review_repeated_parse(before, rev)
 
     def review_repeated_parse(self, before, rev):
-        # An agent supplied the operation and repetition constraint. Do not
-        # count this second search as a default first-page discovery.
+        # Verify the independent task-word search as a fallback, without double-counting.
         terms = [["parse"], ["multiple", "again"]]
 
         def occurrences():

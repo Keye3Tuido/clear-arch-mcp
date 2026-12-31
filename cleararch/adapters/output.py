@@ -99,6 +99,8 @@ def _architecture(data: dict) -> list[str]:
                                  "Use known public option names to check the manual.")
                 if any(v.startswith("addition_") for v in limits):
                     lines.append("Some new interfaces or changed docstrings could not be checked for documentation locations.")
+                if "behavior_budget" in limits:
+                    lines.append("Partial comparison of changed comments and manual paragraphs. Check remaining scope.")
                 if "withdrawn_budget" in limits:
                     lines.append("Review removed docstring sentences manually. Comparison budget reached.")
                 if any(v.startswith("manifest_") for v in limits):
@@ -124,6 +126,8 @@ def _architecture(data: dict) -> list[str]:
                     marker = " [touches edit]" if row.get("touches_edit") else ""
                     if row["action"] == "review_addition":
                         marker += f" [possible section for {row['edited_name']} via {row['match']}, verify before adding]"
+                    elif row.get("match") == "behavior":
+                        marker += " [shared terms in code and comment, verify the behavior and exceptions]"
                     elif row.get("match") == "module_format":
                         marker += f" [changed module entry: {row['edited_name']}, check CommonJS compatibility]"
                     elif row.get("match") == "removed_dependency":

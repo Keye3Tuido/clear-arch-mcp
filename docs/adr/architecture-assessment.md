@@ -22,7 +22,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | DEP-10 | auto | pass | no framework base classes or annotations inside |
 | DEP-11 | semantic | review | 0 type or platform switches found in inner layers |
 | CMP-01 | semantic | review | 22 files with many types or methods in scope |
-| CMP-02 | measure | warn | 93 of 119 frequently co-changing file pairs cross component boundaries (7 direct, 14 indirect, 72... |
+| CMP-02 | measure | warn | 96 of 124 frequently co-changing file pairs cross component boundaries (7 direct, 14 indirect, 75... |
 | CMP-03 | measure | info | no interface has 8 or more methods |
 | CMP-04 | measure | info | release metadata: CHANGELOG.md, pyproject.toml |
 | CMP-05 | measure | info | 13 components; changes often span components: consider grouping by change (CCP) |
@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 4 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 3 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -67,12 +67,12 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 - **DEP-03** `{"inner_abstractions":28,"inner_abstractions_implemented_outside":0,"outward_dependencies":0}`
 - **DEP-06** `{"cross_component_dependencies_from_inner_layers":26,"on_concrete_only":0}`
-- **CMP-02** `{"co_changing_pairs":119,"cross_pairs_with_direct_dependency":7,"cross_pairs_with_indirect_dependency":14,"cross_pairs_without_path":72,"pairs_across_components":93,"pairs_within_components":26,"window_days":90}`
+- **CMP-02** `{"co_changing_pairs":124,"cross_pairs_with_direct_dependency":7,"cross_pairs_with_indirect_dependency":14,"cross_pairs_without_path":75,"pairs_across_components":96,"pairs_within_components":28,"window_days":90}`
 - **CMP-03** `{"interfaces":30,"max_methods":7,"wide_interfaces":0}`
 - **CMP-04** `{"change_log":true,"found":["CHANGELOG.md","pyproject.toml"],"version_file":true}`
 - **CMP-05** See full assessment for detailed metrics.
 - **MET-02** See full assessment for detailed metrics.
-- **MET-04** `{"mean":0.237,"outliers":["cleararch-domain"],"variance":0.007}`
+- **MET-04** `{"mean":0.241,"outliers":["cleararch-domain"],"variance":0.007}`
 - **MET-07** `{"changes":[{"component":"cleararch-integrations","current":0.296,"delta":0.138,"previous":0.158,"rule":"MET-07","since":"v1.0.0"}],"compared_to":"v1.0.0","saved":["v1.0.0"],"saved_total":1}`
 - **STR-01** `{"component_names":["adapters","bin","cleararch","core","data","docs","domain","infra","integrations","plugins","scripts","templates"],"technical":["core"],"technical_ratio":0.08}`
 - **STR-02** `{"components":13,"components_with_public_entry":[]}`
@@ -93,10 +93,10 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
+- **CLS-01** [evidence matches] (2026-12-31, agent): 将行为线索限定为阅读提示 Reason: 同一差异块的注释和代码共享术语才触发。最多提示三处，不写入图或缓存。独立样本未命中，保留不确定性。
+- **CMP-01** [evidence matches] (2026-12-31, agent): 将差异词提取与正文评分集中在行为比较模块 Reason: Changes 只保留同块线索，Matches 只做按段统计。读取仍由 navigation 负责，共用摘要校验和预算。
+- **DEP-07** [evidence matches] (2026-12-31, agent): 沿用现有潜在用法结构 Reason: 行为候选仅携带文档和代码坐标，比较器使用内部临时集合，没有新增跨层实体参数。
 - **CLS-03** [evidence matches] (2026-12-31, agent): 维持语言无关的候选协议 Reason: 既有 checks 和 extract 是插件约定。模块切换通过已有 match 字段提供依据，不向内层接口添加 JavaScript 解析器。
-- **CLS-01** [evidence matches] (2026-12-31, agent): 优先提供当前手册的用法 Reason: 保留历史记录候选并后移，不降低断链和语义关系的处理优先级。模块变更只提示核实兼容性。
-- **CMP-01** [evidence matches] (2026-12-31, agent): 共享受限的清单读取逻辑 Reason: Python 和 JavaScript 清单共用 Git 对象核验与单文件上限，格式与字段比较分别实现。
-- **DEP-07** [evidence matches] (2026-12-31, agent): 仅传递核对后的公开包名 Reason: 清单解析保留在 project_metadata，文档定位接收可选名称。没有向领域层引入 JSON 对象或项目实体。
 - **CLS-04** [evidence matches] (2026-12-31, agent): 限制单份快照的句子摘要 Reason: 沿用按 Git 对象和工作树摘要校验的单份不可变结果，每次最多保留 16 条摘要及名称，手册位置重新计算。
 - **CMP-06** [evidence matches] (2026-12-31, agent): 保留安装包与仓库各自的规则文本 Reason: 规则同时供离线安装和源码阅读使用，文档适配器使用指南统一在 arch4docs.md。
 - **TST-02** [historical] (2026-12-31, agent): 保留纯函数与项目测试两层验证。 Reason: 集合运算直接调用比较函数，ExemptionScope 使用隔离项目核对原文坐标及增量失效。

@@ -633,6 +633,55 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_behavior_uses_code_and_comment_from_one_hunk_only(self):
+        self.write("billing.js", "function submit() {\n  return;\n}\n")
+        claim = "A shipment can be cancelled after the invoice is issued."
+        self.write("manual.md", "# Rules\n\n" + claim)
+        self.write("secrets.md", claim)
+        self.write("archive.md", "# History\n\n" + claim)
+        self.write("examples.md", "# Examples\n\n" + claim)
+        self.write("url.md", "[Open](https://example.org/shipment/invoice)\n")
+        self.write("code.md", "```js\n" + claim + "\n```")
+        self.commit()
+        comment = "  // Check shipment against invoice before accepting. internalOnly\n"
+        code = "  checkShipmentInvoice();\n"
+        for content in (comment, code, comment + "  logEvent();\n", comment + "  logEvent(); // shipment invoice\n"):
+            self.write("billing.js", "function submit() {\n" + content + "  return;\n}\n")
+            self.assertFalse(any(r.get("match") == "behavior"
+                                 for r in self.view().get("maintenance", {}).get("items", [])))
+        self.write("billing.js", "function submit() {\n" + comment + code + "  return;\n}\n")
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            row, = [r for r in docs["maintenance"]["items"] if r.get("match") == "behavior"]
+            self.assertEqual((row["file"], row["line"], row["target"], row["target_line"]),
+                             ("manual.md", 3, "billing.js", 2))
+            self.assertNotIn("internalOnly", str(docs))
+        self.assertFalse(self.graph()[0].deps)
+        self.write("manual.md", "The current rules are in a separate guide.")
+        self.assertFalse(any(r.get("match") == "behavior"
+                             for r in self.view().get("maintenance", {}).get("items", [])))
+
+    def test_behavior_chinese_prose_and_source_hunk_boundaries(self):
+        self.write("ledger.py", "def run():\n    pass\n    sync()\n    pass\n")
+        self.write("manual.md", "发票完成后才可以办理退款。\n")
+        self.commit()
+        self.write("ledger.py", "def run():\n    # 发票退款检查\n    sync()\n    核实发票退款()\n")
+        self.assertFalse(self.view().get("maintenance"))
+        self.write("ledger.py", "def run():\n    # 发票退款检查\n    核实发票退款()\n    sync()\n    pass\n")
+        hit, = self.view()["maintenance"]["items"]
+        self.assertEqual((hit["match"], hit["target_line"]), ("behavior", 2))
+
+    def test_behavior_rejects_frequent_terms_and_caps_suggestions(self):
+        self.write("orders.py", "pass\n")
+        self.write("common.md", "\n\n".join(f"Validate invoice number {i}." for i in range(5)))
+        self.commit()
+        self.write("orders.py", "# Validate invoice number\nvalidate_invoice_number()\n")
+        self.assertFalse(self.view().get("maintenance"))
+        self.write("common.md", "Validate invoice number.")
+        self.write("orders.py", "# Validate invoice number\nvalidate_invoice_number()\n" * 30)
+        docs = self.view()
+        self.assertIn("behavior_budget", docs["discovery_limits"])
+        self.assertEqual(len(docs["maintenance"]["items"]), 1)
+
     def test_changed_module_entry_requires_same_package_and_removed_condition(self):
         old = '{"name":"@demo/pkg","exports":{".":{"require":"./main.cjs","import":"./main.mjs"}}}'
         new = '{"name":"@demo/pkg","type":"module","exports":{".":{"default":"./main.js"}}}'

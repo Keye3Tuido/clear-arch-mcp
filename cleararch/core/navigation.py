@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-from . import additions, config_growth, withdrawn
+from . import additions, behavior, config_growth, withdrawn
 from .ports import files, storage
 
 _SOURCE_SUFFIXES = frozenset("""
@@ -169,7 +169,7 @@ def phrase_groups(groups):
 _ADDRESS = re.compile(r"""\b(?:[a-z][a-z0-9+.-]*://|mailto:)[^\s<>\[\]`"'，。；！？\ufffc]+""", re.I)
 
 
-def _prose(text, spans, *, captions, identifiers=None):
+def _prose(text, spans, *, captions, identifiers=None, flags=False):
     """Apply parser offsets without letting a phrase bridge a literal or change line numbers."""
     cuts = []
     for span in spans:
@@ -177,7 +177,11 @@ def _prose(text, spans, *, captions, identifiers=None):
         if captions and len(span) == 4:
             cuts.extend(((start, span[2], ""), (span[3], end, "")))
         else:
-            cuts.append((start, end, "\ufffc"))
+            token = text[start:end] if flags and end - start <= 54 else ""
+            if flags and re.fullmatch(r"`--[a-zA-Z][\w-]{1,50}`", token):
+                cuts.append((start, end, " " + token[1:-1] + " "))
+            else:
+                cuts.append((start, end, "\ufffc"))
     chunks, pos = [], 0
     for left, right, separator in sorted(cuts):
         if right <= pos:
@@ -311,23 +315,30 @@ _REQUIRE = re.compile(
 )
 
 
-def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth, extras, module):
-    """Search only public, hash-verified examples. No examples are executed or cached."""
-    neighbors, groups, configs, changes = growth
+def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth, extras, module, changes):
+    """Read verified public examples and paragraphs under one shared budget."""
+    neighbors, groups, configs, sentences = growth
     prose, ignored = set(), set()
-    owners = {digest: owner for digest, owner, _ in changes}
+    owners = {digest: owner for digest, owner, _ in sentences}
     eligible = {}
-    if extras or any(growth):
+    search = behavior.Matches(changes.sources) if changes.sources else None
+    units = defaultdict(list)
+    if changes.limited:
+        limits.add("behavior_budget")
+    if extras or any(growth) or search:
         public = {f["file"] for f in facts if f["kind"] == "doc.file" and not _private(Path(f["file"]))}
         if neighbors or groups or extras:
             yield from additions.evidence(facts, public, neighbors, groups, extras)
-        if changes:
-            prose, ignored = withdrawn.located(facts, public, changes)
+        if sentences:
+            prose, ignored = withdrawn.located(facts, public, sentences)
+        if search:
+            ignored.update((f["file"], f["detail"]["section"]) for f in facts
+                           if f["kind"] == "doc.unit" and f["detail"].get("section_role"))
         if configs:
             evidence, eligible = config_growth.locations(facts, public, configs)
             yield from evidence
     runtime, removed = metadata
-    if not hints and not paths and not runtime and not removed and not eligible and not prose and not module:
+    if not hints and not paths and not runtime and not removed and not eligible and not prose and not module and not search:
         return
     files_by_name = {}
     examples = defaultdict(list)
@@ -339,6 +350,9 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                                     (_URL_ORIGIN, "origin")) if r in roles]
     for f in facts:
         name, line, d = f["file"], f["line"], f["detail"]
+        if (search and f["kind"] == "doc.unit" and name in public and d["type"] in ("paragraph", "warning")
+                and (name, d["section"]) not in ignored and d.get("prose_spans", ()) is not None):
+            units[name].append((line, d))
         if removed and f["kind"] == "doc.unit" and d.get("package") in removed and not _private(Path(name)):
             yield name, line, d["package"], "removed_dependency"
         if runtime and f["kind"] == "doc.unit" and "runtime" in d and not _private(Path(name)):
@@ -350,7 +364,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             if (subject in hints or subject in predicates) and not _private(Path(name)):
                 yield name, line, subject if subject in hints else "is_" + subject, "option_behavior"
         if f["kind"] == "doc.file":
-            if (patterns or module or eligible or name in prose) and not _private(Path(name)):
+            if (search or patterns or module or eligible or name in prose) and not _private(Path(name)):
                 files_by_name[name] = d["hash"]
         elif f["kind"] == "doc.unit" and d["type"] == "paragraph":
             if returns:
@@ -379,13 +393,13 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                 for match in _CALL.finditer(term):
                     if "call" in hints.get(match[1], ()) and not _private(Path(name)):
                         yield name, line, match[1], "call"
-    if not examples and not paragraphs:
+    if not examples and not paragraphs and not units:
         return
     budget, remaining = 1024 * 1024, 64
     # Existing example checks have first use of the shared read budget.
-    for name in sorted(files_by_name, key=lambda path: path not in examples):
+    for name in sorted(files_by_name, key=lambda p: (p not in examples, p not in paragraphs)):
         digest = files_by_name[name]
-        if name not in examples and name not in paragraphs:
+        if name not in examples and name not in paragraphs and name not in units:
             continue
         if budget <= 0 or not remaining:
             limits.add("example_budget")
@@ -397,6 +411,13 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             limits.add("example_unverified")
             continue
         lines = raw.decode("utf-8-sig").splitlines()
+        for start, unit in units.get(name, ()):
+            source = "\n".join(lines[start - 1:unit["end"]])
+            if len(source) <= 1024:
+                text = _prose(source, unit.get("prose_spans", ()), captions=False, flags=True)
+                search.read(name, start, text)
+            else:
+                search.limited = True
         for start, end in paragraphs.get(name, ()):
             for key, _ in withdrawn.sentences("\n".join(lines[start - 1:end])):
                 if key in owners:
@@ -418,6 +439,10 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                     yield name, at + 1, module, "module_format"
                 for term, role in _example_matches(lines[at], hints, patterns):
                     yield name, at + 1, term, role
+    if search:
+        yield from search.results()
+        if search.limited:
+            limits.add("behavior_budget")
 
 
 def edited_mentions(facts, edited):

@@ -1335,6 +1335,29 @@ class OrdinaryMaintenance(Knowledge):
         self.assertNotIn("maintenance", docs)
         self.assertNotIn("discovery_limits", self.view("guide1.md"))
 
+    def test_changed_script_reaches_only_linked_examples_and_their_output(self):
+        script = self.write("demo/run.js", "run(1)\n")
+        self.write("other/run.js", "run(1)\n")
+        block = "\n\n~~~js\nrun(1)\n~~~\n\n~~~console\n1\n~~~\n"
+        for page in ("usage.md", "说明.md", "CHANGELOG.md", "secrets.md"):
+            self.write(page, "示例：[执行](demo/run.js)" + block)
+        self.write("other.md", "[run](other/run.js)" + block)
+        self.write("section.md", "[run](demo/run.js)\n\n# Else" + block)
+        self.write("prose.md", "Read [source](demo/run.js) first." + block)
+        self.write("mixed.md", "[run](demo/run.js) [other](other/run.js)" + block)
+        self.write("unclosed.md", "[run](demo/run.js)\n\n~~~js\nrun(1)\n")
+        self.commit()
+        script.write_text("run(2)\n", encoding="utf-8")
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            rows = [row for row in docs["maintenance"]["items"] if row.get("match") == "linked_example"]
+            self.assertCountEqual([row["file"] for row in rows], ["usage.md", "说明.md"])
+            for row in rows:
+                self.assertEqual((row["line"], row["target"]), (1, "demo/run.js"))
+                self.assertEqual(row["example_context"], {"line": 3, "example_end": 5,
+                                                          "transcript_line": 7, "end": 9})
+        self.assertNotIn("maintenance", self.view("other/run.js"))
+        self.assertFalse(self.graph()[0].deps)
+
     def test_only_replaced_resources_prompt_review_of_unchanged_captions(self):
         guide = self.write("guide.md", "![Panel](img/p.png)\n\n[Download](v1.pdf)\n\n"
                                        "[Source](api.py) [Guide](other.md) ![Else](else/p.png)\n")

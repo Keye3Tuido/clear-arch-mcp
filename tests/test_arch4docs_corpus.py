@@ -791,6 +791,40 @@ class CommanderHistory(Documents):
         return subprocess.check_output(["git", "-C", os.environ["ARCH4DOCS_COMMANDER"],
                                         "-c", "core.autocrlf=false", *args])
 
+    def test_script_link_follows_all_manuals_and_transcripts(self):
+        for rev, count in (("86a2bae59114d723fc36bb2bbf44b922a5f586be", 2),
+                           ("2c51b5ad31652375c9732450c79eff3a2c1a8aea", 2),
+                           ("30e6b8c529996a68fbea09216bcea2cfb5304af2", 4)):
+            with self.subTest(revision=rev):
+                case = CommanderHistory()
+                case.setUp()
+                self.addCleanup(case.doCleanups)
+                case.check_linked_examples(rev, count)
+
+    def check_linked_examples(self, rev, count):
+        paths = self.git("diff", "--name-only", rev + "^", rev).decode().splitlines()
+        for path in paths:
+            self.write(path, self.git("show", rev + "^:" + path))
+        self.commit()
+        for path in paths:
+            if path.endswith(".js"):
+                self.write(path, self.git("show", rev + ":" + path))
+        result = service.context(self.root)["architecture"]["documents"]["maintenance"]
+        rows = [r for r in result["items"] if r.get("match") == "linked_example"]
+        self.assertEqual(len(rows), count)
+        for path in (p for p in paths if p.endswith(".md")):
+            patch = self.git("diff", "-U0", rev + "^", rev, "--", path)
+            changed = {int(n) + i for n, size in re.findall(rb"^@@ -(\d+)(?:,(\d+))? ", patch, re.M)
+                       for i in range(int(size or 1))}
+            self.assertTrue(changed)
+            for row in rows:
+                if row["file"] == path:
+                    span = row["example_context"]
+                    covered = set(range(span["line"], span["end"] + 1))
+                    self.assertTrue(changed & covered)
+                    changed -= covered
+            self.assertFalse(changed)
+
     def restore(self, revision, manual=False):
         paths = ["lib", "index.js", "package.json"]
         if manual:

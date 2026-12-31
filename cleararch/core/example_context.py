@@ -42,10 +42,26 @@ def _caption(body, spans):
     return True
 
 
+def linked(lines, units, targets):
+    """A single source link labels the immediately following example."""
+    for index, (start, unit) in enumerate(units):
+        if (start not in targets or unit["type"] != "paragraph" or unit["end"] != start
+                or len(unit.get("prose_spans") or ()) != 1
+                or not _caption(lines[start - 1], unit["prose_spans"])):
+            continue
+        if context := _following(lines, units, index, None):
+            yield start, (targets[start], context), "linked_example"
+
+
 def following(lines, units, index, names):
+    if names:
+        return _following(lines, units, index, names)
+
+
+def _following(lines, units, index, names):
     """Require one adjacent closed example. A terminal transcript may follow it."""
     _, unit = units[index]
-    if not names or unit["type"] != "paragraph":
+    if unit["type"] != "paragraph":
         return None
     previous = unit["end"]
     result = {}
@@ -56,7 +72,7 @@ def following(lines, units, index, names):
                 or end - unit["end"] > 48):
             break
         previous = end
-        if other["type"] == "paragraph" and not result and start == end:
+        if names and other["type"] == "paragraph" and not result and start == end:
             if not _caption(lines[start - 1], other.get("prose_spans")):
                 break
             result["caption_line"] = start
@@ -67,7 +83,7 @@ def following(lines, units, index, names):
             if language in _TERMINAL:
                 result.update(example_end=result["end"], transcript_line=start, end=end)
             break
-        if not _mentions_api(lines[start:end - 1], names):
+        if names and not _mentions_api(lines[start:end - 1], names):
             break
         result.update(line=start, end=end)
     return result if "line" in result else None

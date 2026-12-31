@@ -132,6 +132,14 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
     # Keep every example address. Repeated inline mentions in one file can follow the first.
     inline_seen = set()
     for name, line, option, origin in evidence:
+        if origin == "linked_example":
+            target, context = option
+            seen.add((name, line, origin, target))
+            priority += 1
+            if len(buckets["direct"]) < offset + _PAGE:
+                buckets["direct"].append({"file": name, "line": line, "action": "possible_use",
+                                          "target": target, "match": origin, "example_context": context})
+            continue
         if origin == "behavior":
             if not is_archive(name):
                 seen.add((name, line, "possible_use", *option, origin))

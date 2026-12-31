@@ -93,9 +93,9 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
+- **CLS-01** [evidence matches] (2026-12-31, agent): 链接仅触发各手册复核 Reason: 仅将解析成功的源码链接与相邻示例加入维护清单，未新增依赖边或运行代码。
+- **CMP-01** [evidence matches] (2026-12-31, agent): 共享示例和终端输出范围识别 Reason: 链接与符号命中均复用已有的围栏解析、页摘要核对和读取预算，不新增扫描器。
 - **CLS-03** [evidence matches] (2026-12-31, agent): 按文档资源和复核动作命名接口 Reason: resource_identity 和 review_removed_references 只表示资源身份与复核动作。Git 命令仅通过现有版本控制端口调用。
-- **CLS-01** [evidence matches] (2026-12-31, agent): 资源消失只提示核对 Reason: 按页去重，只给出旧行号与类型数量，不记录旧目标或改写原件。
-- **CMP-01** [evidence matches] (2026-12-31, agent): 复用有界历史读取 Reason: Wiki 标题与资源检查复用历史读取，普通差异筛选后才解析旧页。
 - **DEP-07** [evidence matches] (2026-12-31, agent): 沿用解析事实和坐标 Reason: 领域层只比较资源身份，旧版解析通过现有端口完成。
 - **CLS-04** [evidence matches] (2026-12-31, agent): 沿用单份摘要缓存 Reason: 仅缓存至多 16 个消失的字面量键名，旧对象或工作树内容变化均失效，未缓存环境值或语法树。
 - **CMP-06** [evidence matches] (2026-12-31, agent): 保留打包副本和局部操作标签 Reason: 规则文档和包内资源比对一致，MCP 多处重复的输入标签属于各自操作。新增范围说明与协议和用户手册一致。

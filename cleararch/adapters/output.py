@@ -156,6 +156,9 @@ def _architecture(data: dict) -> list[str]:
                         marker += f" [check contents entries at lines {row['toc_before']}-{row['toc_after']}]"
                     elif row["action"] == "review_addition":
                         marker += f" [possible section for {row['edited_name']} via {row['match']}, verify before adding]"
+                    elif row.get("match") == "linked_example":
+                        context = row["example_context"]
+                        marker += f" [verify linked example and output at lines {context['line']}-{context['end']}]"
                     elif row.get("match") == "behavior":
                         marker += " [shared terms in code and comment, verify the behavior and exceptions]"
                     elif row.get("match") == "module_format":

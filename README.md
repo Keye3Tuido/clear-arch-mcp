@@ -165,4 +165,13 @@ python -m unittest discover -s tests -t .
 | [Evidoc 6cf98b9](https://github.com/handong66/Evidoc/blob/6cf98b9899f02f0a83631d0cd4cfade2b2eade33/packages/core/src/detectors.ts) | 用仓库事实核对文档中的路径。源码改动后，按完整路径定位引用它的说明。 | [MIT](https://github.com/handong66/Evidoc/blob/6cf98b9899f02f0a83631d0cd4cfade2b2eade33/LICENSE) |
 | [Driftlock 7b26589](https://github.com/KairosSignal/driftlock-agent-docs/blob/7b26589164e0cdc487f9208e5cf47da9da6a63c3/driftlock_next/impact.py) | 区分影响证据与检查覆盖范围。示例扫描达到上限时，明确提示还有内容未经核验。 | [MIT](https://github.com/KairosSignal/driftlock-agent-docs/blob/7b26589164e0cdc487f9208e5cf47da9da6a63c3/LICENSE) |
 
-[历史回放和语料测试](tests/test_arch4docs_corpus.py) 从本地 Git 仓库读取 HTTPX、MkDocs、《ECMAScript 6 入门》和 [Commander.js](https://github.com/tj/commander.js/tree/6d7d1143f1a681dae2116f216cf255212a6208f8)（[MIT](https://github.com/tj/commander.js/blob/6d7d1143f1a681dae2116f216cf255212a6208f8/LICENSE)）的指定版本。测试所用的完整文档和附件不随 ClearArch 分发。
+### Arch4Docs 的测试语料
+
+[语料测试和历史回放](tests/test_arch4docs_corpus.py) 从本地 Git 仓库读取指定版本。下表列出语料快照或历史选样起点，具体回放提交见测试文件。完整文档和附件不随 ClearArch 分发。
+
+| 来源 | 版本 | 该版本的上游许可 |
+| --- | --- | --- |
+| [HTTPX](https://github.com/encode/httpx/tree/26d48e0634e6ee9cdc0533996db289ce4b430177) | 26d48e0 | [BSD-3-Clause](https://github.com/encode/httpx/blob/26d48e0634e6ee9cdc0533996db289ce4b430177/LICENSE.md) |
+| [MkDocs](https://github.com/mkdocs/mkdocs/tree/bb7e8b62185b11d9f59bb7f50b13c15134f62f8a) | bb7e8b6 | [BSD-2-Clause](https://github.com/mkdocs/mkdocs/blob/bb7e8b62185b11d9f59bb7f50b13c15134f62f8a/LICENSE) |
+| [阮一峰《ECMAScript 6 入门教程》](https://github.com/ruanyf/es6tutorial/tree/d27a751258f25cb4d27de70161d3bcd7fe19251e) | d27a751 | [CC BY-NC 4.0（署名、非商业性使用）](https://github.com/ruanyf/es6tutorial/blob/d27a751258f25cb4d27de70161d3bcd7fe19251e/README.md) |
+| [Commander.js](https://github.com/tj/commander.js/tree/6d7d1143f1a681dae2116f216cf255212a6208f8) | 6d7d114 | [MIT](https://github.com/tj/commander.js/blob/6d7d1143f1a681dae2116f216cf255212a6208f8/LICENSE) |

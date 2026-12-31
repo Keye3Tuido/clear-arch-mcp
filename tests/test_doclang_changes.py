@@ -770,6 +770,43 @@ class ExemptionScope(Knowledge):
         self.assertEqual((scope["count"], len(scope["targets"])), (13, 8))
         self.assertEqual(self.review(1)["selected"][0]["possible_exemption"]["line"], 27)
 
+    def test_consecutive_exemptions_share_candidates_and_recompute_after_deletion(self):
+        extra = "教师不受该限制。"
+        self.write("b.md", self.first)
+        self.write("a.md", "\n\n".join((self.first, self.second, self.exception, extra)))
+        for line in (5, 7):
+            scope = self.review(line)["selected"][0]["limit_scope"]
+            self.assertEqual(scope["status"], "ambiguous")
+            self.assertEqual([t["line"] for t in scope["targets"]], [1, 3])
+        for line in (1, 3):
+            ref = self.review(line)["selected"][0]["possible_exemption"]
+            self.assertEqual((ref["line"], ref["count"]), (5, 2))
+            self.assertEqual([t["line"] for t in ref["targets"]], [5, 7])
+        pair, = self.review(1, "b.md")["items"]
+        self.assertEqual(pair["constraint"]["reason"], "exception_scope")
+        self.assertEqual(pair["other"]["possible_exemption"]["count"], 2)
+        self.write("a.md", self.first + "\n\n" + extra)
+        self.assertEqual(self.review(1)["selected"][0]["possible_exemption"], {"line": 3, "ordinal": 0})
+        self.assertEqual(self.review(3)["selected"][0]["limit_scope"]["count"], 1)
+
+    def test_consecutive_exemptions_reset_on_new_rule_or_barrier(self):
+        for barrier in (self.second, "说明。", "# 新章", "例如，" + self.exception):
+            self.write("a.md", "\n\n".join((self.first, self.exception, barrier, self.exception)))
+            self.assertEqual(self.review(1)["selected"][0]["possible_exemption"], {"line": 3, "ordinal": 0})
+            targets = self.review(7)["selected"][0]["limit_scope"]["targets"]
+            self.assertEqual([t["line"] for t in targets], [5] if barrier == self.second else [])
+
+    def test_consecutive_english_exemptions_keep_ordinals_and_bound_reverse_display(self):
+        self.write("a.md", "Members must borrow at most five books daily.\n"
+                   "Admins are exempt from this limit.\nTeachers are exempt from this limit."
+                   + "\n\nGuests are exempt from this limit." * 10)
+        limit, first, second = self.review(1)["selected"]
+        self.assertEqual(first["limit_scope"], second["limit_scope"])
+        ref = limit["possible_exemption"]
+        self.assertEqual((ref["count"], len(ref["targets"])), (12, 8))
+        self.assertEqual([(t["line"], t["ordinal"]) for t in ref["targets"][:2]], [(1, 1), (1, 2)])
+        self.assertEqual(self.review(23)["selected"][0]["limit_scope"]["count"], 1)
+
     def test_conditional_question_and_example_do_not_exempt(self):
         for text in ("若管理员不受上述限制。", "管理员是否不受该限制。", "管理员不受上述限制？",
                      "When admins are exempt from this limit.", "例如，管理员不受以上限制。"):

@@ -85,7 +85,7 @@ def _facts(path, digest, content):
     contexts, ordinal, parsed, shapes = _scopes(lines, parts, refs)
     heading_path = []
     scopes = []
-    pending_limits = [] if claims.EXEMPT_CUE.search(content) else None
+    pending_limits = {} if claims.EXEMPT_CUE.search(content) else None
     section = -1
     for start, end, kind, detail in parts:
         body = "\n".join(lines[start:end])

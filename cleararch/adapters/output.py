@@ -35,6 +35,15 @@ def _actor_hint(claim):
     return None
 
 
+def _exemption_hint(claim):
+    if ref := claim.get("possible_exemption"):
+        if "targets" in ref:
+            positions = ", ".join(f"{t['line']} [{t['ordinal']}]" for t in ref["targets"])
+            return f"Check {ref['count']} possible exemptions in {claim['file']}. First positions: {positions}."
+        return f"Check possible exemption at {claim['file']}:{ref['line']} [{ref['ordinal']}]."
+    return None
+
+
 def _architecture(data: dict) -> list[str]:
     facts = data.get("architecture")
     if not facts:
@@ -132,8 +141,8 @@ def _architecture(data: dict) -> list[str]:
                         targets = ", ".join(str(t["sentence_line"]) for t in scope["targets"])
                         lines.append(f"Limit scope {scope['status']}: {scope['count']} candidates. "
                                      f"Nearest lines: {targets or 'none'}. Verify the scope.")
-                    if ref := claim.get("possible_exemption"):
-                        lines.append(f"Check possible exemption at {claim['file']}:{ref['line']} [{ref['ordinal']}].")
+                    if hint := _exemption_hint(claim):
+                        lines.append(hint)
                     if claim["unparsed"]:
                         lines.append("Read unparsed text in this unit before drawing conclusions.")
                 for item_row in clauses.get("items", ()):
@@ -147,6 +156,8 @@ def _architecture(data: dict) -> list[str]:
                                  f"[{other['ordinal']}]: " + (", ".join(item_row["differences"]) or
                                                              "no detected field differences; verify scope"))
                     if hint := _actor_hint(other):
+                        lines.append(hint)
+                    if hint := _exemption_hint(other):
                         lines.append(hint)
             if (review := docs.get("quantity_review")) and review["count"]:
                 lines.append(f"{review['count']} possible parallels for {review['literal']} {review['measure']} "

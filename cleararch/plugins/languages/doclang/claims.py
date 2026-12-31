@@ -293,10 +293,17 @@ def track_limits(pending, parts, body, line):
         if part.get("role") == "example":
             pending.clear()
         elif part["kind"] == "limit" or (part["kind"] == "metric" and part["role"] == "constraint"):
-            pending.append([line, ordinal, line + body.count("\n", 0, a)])
+            pending.pop("first", None)
+            pending.setdefault("limits", []).append([line, ordinal, line + body.count("\n", 0, a)])
+        elif part["kind"] == "exemption":
+            # Store a run of L limits and E exemptions in O(L + E) coordinates.
+            if "first" in pending:
+                part["exemption_group"] = pending["first"]
+            else:
+                part["candidate_limits"] = pending.pop("limits", [])
+                if part["candidate_limits"]:
+                    pending["first"] = [line, ordinal]
         else:
-            if part["kind"] == "exemption":
-                part["candidate_limits"] = pending.copy()
             pending.clear()
     if body[cursor:].strip(" \t\n.!。！;；"):
         pending.clear()

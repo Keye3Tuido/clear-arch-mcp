@@ -292,14 +292,22 @@ def proposition_review(root, facts, focus, query, offset):
                  and f["line"] <= line <= f["detail"]["end"]), None)
     if not seed or not seed["detail"].get("propositions"):
         return None
-    digests, exemptions = {}, {}
+    digests, exemptions, limits = {}, {}, {}
+    groups = defaultdict(list)
     for f in facts:
         if f["kind"] == "doc.file":
             digests[f["file"]] = f["detail"]["hash"]
         elif f["kind"] == "doc.unit":
             for index, clause in enumerate(f["detail"].get("propositions", ())):
-                for n, ordinal, _ in clause.get("candidate_limits", ()):
-                    exemptions[f["file"], n, ordinal] = (f["line"], index)
+                if not (clause.get("candidate_limits") or "exemption_group" in clause):
+                    continue
+                position = (f["line"], index)
+                group = (f["file"], *clause.get("exemption_group", position))
+                groups[group].append(position)
+                if "candidate_limits" in clause:
+                    limits[group] = clause["candidate_limits"]
+                    for n, ordinal, _ in limits[group]:
+                        exemptions[f["file"], n, ordinal] = group
     lines = {}
 
     def expand(f, i, part):
@@ -328,16 +336,21 @@ def proposition_review(root, facts, focus, query, offset):
             at, left, right = part["actor_heading"]
             scope["actor_candidate"] = {"source": "heading", "line": at, "span": [left, right],
                                         "text": lines[file][at - 1][left:right]}
-        if "candidate_limits" in part:
-            targets = part["candidate_limits"]
+        if "candidate_limits" in part or "exemption_group" in part:
+            group = (file, *part.get("exemption_group", (n, i)))
+            targets = limits.get(group, ())
             scope["limit_scope"] = {
                 "status": "unresolved" if not targets else "candidate" if len(targets) == 1 else "ambiguous",
                 "count": len(targets),
                 "targets": [{"line": start, "ordinal": number, "sentence_line": at}
                             for start, number, at in targets[-8:]],
             }
-        if pointer := exemptions.get((file, n, i)):
-            scope["possible_exemption"] = {"line": pointer[0], "ordinal": pointer[1]}
+        if group := exemptions.get((file, n, i)):
+            refs = groups[group]
+            ref = {"line": group[1], "ordinal": group[2]}
+            if len(refs) > 1:
+                ref.update(count=len(refs), targets=[{"line": at, "ordinal": index} for at, index in refs[:8]])
+            scope["possible_exemption"] = ref
         role = part.get("role")
         if not role:
             modal = evidence.get("modal", "").casefold()

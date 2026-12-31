@@ -281,6 +281,45 @@ def _code_hits(lookup, text, source, identifiers, start):
             for term, (kind, line) in found.items()]
 
 
+_PROPOSITION_SUBJECT = "proposition comparison"
+
+
+def _pair_judgement(d, subject):
+    return (d["subject"] == subject and d["role"] in ("independent", "equivalent", "sync", "conflict")
+            and "source_context" not in d and "target_context" not in d)
+
+
+def proposition_leads(facts, focus):
+    """Return one starting point per topic, without expanding all pairs or reading files."""
+    anchors, excluded = {}, set()
+    for f in facts:
+        name, d = f["file"], f["detail"]
+        if f["kind"] == "doc.unit" and name in focus and d.get("propositions") and not _private(Path(name)):
+            for part in d["propositions"]:
+                if part["kind"] in ("limit", "default", "metric", "conditional") and part.get("role") != "example":
+                    anchors.setdefault(part["topic"], (name, f["line"], len(d["propositions"])))
+        elif f["kind"] in ("doc.candidate", "doc.relation") and (name in focus or d.get("target") in focus):
+            if d["role"] == "compare" or (f["kind"] == "doc.relation" and _pair_judgement(d, _PROPOSITION_SUBJECT)):
+                excluded.add(frozenset(((name, f["line"]), (d["target"], d["target_line"]))))
+    if not anchors:
+        return
+    for f in facts:
+        if f["kind"] != "doc.unit":
+            continue
+        parts = f["detail"].get("propositions", ())
+        for part in parts:
+            anchor = anchors.get(part["topic"])
+            if not anchor or part.get("role") == "example" or _private(Path(f["file"])):
+                continue
+            a, b = anchor[:2], (f["file"], f["line"])
+            if a == b or (anchor[2] == len(parts) == 1 and frozenset((a, b)) in excluded):
+                continue
+            yield a, b
+            del anchors[part["topic"]]
+        if not anchors:
+            break
+
+
 def _pair_reviews(facts, origin, subject):
     """Reuse only whole-section evidence for the exact question, in either direction."""
     grouped = defaultdict(list)
@@ -288,8 +327,7 @@ def _pair_reviews(facts, origin, subject):
         if fact["kind"] != "doc.relation":
             continue
         d = fact["detail"]
-        if (d["subject"] != subject or d["role"] not in ("independent", "equivalent", "sync", "conflict")
-                or d.get("source_context") == "field" or d.get("target_context") == "field"):
+        if not _pair_judgement(d, subject):
             continue
         a, b = (fact["file"], fact["line"]), (d["target"], d["target_line"])
         if origin == a:
@@ -419,7 +457,7 @@ def proposition_review(root, facts, focus, query, offset):
         selected.append(row)
         if part["kind"] != "exemption":
             topics[part["topic"]].append(row)
-    subject = "proposition comparison"
+    subject = _PROPOSITION_SUBJECT
     reviewed = _pair_reviews(facts, (path, seed["line"]), subject) if len(selected) == 1 else {}
     items, count, limited = [], 0, False
     for f in facts:

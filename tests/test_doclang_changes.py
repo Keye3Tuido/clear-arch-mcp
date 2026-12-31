@@ -631,6 +631,72 @@ class StatementRoles(Knowledge):
             self.assertEqual(pair["constraint"]["relation"], expected, bound)
 
 
+class OrdinaryMaintenance(Knowledge):
+    def test_unparsed_dependency_surfaces_on_change_without_a_line_query(self):
+        self.write("rules.md", "办卡当天起算，七日内有效。")
+        self.write("faq.md", "周一办卡，周日仍能进场。")
+        self.write("other.md", "雨天照常开放。")
+        self.assertNotIn("proposition_review", self.view("faq.md", query=":1"))
+        v = self.view()
+        entry = decision(unit(v, "faq.md", 1), unit(v, "rules.md", 1), subject="入场资格的最后一天")
+        entry.update(decision="示例依赖有效期", reason="周一计为第一天，周日是第七天。")
+        service.record_decisions(self.root, [entry])
+        self.assertEqual(self.view("rules.md")["impact"]["dependencies"], 1)
+        self.commit()
+        self.write("rules.md", "办卡当天起算，五日内有效。")
+        for report in (service.context(self.root), self.check(scope="changed")):
+            docs = report["architecture"]["documents"]
+            row, = docs["maintenance"]["items"]
+            self.assertEqual((row["file"], row["target"], row["action"]), ("faq.md", "rules.md", "recheck_relation"))
+        self.assertEqual(self.view("rules.md")["impact"]["dependencies"], 0)
+        self.write("faq.md", "周一办卡，周五仍能进场。")
+        v = self.view()
+        old, = v["relations"]
+        entry = decision(unit(v, "faq.md", 1), unit(v, "rules.md", 1), subject=old["subject"], replaces=old["key"])
+        entry.update(decision="同步示例", reason="周一计为第一天，周五是第五天。")
+        service.record_decisions(self.root, [entry])
+        restored = service.context(self.root)["architecture"]["documents"]["maintenance"]["items"]
+        self.assertEqual([r["action"] for r in restored], ["constraint"])
+        self.assertEqual(self.view("rules.md")["impact"]["dependencies"], 1)
+
+    def test_one_lead_per_topic_ignores_private_and_reviewed_pairs(self):
+        rule = "如果已付费，开放下载。"
+        self.write("a.md", rule)
+        self.write("secrets.md", rule)
+        self.write("demo.md", "例如，" + rule)
+        self.assertNotIn("maintenance", self.view("a.md"))
+        self.write("b.md", rule)
+        v = self.view("a.md", "b.md")
+        subject = self.view("a.md", query=":1")["proposition_review"]["subject"]
+        entry = decision(unit(v, "a.md", 1), unit(v, "b.md", 1), "independent", subject=subject)
+        service.record_decisions(self.root, [entry])
+        self.assertNotIn("maintenance", self.view("a.md"))
+        for i in range(20):
+            self.write(f"group{i}.md", rule)
+        row, = self.view("a.md")["maintenance"]["items"]
+        self.assertTrue(row["target"].startswith("group"))
+        self.assertEqual(row["action"], "review_proposition")
+
+    def test_changed_rule_finds_related_prose_without_prompt_or_recorded_edge(self):
+        rule = "企业用户每天最多导出10份报表。"
+        self.write("rules.md", "完成认证后：\n\n" + rule)
+        self.write("guide.md", rule)
+        self.write("notes.md", "员工每月最多创建10个项目。")
+        self.commit()
+        self.write("rules.md", "仅当已付费：\n\n" + rule)
+        self.assertNotIn("maintenance", service.context(self.root, query="billing")["architecture"]["documents"])
+        for report in (service.context(self.root), self.check(scope="changed")):
+            docs = report["architecture"]["documents"]
+            row, = docs["maintenance"]["items"]
+            self.assertEqual((row["action"], row["file"], row["line"]), ("review_proposition", "rules.md", 3))
+            self.assertEqual((row["target"], row["target_line"]), ("guide.md", 1))
+        self.assertEqual(self.view("rules.md")["impact"]["dependencies"], 0)
+        self.assertFalse(self.graph()[0].deps)
+        self.write("rules.md", "仅当已付费：\n\n" + rule.replace("10", "5"))
+        row, = self.view("rules.md")["maintenance"]["items"]
+        self.assertEqual(row["action"], "compare")
+
+
 class PropositionDecisions(Knowledge):
     rule = "企业用户每天最多导出10份报表。"
 

@@ -12,14 +12,14 @@ _BROKEN = {"missing-file", "missing-anchor", "missing-definition", "unverified-a
            "ambiguous-anchor", "ambiguous"}
 
 
-def maintenance(facts, focus, query, offset, *, cross_file=False):
+def maintenance(facts, focus, query, offset, *, cross_file=False, leads=()):
     """Direct evidence for an ordinary change. Never promote spelling matches to edges."""
     terms = {word.strip("`").casefold() for word in query.split()[:8]
              if 2 <= len(word) <= 100 and word.strip("`").replace(".", "_").isidentifier()}
     if not focus and not terms:
         return None
     buckets = {k: [] for k in ("repair_reference", "recheck_relation", "resolve_conflict", "disambiguate",
-                               "constraint", "compare", "sync", "possible_use")}
+                               "constraint", "compare", "sync", "possible_use", "review_proposition")}
     seen = set()
     for f in facts:
         name, line, kind, data = f["file"], f["line"], f["kind"], f["detail"]
@@ -64,6 +64,13 @@ def maintenance(facts, focus, query, offset, *, cross_file=False):
                 if k in data:
                     row[k] = data[k]
             bucket.append(row)
+    for (name, line), (target, at) in leads:
+        identity = (name, line, "review_proposition", target, at, None)
+        if identity not in seen:
+            seen.add(identity)
+            if len(buckets["review_proposition"]) < offset + _PAGE:
+                buckets["review_proposition"].append({"file": name, "line": line, "action": "review_proposition",
+                                                       "target": target, "target_line": at, "status": "candidate"})
     if seen:
         rows = [r for group in buckets.values() for r in group]
         return {"total": len(seen), "items": rows[offset:offset + _PAGE]}

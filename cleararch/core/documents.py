@@ -176,7 +176,8 @@ def describe(root, graph, selected, lookup=None):
         if paths and query.strip():
             pages = {f["file"] for f in facts if f["kind"] == "doc.file"}
             cross_file = any(p in graph.files and p not in pages for p in focus)
-        if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file):
+        leads = navigation.proposition_leads(facts, scope) if scope and not query.strip() else ()
+        if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file, leads=leads):
             result["maintenance"] = work
             if work["total"] > offset + len(work["items"]):
                 result["next_offset"] = offset + len(work["items"])

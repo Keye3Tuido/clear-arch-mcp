@@ -83,6 +83,8 @@ INSTRUCTIONS = (
     "from matches alone. Preserve meaning, attribution, conditions, exceptions, sequence, links, assets "
     "and unknown syntax. Use ordinary edits for content and preview structural edits with arch_organize. "
     "For limits, defaults, conditions and modals inspect proposition_review at the relevant line. "
+    "For review_proposition, query the indicated source line for all pages of related statements. "
+    "If parsing misses a dependency, use both original units and their hashes to record a verified uses relation. "
     "A constraint relation compares numeric predicates assuming the same scope. It never proves safe replacement. "
     "For single-proposition pairs, reuse confirmed semantic_review only for its exact subject. "
     "Look up truncated reasons by key in the decision journal. Recheck stale or ambiguous pairs against both originals. "

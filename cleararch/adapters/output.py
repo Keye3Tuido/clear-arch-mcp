@@ -98,6 +98,8 @@ def _architecture(data: dict) -> list[str]:
                              "Possible uses alone do not establish dependencies.")
                 for row in work["items"]:
                     target = " -> " + row["target"] if row.get("target") else ""
+                    if target and row.get("target_line"):
+                        target += f":{row['target_line']}"
                     lines.append(f"{row['action']} {row['file']}:{row['line']}{target}")
             if plan := docs.get("plan"):
                 lines.append(f"Review {plan['total']} items across {plan['selected_files']} selected documents. "

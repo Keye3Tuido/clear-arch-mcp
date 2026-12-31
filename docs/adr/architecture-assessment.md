@@ -22,7 +22,7 @@ Full project. 52 rules assessed: info 19, n/a 3, pass 18, review 7, warn 5.
 | DEP-10 | auto | pass | no framework base classes or annotations inside |
 | DEP-11 | semantic | review | 0 type or platform switches found in inner layers |
 | CMP-01 | semantic | review | 21 files with many types or methods in scope |
-| CMP-02 | measure | warn | 104 of 130 frequently co-changing file pairs cross component boundaries (6 direct, 15 indirect, 8... |
+| CMP-02 | measure | warn | 103 of 129 frequently co-changing file pairs cross component boundaries (6 direct, 15 indirect, 8... |
 | CMP-03 | measure | info | no interface has 8 or more methods |
 | CMP-04 | measure | info | release metadata: CHANGELOG.md, pyproject.toml |
 | CMP-05 | measure | info | 13 components; changes often span components: consider grouping by change (CCP) |
@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 19, n/a 3, pass 18, review 7, warn 5.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 1 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 3 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | info | no module-level or static mutable state in inner layers |
@@ -67,7 +67,7 @@ Full project. 52 rules assessed: info 19, n/a 3, pass 18, review 7, warn 5.
 
 - **DEP-03** `{"inner_abstractions":28,"inner_abstractions_implemented_outside":0,"outward_dependencies":0}`
 - **DEP-06** `{"cross_component_dependencies_from_inner_layers":26,"on_concrete_only":0}`
-- **CMP-02** `{"co_changing_pairs":130,"cross_pairs_with_direct_dependency":6,"cross_pairs_with_indirect_dependency":15,"cross_pairs_without_path":83,"pairs_across_components":104,"pairs_within_components":26,"window_days":90}`
+- **CMP-02** `{"co_changing_pairs":129,"cross_pairs_with_direct_dependency":6,"cross_pairs_with_indirect_dependency":15,"cross_pairs_without_path":82,"pairs_across_components":103,"pairs_within_components":26,"window_days":90}`
 - **CMP-03** `{"interfaces":30,"max_methods":7,"wide_interfaces":0}`
 - **CMP-04** `{"change_log":true,"found":["CHANGELOG.md","pyproject.toml"],"version_file":true}`
 - **CMP-05** See full assessment for detailed metrics.
@@ -93,11 +93,11 @@ Full project. 52 rules assessed: info 19, n/a 3, pass 18, review 7, warn 5.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-01** [evidence matches] (2026-12-31, agent): 沿用现有命题复核和约束比较入口。 Reason: 命题查询在原入口合并同主题的双向判断，只有双方都是单命题且有效判断一致时才过滤互不相关的候选。领域数值推理不受影响。
-- **CMP-01** [evidence matches] (2026-12-31, agent): 保持抽取、复核和展示的职责分离。 Reason: 导航复用已经校验的关系事实，输出层格式化结论。真实语料回放和 PropositionDecisions 验证了复用、语境变化和反向分歧。
+- **CLS-01** [evidence matches] (2026-12-31, agent): 沿用现有命题复核和约束比较入口。 Reason: 复用现有文档上下文和维护入口。默认查询将同主题段落交给维护清单，不把候选升级成架构依赖。
+- **CMP-01** [evidence matches] (2026-12-31, agent): 保持抽取、复核和展示的职责分离。 Reason: 导航只按已有主题索引返回坐标，领域层安排维护优先级，输出层显示目标行。OrdinaryMaintenance 验证了跨段复核、去重及显式搜索边界。
+- **DEP-07** [evidence matches] (2026-12-31, agent): 保留内部用例的数据传递。 Reason: 既有 Violation、Graph 等对象属于内部用例输入。新增传递的仅为两组文件名和行号，未向外部展示层传递实体。
 - **CLS-03** [historical] (2026-12-31, agent): 保留插件契约名称。 Reason: checks 与 extract 是插件契约名，语料评分仅在测试中使用，没有改变内层接口。
 - **TST-02** [historical] (2026-12-31, agent): 保留纯函数与项目测试两层验证。 Reason: 集合运算直接调用比较函数，ExemptionScope 使用隔离项目核对原文坐标及增量失效。
 - **BND-02** [historical] (2026-12-31, agent): 输出层只格式化结果。 Reason: 输出仅展示作用域状态、总数和行号，数值判断留在领域层。
 - **CMP-06** [evidence matches] (2026-12-31, agent): 保留安装包和仓库各自的规则文本。 Reason: architecture-rules 两份内容分别服务安装与阅读。用途定义集中在 doclang.md，MCP 文档链接到该定义。
 - **DEP-11** [historical] (2026-12-31, agent): 维持语言插件边界。 Reason: 中英文语句模式由 DocLang 提取，内层按用途和数值谓词判断，没有增加平台分支。
-- **DEP-07** [evidence matches] (2026-12-31, agent): 保留内部诊断对象传递。 Reason: Violation 和评估输入停留在用例内部，命题复核仅返回普通字段和位置。

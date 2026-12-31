@@ -773,6 +773,60 @@ class OrdinaryMaintenance(Knowledge):
         self.assertFalse(any(r["action"] == "review_navigation"
                              for r in self.view().get("maintenance", {}).get("items", [])))
 
+    def test_return_contract_requires_visible_old_sentence_under_the_method(self):
+        old = "A list of matching rows after filtering."
+        new = "A list of matching rows in upload order. internalDetail"
+        source = "/**\n * @returns " + old + "\n */\nexport async function fetchRows<T>(keys: T[]) {}\n"
+        self.write("lib/store.ts", source)
+        manual = "### .fetchRows(keys)\n\nReturns a list of matching rows\nafter filtering.\n"
+        self.write("docs/api.md", manual + "\n### fetchRow\n\n" + old)
+        self.write("docs/history.md", "## History\n\n### fetchRows\n\n" + old)
+        self.write("private/other/docs/api.md", manual)
+        self.write("docs/snippets.md", "### fetchRows\n\n`" + old + "`\n\n```\n" + old + "\n```")
+        self.commit()
+        self.write("lib/store.ts", source.replace("keys: T[]", "keys: readonly T[]"))
+        self.assertNotIn("return_contract", str(self.view().get("maintenance")))
+        self.write("lib/store.ts", source.replace(old, new))
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            row, = [r for r in docs["maintenance"]["items"] if r.get("match") == "return_contract"]
+            self.assertEqual((row["file"], row["line"], row["target"], row["target_line"]),
+                             ("docs/api.md", 3, "lib/store.ts", 2))
+            self.assertNotIn("internalDetail", str(docs))
+        self.write("docs/api.md", manual.replace("after filtering", "in upload order"))
+        self.assertNotIn("return_contract", str(self.view().get("maintenance")))
+
+    def test_return_contract_source_budget_is_visible(self):
+        for n in range(5):
+            self.write(f"code{n}.js", f"/**\n * @returns The original list of documents.\n */\nfunction load{n}() {{}}\n")
+        self.write("api.md", "## load4\n\nReturns the original list of documents.")
+        self.commit()
+        for n in range(5):
+            self.write(f"code{n}.js", f"/**\n * @returns A sorted list of documents.\n */\nfunction load{n}() {{}}\n")
+        docs = self.view()
+        self.assertIn("return_contract_budget", docs["discovery_limits"])
+        self.assertNotIn("return_contract", str(docs.get("maintenance")))
+
+    def test_return_contract_rejects_ambiguous_or_nonpublic_declarations(self):
+        old = "按当前请求的编号返回所有已审核通过的条目。"
+        new = "按提交时间返回所有已审核通过的条目。"
+        source = "/**\n * @return " + old + "\n */\nlistItems() {}\n"
+        for name in ("one", "two"):
+            self.write(name + "/lib.ts", source)
+        self.write("guide.md", "## listItems\n\n" + old)
+        self.write("one/docs/api.md", "## listItems\n\n" + old)
+        self.commit()
+        for name in ("one", "two"):
+            self.write(name + "/lib.ts", source.replace(old, new))
+        docs = self.view()
+        self.assertIn("return_contract_unverified", docs["discovery_limits"])
+        self.assertEqual([r["file"] for r in docs["maintenance"]["items"] if r.get("match") == "return_contract"],
+                         ["one/docs/api.md"])
+        self.write("two/lib.ts", source)
+        self.write("one/lib.ts", source.replace(old, new).replace("listItems", "private listItems"))
+        docs = self.view()
+        self.assertIn("return_contract_unverified", docs["discovery_limits"])
+        self.assertNotIn("return_contract", str(docs.get("maintenance")))
+
     def test_event_guard_reaches_related_calls_without_guessing_from_names(self):
         self.write("bus.ts", "function reset() {\n}\n")
         self.write("guide.md", "# Events\n\nFires on `.reset()`.\n\n调用 `.reset()` 时触发。\n\n"

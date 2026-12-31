@@ -35,6 +35,7 @@ class Changes:
     def __init__(self):
         self.sources = []
         self.events = {}
+        self.contracts = {}
         self.hunk = []
         self.has_comment = False
         self.limited = False

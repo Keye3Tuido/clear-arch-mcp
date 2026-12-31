@@ -183,7 +183,7 @@ Commander.js 的 [兼容属性](https://github.com/tj/commander.js/commit/7d2343
 
 Commander.js 的 [选项存储方式变更](https://github.com/tj/commander.js/commit/832e62a40e1ee466cb1e2fd083d78e6a1a43cda7) 和 [通配命令变更](https://github.com/tj/commander.js/commit/a546970f42082d6ecc617a757bce46bcfe78b25f) 用于检验跨语言手册定位。测试读取两次变更前的文档，用共享示例查找可能需要复核的另一份指南。上游修改范围仅供对照，不能据此认定各语言版本必须同步。
 
-[p-queue 的事件条件变更](https://github.com/sindresorhus/p-queue/commit/aeedf53ccdbff336dfbacdea13cee24516f87978) 用于复测同一调用影响多种事件时的默认定位。将 `ARCH4DOCS_HISTORY` 指向包含 `p-queue` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_event_guard_covers_every_changed_event`。该复测不计入新样本成绩。
+[p-queue 的事件条件变更](https://github.com/sindresorhus/p-queue/commit/aeedf53ccdbff336dfbacdea13cee24516f87978) 用于复测同一调用影响多种事件时的默认定位。将 `ARCH4DOCS_HISTORY` 指向包含 `p-queue` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_event_guard_covers_every_changed_event`。同一测试类的 `test_queue_return_contract_points_to_general_result` 使用[返回契约变更](https://github.com/sindresorhus/p-queue/commit/36e83aa7c58deed3be055001e4786eed5bc17281)，验证通用返回说明与源码注释的对应位置。两项复测均不计入新样本成绩。
 
 | 来源 | 版本 | 该版本的上游许可 |
 | --- | --- | --- |

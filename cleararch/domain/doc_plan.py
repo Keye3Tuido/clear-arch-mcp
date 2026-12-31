@@ -149,13 +149,14 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                 buckets["direct"].append({"file": name, "line": line, "action": "possible_use",
                                           "target": target, "match": origin, "example_context": context})
             continue
-        if origin in ("behavior", "previous_text", "previous_link", "source_address"):
+        if origin in ("behavior", "return_contract", "previous_text", "previous_link", "source_address"):
             key = (name, line, "possible_use", *option, origin)
             if not is_archive(name) and key not in seen:
                 seen.add(key)
                 priority += 1
                 # A likely external move should not hide broken internal links or conflicts.
-                group = {"behavior": "behavior", "source_address": "direct"}.get(origin, "remaining_copy")
+                group = {"behavior": "behavior", "source_address": "direct",
+                         "return_contract": "direct"}.get(origin, "remaining_copy")
                 bucket = buckets[group]
                 if len(bucket) < offset + _PAGE:
                     bucket.append({"file": name, "line": line, "action": "possible_use",

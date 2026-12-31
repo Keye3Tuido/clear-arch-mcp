@@ -99,6 +99,8 @@ def _architecture(data: dict) -> list[str]:
                                  "Use known public option names to check the manual.")
                 if any(v.startswith("addition_") for v in limits):
                     lines.append("Some new interfaces or changed docstrings could not be checked for documentation locations.")
+                if any(v.startswith("return_contract_") for v in limits):
+                    lines.append("Some return contracts could not be verified. Check declarations and overloads.")
                 if "behavior_budget" in limits:
                     lines.append("Partial comparison of changed comments and manual paragraphs. Check remaining scope.")
                 if "document_edit_budget" in limits:
@@ -179,6 +181,8 @@ def _architecture(data: dict) -> list[str]:
                         if "caption_links" in context:
                             marker += f" [shared caption with {context['caption_links']} links]"
                         marker += f" [verify linked example and output at lines {context['line']}-{context['end']}]"
+                    elif row.get("match") == "return_contract":
+                        marker += " [verify the return guarantee across overloads and the shared implementation]"
                     elif row.get("match") == "behavior":
                         marker += " [shared terms in code and comment, verify the behavior and exceptions]"
                     elif row.get("match") == "module_format":

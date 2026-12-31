@@ -9,7 +9,7 @@ from pathlib import Path
 
 from cleararch.domain import doc_outline, doc_plan
 
-from . import additions, behavior, config_growth, example_context, withdrawn
+from . import additions, behavior, config_growth, example_context, return_contracts, withdrawn
 from .ports import files, storage
 
 _SOURCE_SUFFIXES = frozenset("""
@@ -337,7 +337,8 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
     public = set()
     if changes.limited:
         limits.add("behavior_budget")
-    if extras or any(growth) or search:
+    contracts = changes.contracts
+    if extras or any(growth) or search or contracts:
         public = {f["file"] for f in facts if f["kind"] == "doc.file" and not _private(Path(f["file"]))}
         if neighbors or groups or extras:
             for row in additions.evidence(facts, public, neighbors, groups, extras):
@@ -345,7 +346,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                     yield row
         if sentences:
             prose, ignored = withdrawn.located(facts, public, sentences)
-        if search or restrictions:
+        if search or restrictions or contracts:
             ignored.update((f["file"], f["detail"]["section"]) for f in facts
                            if f["kind"] == "doc.unit" and f["detail"].get("section_role"))
         if configs:
@@ -356,7 +357,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                                or replacements.addresses)
     commands = replacements.commands if copies else {}
     if not (hints or paths or runtime or removed or eligible or prose or module or search or restrictions
-            or removed_env or copies):
+            or removed_env or copies or contracts):
         return
     linked = defaultdict(dict)
     linked_units = defaultdict(list)
@@ -390,7 +391,8 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
         if name in linked and f["kind"] == "doc.unit":
             linked_units[name].append((line, d))
         if (f["kind"] == "doc.unit" and d["type"] in ("paragraph", "warning")
-                and (search or restrictions and not doc_plan.is_archive(name)) and name in public
+                and (search or restrictions and not doc_plan.is_archive(name) or (name, d["section"]) in contracts)
+                and name in public
                 and (name, d["section"]) not in ignored and d.get("prose_spans", ()) is not None):
             units[name].append((line, d))
         if removed and f["kind"] == "doc.unit" and d.get("package") in removed and not _private(Path(name)):
@@ -406,7 +408,8 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             if (subject in hints or subject in predicates) and not _private(Path(name)):
                 yield name, line, subject if subject in hints else "is_" + subject, "option_behavior"
         if f["kind"] == "doc.file":
-            if ((search or restrictions or patterns or module or eligible or name in prose or name in linked or commands)
+            if ((search or contracts or restrictions or patterns or module or eligible or name in prose
+                 or name in linked or commands)
                     and not _private(Path(name))):
                 files_by_name[name] = d["hash"]
         elif f["kind"] == "doc.unit" and d["type"] == "paragraph":
@@ -468,6 +471,9 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             if len(source) <= 1024:
                 calls = {} if search and search.events else None
                 text = _prose(source, unit.get("prose_spans", ()), captions=False, flags=True, identifiers=calls)
+                if contract := contracts.get((name, unit["section"])):
+                    if return_contracts.matches(text, contract[2]):
+                        yield name, start, contract[:2], "return_contract"
                 if search:
                     search.read(name, start, text, calls)
                 if restrictions and not doc_plan.is_archive(name):

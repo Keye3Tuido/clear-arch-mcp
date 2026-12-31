@@ -99,6 +99,8 @@ INSTRUCTIONS = (
     "and the active theme before editing. Preserve links and attachments. "
     "For previous_link verify whether the other page still needs that URL. "
     "For source_address compare the former URL or repository with the current code. Verify labels and fragments. "
+    "For return_contract compare the old manual sentence with the changed return annotation. "
+    "Check all overloads and the implementation. State shared guarantees separately from type-specific details. "
     "For previous_text compare the old statement, command or runtime requirement with the edited target. "
     "Check scope and exceptions before updating a copy. Preserve independent variants and release history. "
     "For command_limit check whether the added flag is an exception. Keep the default behavior explicit. "

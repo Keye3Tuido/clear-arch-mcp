@@ -149,7 +149,7 @@ class ScopeIndex:
 
 
 def _alternatives(groups, scopes):
-    """Only different named groups within one verified partition are disjoint."""
+    """Select peers on one grouping axis, keeping unassigned claims visible."""
     if not scopes or len({axis for axis, _ in scopes.values()}) != 1:
         return lambda point: (groups,)
     by_label = defaultdict(lambda: defaultdict(list))
@@ -192,6 +192,47 @@ def _differences(groups, subject, reviewed, scopes):
                 "target_value": old, "target_value_line": at}}
 
 
+_FIELD_LABELS = {"type", "default", "values", "类型", "默认值", "取值", "可选值"}
+
+
+def _field_owners(facts):
+    """Identify repeated parameter blocks, without turning headings into reviewed scopes."""
+    page = heading = block = None
+    stack, siblings, blocks, sections = [], {}, {}, set()
+    for f in facts:
+        kind, d = f["kind"], f["detail"]
+        if f["file"] != page:
+            page, heading, block = f["file"], None, None
+            stack.clear()
+        if kind == "doc.unit":
+            block = None
+            if d["type"] == "heading":
+                level = d.get("level", 1)
+                while stack and stack[-1][0] >= level:
+                    stack.pop()
+                title = d.get("title", "").strip("`")
+                heading = None
+                if (level > 1 and not d.get("section_role") and len(title) < 256
+                        and all(part.isidentifier() for part in title.split("."))):
+                    parent = stack[-1][1] if stack else 0
+                    # A repeated API layout in one chapter says nothing about another.
+                    chapter = next((line for depth, line in reversed(stack) if depth <= 2), 0)
+                    heading = (page, parent, level), (page, chapter), key(title)
+                stack.append((level, f["line"]))
+            else:
+                if heading and d["type"] == "paragraph" and d.get("prose_spans"):
+                    block = f["line"], heading
+                heading = None
+        elif (kind == "doc.definition" and block and block[0] == f["line"]
+              and d["name"].casefold() in {"type", "类型"} and d["aspect"] == "definition"):
+            group, chapter, owner = block[1]
+            if siblings.setdefault(group, owner) != owner:
+                sections.add(chapter)
+            blocks[page, f["line"]] = (chapter, owner)
+            block = None
+    return {point: ("field", owner) for point, (chapter, owner) in blocks.items() if chapter in sections}
+
+
 def candidates(facts, declarations=()):
     """Group evidence by subject before selecting representative comparisons."""
     copies, claims = {}, defaultdict(lambda: defaultdict(list))
@@ -199,6 +240,7 @@ def candidates(facts, declarations=()):
     reviewed, scopes = set(), defaultdict(dict)
     stale = defaultdict(dict)
     literals, qualifiers = defaultdict(set), {}
+    fields = set()
     code = defaultdict(list)
     for f in declarations:
         d = f["detail"]
@@ -246,6 +288,8 @@ def candidates(facts, declarations=()):
             if d.get("qualified"):
                 qualifiers[subject] = d["qualifier"]
                 continue
+            if d["aspect"] == "definition" and d["name"].casefold() in _FIELD_LABELS:
+                fields.add(subject)
             # A dynamic value prevents comparison but still counts as a declaration.
             if len(code.get(label, ())) == 1 and isinstance(code[label][0]["detail"].get("value"), str):
                 decl = code[label][0]
@@ -257,9 +301,15 @@ def candidates(facts, declarations=()):
                         "value_line": f["line"], "code_value": decl["detail"]["value"]}}
     for groups in quantities.values():
         yield from _differences(groups, "quantity in matching prose", reviewed, None)
+    owners = None
     for subject, groups in claims.items():
         groups = _durations(groups, literals.get(subject, ()))
-        for candidate in _differences(groups, subject, reviewed, scopes.get(subject)):
+        partition = scopes.get(subject)
+        if len(groups) > 1 and subject in fields and not partition and subject not in stale:
+            if owners is None:
+                owners = _field_owners(facts)
+            partition = owners
+        for candidate in _differences(groups, subject, reviewed, partition):
             if subject in qualifiers:
                 candidate["detail"]["qualifier"] = qualifiers[subject]
             if anchors := stale.get(subject):

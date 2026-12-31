@@ -369,6 +369,62 @@ class ScopeEvidence(Knowledge):
 
 
 class Quantities(Knowledge):
+    def test_repeated_field_labels_compare_the_same_option_across_manuals(self):
+        guide = "# API\n\n## size\n\nType: `number`\n\n## `shade`\n\nType: `string`\n"
+        self.write("a.md", guide)
+        self.write("b.md", guide.replace("`number`", "`boolean`"))
+        comparisons = self.comparisons()
+        self.assertEqual(len(comparisons), 1)
+        self.assertEqual((comparisons[0]["subject"], comparisons[0]["target_line"], comparisons[0]["value_line"]),
+                         ("Type (definition)", 5, 5))
+        self.assertFalse(self.graph()[0].deps)
+        self.write("b.md", guide)
+        self.assertFalse(self.comparisons())
+        self.assertEqual(len(self.view()["definitions"]), 4)
+        self.write("c.md", "Type: `unknown`\n")
+        self.assertTrue(self.comparisons())
+        self.assertTrue(all(row["target"] == "c.md" or row["document_value"] == "unknown"
+                            for row in self.comparisons()))
+
+    def test_field_grouping_requires_repeated_structure_and_preserves_named_claims(self):
+        self.write("guide.md", "# 参数\n\n## 宽度\n\n类型：`number`\n默认值：`3`\n\n"
+                               "## 颜色\n\n类型：`string`\n默认值：`blue`\n")
+        self.assertFalse(self.comparisons())
+        self.write("other.md", "# 文档\n\n## one\n\nRate: `1`\n\n## two\n\nRate: `2`\n")
+        self.assertEqual([d["subject"] for d in self.comparisons()], ["Rate (definition)"])
+        self.write("isolated.md", "# API\n\n## one\n\nType: `boolean`\n")
+        self.write("peer.md", "# API\n\n## two\n\nType: `string`\n")
+        self.assertTrue(any(d["subject"] == "Type (definition)" for d in self.comparisons()))
+
+    def test_field_pattern_does_not_qualify_an_unrelated_chapter(self):
+        self.write("mixed.md", "# Manual\n\n## API\n\n### count\n\nType: `number`\n\n"
+                               "### title\n\nType: `string`\n\n## Protocol\n\n### token\n\nType: `bytes`\n")
+        pairs = self.comparisons()
+        self.assertEqual(len(pairs), 2)
+        self.assertTrue(all("bytes" in (r["document_value"], r["target_value"]) for r in pairs))
+
+    def test_dotted_fields_keep_parent_names_and_compare_matching_members(self):
+        first = "# Hooks\n\n## load.start\n\nType: `string`\\\nDefault: `'begin'`\n"
+        second = "\n## save.start\n\nType: `string`\\\nDefault: `'writing'`\n"
+        self.write("a.md", first + second)
+        self.assertFalse(self.comparisons())
+        self.write("b.md", first.replace("begin", "boot") + second)
+        row, = self.comparisons()
+        self.assertEqual((row["subject"], row["value_line"], row["target_value_line"]),
+                         ("Default (definition)", 6, 6))
+
+    def test_field_inference_never_overrides_manual_scope_or_code_comparisons(self):
+        self.write("guide.md", "# API\n\n## unit\n\nType: `number`\n\n## label\n\nType: `string`\n")
+        facts = [f for f in self.graph()[0].facts if f["kind"].startswith("doc.")]
+        decl = {"file": "types.py", "line": 1, "detail": {"name": "Type", "aspect": "definition", "value": "int"}}
+        self.assertEqual(sum("code_value" in f["detail"] for f in knowledge.candidates(facts, [decl])), 2)
+        for status in ("confirmed", "stale"):
+            scope = {"file": "guide.md", "line": 5, "kind": "doc.relation", "detail": {
+                "target": "guide.md", "target_line": 1, "subject": "Type (definition)",
+                "role": "scope", "status": status, "partition": "service", "scope_label": "API"}}
+            row, = [f["detail"] for f in knowledge.candidates(facts + [scope]) if f["detail"]["role"] == "compare"]
+            self.assertEqual("stale_scopes" in row, status == "stale")
+
     def comparisons(self):
         return [f["detail"] for f in self.graph()[0].facts
                 if f["kind"] == "doc.candidate" and f["detail"]["role"] == "compare"]

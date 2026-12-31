@@ -845,6 +845,24 @@ class HistoricalChanges(Documents):
         self.assertTrue(any(f["kind"] == "doc.link" and f["line"] == 833 and f["detail"]["status"] == "resolved"
                             and f["detail"].get("fragment") == "hooksbeforeretry" for f in self.graph()[0].facts))
 
+    def test_ora_field_labels_keep_only_same_option_differences(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "ora"
+        if not repo.is_dir():
+            self.skipTest("requires ora under ARCH4DOCS_HISTORY")
+        rev = "bc3a28363a9873304ffb56420cb55fe83a7f41e8"
+        self.write("readme.md", subprocess.check_output(["git", "-C", repo, "show", rev + "^:readme.md"]))
+
+        def candidates():
+            return [f for f in self.graph()[0].facts if f["kind"] == "doc.candidate"]
+
+        initial = candidates()
+        self.assertTrue(initial)
+        self.assertTrue(all(f["detail"]["role"] == "duplicate" for f in initial))
+        self.write("reference.md", "# API\n\n## text\n\nType: `number`\n\n## options\n\nType: `object`\n")
+        row, = [f for f in candidates() if f["detail"]["role"] == "compare"]
+        self.assertEqual((row["file"], row["line"], row["detail"]["target"], row["detail"]["target_line"]),
+                         ("reference.md", 5, "readme.md", 45))
+
     def test_ora_callback_qualification_follows_changed_interface(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "ora"
         if not repo.is_dir():

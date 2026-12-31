@@ -229,6 +229,8 @@ Commander.js 的 [选项存储方式变更](https://github.com/tj/commander.js/c
 
 复现 [标题术语联动](docs/arch4docs.md#rust-book-标题术语复测) 时，将 `ARCH4DOCS_HISTORY` 指向包含 `book` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_book_heading_term_reaches_index_and_both_chapters`。测试读取 [f78ab89](https://github.com/rust-lang/book/commit/f78ab89d7545ac17780e6a367055cc089f4cd2ec) 和父版本的四篇文档。
 
+[第七批首次修订评测](docs/arch4docs.md#第七批首次修订评测) 使用 p-map 的单页 API 手册、Hatch 的多页手册和发布历史，并单列 pipx 的发行说明及文档整理任务。下表所示版本是 Git 历史抽样起点。只在本地临时副本读取上游文件，不执行上游程序，不分发上游文件。
+
 [p-retry 和 Pydantic Settings 的首次修订评测](docs/arch4docs.md#p-retry-和-pydantic-settings-的首次修订评测) 核对重试时序、配置边界、参数序列化和无须改写手册的情况。使用以下仓库固定版本及其历史作为本地输入，不执行上游代码，不分发上游文件。
 
 [p-limit 和 HTTP Core 的首次修订评测](docs/arch4docs.md#p-limit-和-http-core-的首次修订评测) 对照单页 API 说明、使用示例和多页手册的同步范围。使用下列 Git 版本的历史文件在临时目录评测，不执行上游代码，不分发上游文档。
@@ -241,6 +243,9 @@ Commander.js 的 [选项存储方式变更](https://github.com/tj/commander.js/c
 
 | 来源 | 版本 | 该版本的上游许可 |
 | --- | --- | --- |
+| [p-map](https://github.com/sindresorhus/p-map/tree/0efc93a561d6b6953153eca1b610d3cf3488a95d) | 0efc93a | [MIT](https://github.com/sindresorhus/p-map/blob/0efc93a561d6b6953153eca1b610d3cf3488a95d/license) |
+| [Hatch](https://github.com/pypa/hatch/tree/8ba1ac26edf0f088dc5d4efd69d8c70cd33c1737) | 8ba1ac2 | [MIT](https://github.com/pypa/hatch/blob/8ba1ac26edf0f088dc5d4efd69d8c70cd33c1737/LICENSE.txt) |
+| [pipx](https://github.com/pypa/pipx/tree/0804e40807c333b5fac3a3432747054ae26eed91) | 0804e40 | [MIT](https://github.com/pypa/pipx/blob/0804e40807c333b5fac3a3432747054ae26eed91/LICENSE) |
 | [p-retry](https://github.com/sindresorhus/p-retry/tree/ac3c4cdb7f015e1f71825e4274e2323a49b615eb) | ac3c4cd | [MIT](https://github.com/sindresorhus/p-retry/blob/ac3c4cdb7f015e1f71825e4274e2323a49b615eb/license) |
 | [Pydantic Settings](https://github.com/pydantic/pydantic-settings/tree/533010f0509559a6d4bc44ea72f721e69e23f77b) | 533010f | [MIT](https://github.com/pydantic/pydantic-settings/blob/533010f0509559a6d4bc44ea72f721e69e23f77b/LICENSE) |
 | [p-limit](https://github.com/sindresorhus/p-limit/tree/a8a6fbec4e0e866d6d779b10889bb4f5567e70eb) | a8a6fbe | [MIT](https://github.com/sindresorhus/p-limit/blob/a8a6fbec4e0e866d6d779b10889bb4f5567e70eb/license) |

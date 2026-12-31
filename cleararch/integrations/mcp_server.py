@@ -85,6 +85,8 @@ INSTRUCTIONS = (
     "for references to a lost anchor. For deprecations search for the existing migration or deprecated guide "
     "separately from the old API. Retry exact inline call spelling and inspect source examples for event names "
     "that only occur in code blocks. Ordinary query example_hits and related_manuals are reading hints only. "
+    "Use test_hits and test_material for edge cases. Check implementation and current manuals before editing. "
+    "manual_entry is an overview to inspect for scope and placement, not a matched statement. "
     "Shared examples do not establish authority or require synchronized edits. Check the "
     "surrounding instructions, never infer a rule from an example. For review_navigation verify whether the edited "
     "heading belongs between the two listed peers, then recheck anchors. Preserve intentional omissions. "

@@ -2825,6 +2825,59 @@ class GroupedSearch(Knowledge):
             self.assertNotIn("setting_examples", item)
         self.assertFalse(self.graph()[0].deps)
 
+    def test_task_search_keeps_test_material_pageable_with_one_strong_pointer(self):
+        self.write("docs/index.md", "# Overview\n")
+        self.write("docs/tests/guide.md", "Automatic checks.\n\n" * 13)
+        self.write("tests/README.md", "Automatic testing.\n")
+        self.write("spec/usage.md", "Automatic handling.\n")
+        self.write("tests/input.md", "Automatic links and protocols.\n\nAutomatic links.")
+        self.write("tests/other.md", "Automatic links and protocols.")
+        self.write("CHANGELOG.md", "Automatic links and protocols.")
+        self.write("tests/secrets.md", "Automatic links and protocols.")
+        query = "Automatic links protocols"
+        data, summary = reports.context(self.root, (), query=query)
+        first = data["architecture"]["documents"]
+        self.assertEqual(first["test_hits"], [{"file": "tests/input.md", "line": 1}])
+        self.assertEqual(first["manual_entry"], "docs/index.md")
+        self.assertIn("test material", summary)
+        self.assertNotIn("docs/index.md", {r["file"] for r in first["occurrences"]})
+        last = self.view(query=query, offset=12)
+        self.assertNotIn("test_hits", last)
+        self.assertNotIn("next_offset", last)
+        rows = first["occurrences"] + last["occurrences"]
+        self.assertEqual(len({(r["file"], r["line"]) for r in rows}), 19)
+        self.assertEqual({r["file"] for r in rows[:15]}, {"docs/tests/guide.md", "tests/README.md", "spec/usage.md"})
+        self.assertTrue(all(r.get("test_material") for r in rows[15:-1]))
+        self.assertTrue(rows[-1]["archive"])
+        direct = self.view("tests/input.md", query=query)
+        self.assertNotIn("manual_entry", direct)
+        self.assertEqual([r["match_line"] for r in direct["occurrences"]], [1, 3])
+        self.assertFalse(any("test_material" in r for r in direct["occurrences"]))
+        self.write("docs/index.md", "Automatic links and protocols.\n")
+        self.assertNotIn("manual_entry", self.view(query=query))
+
+    def test_task_search_prefers_a_contiguous_phrase_over_incidental_substrings(self):
+        self.write("a.md", "WikiLinks are automatically assigned a label in text.\n")
+        self.write("b.md", "* __Automatic links__\n")
+        docs = self.view(query="Recognize additional URL schemes in automatic links")
+        self.assertEqual([r["file"] for r in docs["occurrences"]], ["b.md", "a.md"])
+
+    def test_short_connective_does_not_promote_an_unrelated_phrase(self):
+        self.write("a.md", "Support the existing ASGI adapter.")
+        self.write("b.md", "Support for HTTP.")
+        docs = self.view(query="Drop support for ASGI")
+        self.assertEqual(docs["occurrences"][0]["file"], "a.md")
+
+    def test_single_and_grouped_search_keep_test_material_before_archives(self):
+        for path in ("__tests__/input.md", "guide.md", "test/data.txt", "history.md"):
+            self.write(path, "Read `entry` in this guide.")
+        for docs in (self.view(query="entry"), self.find(terms=[["Read"], ["`entry`"]])):
+            rows = docs["occurrences"]
+            self.assertEqual(len(rows), 4)
+            self.assertEqual(rows[0]["file"], "guide.md")
+            self.assertTrue(rows[-1]["archive"])
+            self.assertTrue(all(r["test_material"] for r in rows[1:3]))
+            self.assertNotIn("test_hits", docs)
 
     def test_task_query_prioritizes_inline_terms_across_pages_and_keeps_offsets(self):
         self.write("LICENSE.md", "To use this library.\n\n" * 26)

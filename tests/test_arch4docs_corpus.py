@@ -900,6 +900,33 @@ class HistoricalChanges(Documents):
         self.write("readme.md", read(rev, "readme.md"))
         self.assertNotIn("option_requirement", str(service.context(self.root)["architecture"]["documents"]["maintenance"]))
 
+    def test_markdown_task_keeps_strong_test_match_beside_current_manuals(self):
+        if not (Path(os.environ["ARCH4DOCS_HISTORY"]) / "markdown").is_dir():
+            self.skipTest("requires Python-Markdown under ARCH4DOCS_HISTORY/markdown")
+        rev = "527b81ee8add2782e97db5c27e35ba46c1779b71"
+        git = self.restore_site("markdown", rev)
+        for path in ("tests/basic/markdown-syntax.txt", "tests/extensions/extra/markdown-syntax.txt",
+                     "tests/extensions/toc.txt", "markdown/inlinepatterns.py"):
+            self.write(path, git("show", rev + "^:" + path))
+        self.commit()
+        self.write("markdown/inlinepatterns.py", git("show", rev + ":markdown/inlinepatterns.py"))
+        query = git("log", "-1", "--format=%s", rev).decode().strip()
+        docs = service.context(self.root, query=query)["architecture"]["documents"]
+        self.assertEqual(docs["manual_entry"], "docs/index.md")
+        self.assertEqual(docs["test_hits"], [{"file": "tests/basic/markdown-syntax.txt", "line": 833}])
+        self.assertEqual(len(docs["occurrences"]), 12)
+        self.assertTrue(all(r["file"].startswith("docs/") for r in docs["occurrences"]))
+        self.assertFalse(any(r["file"] == "docs/index.md" for r in docs["occurrences"]))
+        selected = service.context(self.root, ["tests/basic/markdown-syntax.txt"], query=query)
+        first = selected["architecture"]["documents"]["occurrences"][0]
+        self.assertEqual((first["file"], first["match_line"]), ("tests/basic/markdown-syntax.txt", 833))
+
+        self.write("docs/index.md", git("show", rev + ":docs/index.md"))
+        updated = service.context(self.root, query=query)["architecture"]["documents"]
+        top = updated["occurrences"][0]
+        self.assertEqual((top["file"], top["match_line"]), ("docs/index.md", 123))
+        self.assertNotIn("manual_entry", updated)
+
     def test_markdown_release_pages_follow_current_api_evidence(self):
         if not (Path(os.environ["ARCH4DOCS_HISTORY"]) / "markdown").is_dir():
             self.skipTest("requires Python-Markdown under ARCH4DOCS_HISTORY/markdown")

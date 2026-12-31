@@ -900,11 +900,24 @@ def quantity_review(facts, focus, query, offset):
     return result
 
 
+def _test_material(name):
+    """Classify locations, not authority. Keep manuals about testing in the manual tier."""
+    parts = name.casefold().split("/")
+    if parts[-1].split(".")[0] == "readme":
+        return False
+    for part in parts[:-1]:
+        if part in {"docs", "doc", "wiki"}:
+            return False
+        if part in {"test", "tests", "__tests__"}:
+            return True
+    return False
+
+
 def _related_manuals(units, hits):
     # The text scan may stop mid-page. Compare indexed digests without reading more files.
     blocks = defaultdict(dict)
     for name, entries in units.items():
-        if not public_manual(name):
+        if not public_manual(name) or _test_material(name):
             continue
         history = False
         for line, unit in entries:
@@ -931,12 +944,14 @@ def _task_terms(query):
     return weights
 
 
-def _task_hit(lines, start, end, weights):
+def _task_hit(lines, start, end, weights, phrases):
     # Score a single line so unrelated words across a long section cannot accumulate.
     best, hit = 0, None
     for at in range(start - 1, end):
         text = lines[at].casefold()
         score = sum(value for term, value in weights.items() if term in text)
+        if score and any(phrase.search(text) for phrase in phrases):
+            score += 3
         if score > best:
             best, hit = score, at
     return best, hit
@@ -973,12 +988,26 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
     # Apply the page boundary after prioritizing live manuals, including on later pages.
     ordinary = not (groups or lookup or code)
     ranked = ordinary and len(terms) > 1
+    phrases = ()
+    if ranked:
+        words = [word.strip("`").casefold() for word in example_context.query_words(query)]
+        # Markdown emphasis may put underscores directly against either word.
+        phrases = tuple(re.compile(r"(?<![^\W_])" + re.escape(a) + r"""[\s"“”'`*_]{1,6}""" +
+                                   re.escape(b) + r"(?![^\W_])")
+                        for a, b in zip(words, words[1:])
+                        if a in terms and b in terms and min(len(a), len(b)) >= 4 and a != b)
     best = []
     examples = example_context.ExampleSearch(query) if ordinary else None
-    names = sorted(files_by_name, key=doc_plan.is_archive) if groups or ordinary else files_by_name
+    # Retain strong matches from tests as separate reading locations, even if a
+    # whole page of manual matches precedes them. Do not change explicit lookups.
+    general = (ordinary or bool(groups)) and not focus
+    tests = {name for name in files_by_name if _test_material(name)} if general else set()
+    strongest_test = None
+    names = (sorted(files_by_name, key=lambda p: (doc_plan.is_archive(p), p in tests))
+             if groups or ordinary else files_by_name)
     for name in names:
         archive = doc_plan.is_archive(name)
-        if ranked and seen > offset + 12 and best[0][0] and archive:
+        if ranked and seen > offset + 12 and best[0][0] > 0 and archive:
             skipped += 1
             continue
         digest = files_by_name[name]
@@ -1027,7 +1056,7 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
                     if (name, at) not in definitions:
                         hit = at - 1
             elif ranked:
-                score, hit = _task_hit(lines, line, u["end"], terms)
+                score, hit = _task_hit(lines, line, u["end"], terms, phrases)
             else:
                 hit = next((i for i in range(line - 1, u["end"])
                             if any(t in lines[i].casefold() for t in terms)), None)
@@ -1041,11 +1070,15 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
                 row = {"file": name, "line": line, "end": u["end"], "hash": u["hash"],
                        "match_line": hit + 1, "type": u["type"]}
                 if ranked:
-                    if u["type"] == "heading" and not archive and not history:
+                    if u["type"] == "heading" and not archive and not history and name not in tests:
                         if settings := example_context.setting_examples(lines, units[name], index, terms):
                             row["setting_examples"] = settings
                             score += 32
-                    candidate = (not archive, score, -seen, row)
+                    tier = 0 if archive else 1 if name in tests else 2
+                    if (tier == 1 and not offset and score > max(terms.values())
+                            and (not strongest_test or score > strongest_test[0])):
+                        strongest_test = score, name, hit + 1
+                    candidate = (tier, score, -seen, row)
                     if len(best) < offset + 12:
                         heapq.heappush(best, candidate)
                     else:
@@ -1076,7 +1109,19 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
         for row in matches:
             if doc_plan.is_archive(row["file"]):
                 row["archive"] = True
+            elif row["file"] in tests:
+                row["test_material"] = True
     result = {"occurrences": matches, "search": search}
+    if strongest_test:
+        score, path, line = strongest_test
+        if not any(r["file"] == path and r["match_line"] == line for r in matches):
+            result["test_hits"] = [{"file": path, "line": line}]
+        # A stronger test match may mean the topic is new to the manual.
+        # Only suggest an existing entry point, never label it a text hit.
+        if score > max((weight for tier, weight, _, _ in best if tier == 2), default=0):
+            entries = [p for p in files_by_name if p.casefold() in {"docs/index.md", "doc/index.md"}]
+            if len(entries) == 1 and all(r["file"] != entries[0] for r in matches):
+                result["manual_entry"] = entries[0]
     if examples and examples.rows:
         result["example_hits"] = examples.rows
     if not focus and (ordinary or groups):

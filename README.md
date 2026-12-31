@@ -193,6 +193,8 @@ Commander.js 的 [选项存储方式变更](https://github.com/tj/commander.js/c
 
 [globby 全局忽略规则变更](https://github.com/sindresorhus/globby/commit/51555b26d780002f2fe7b2aaddc45f36d8ad339d) 用于验证新增选项时能否找到另一节中的文件系统要求。将 `ARCH4DOCS_HISTORY` 指向包含 `globby` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_globby_new_option_checks_existing_adapter_requirement`。测试在临时副本中分别核对未修订、只补充状态查询和同步修订读取条件的结果。
 
+[Python-Markdown 自动链接变更](https://github.com/Python-Markdown/markdown/commit/527b81ee8add2782e97db5c27e35ba46c1779b71) 用于检查测试文本和现行手册的排序。将 `ARCH4DOCS_HISTORY` 指向包含 `markdown` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_markdown_task_keeps_strong_test_match_beside_current_manuals`。测试使用该提交的标题查询，核对总览入口、测试位置、显式路径检索和修订后的正文位置。详见[自动链接复测](docs/arch4docs.md#python-markdown-自动链接复测)。
+
 [Python-Markdown 强调语法处理器变更](https://github.com/Python-Markdown/markdown/commit/6f825aa753d672ec2d8ec5bc7b70d14b919d2fe1) 用于核对现行 API 手册优先级和历史页分页。测试还检查旧类声明与手册引用的位置，并在更新引用后核对提示是否消失。站点插件的渲染结果不在测试范围内。将 `ARCH4DOCS_HISTORY` 指向包含 `markdown` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_markdown_release_pages_follow_current_api_evidence`。
 
 [Ky 和 Uvicorn 的独立评测](docs/arch4docs.md#ky-和-uvicorn-的独立评测) 使用回调、重试、协议和运行时选择等真实变更，核对维护范围、信息保全及无需修改文档时的误报。

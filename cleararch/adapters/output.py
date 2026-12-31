@@ -321,6 +321,10 @@ def _architecture(data: dict) -> list[str]:
             for peer in docs.get("related_manuals", ()):
                 lines.append(f"{peer['file']}:{peer['line']} shares {peer['shared']} examples with "
                              f"{peer['source']}:{peer['source_line']}. Review applicability separately.")
+            if entry := docs.get("manual_entry"):
+                lines.append(f"Tests match more closely than current prose. Check {entry} for scope and placement.")
+            for hit in docs.get("test_hits", ()):
+                lines.append(f"{hit['file']}:{hit['line']} test material, check boundary cases against the implementation.")
             for hit in docs.get("example_hits", ()):
                 lines.append(f"{hit['file']}:{hit['line']} example only, check lines {hit['start']}-{hit['end']}.")
             if docs.get("search", {}).get("examples_limited"):
@@ -330,7 +334,8 @@ def _architecture(data: dict) -> list[str]:
                     lines.append(f"{section['file']}:{section['heading_line']} section for lines "
                                  f"{','.join(map(str, section['hits']))}, contents at {section['toc_line']}.")
             for row in docs.get("occurrences", [])[:6]:
-                lines.append(f"{row['file']}:{row['match_line']} text match in unit {row['line']} {row['hash']}")
+                marker = " [test material]" if row.get("test_material") else ""
+                lines.append(f"{row['file']}:{row['match_line']} text match in unit {row['line']} {row['hash']}{marker}")
             for row in docs.get("occurrences", []):
                 if context := row.get("example_context"):
                     first = context.get("caption_line", context["line"])

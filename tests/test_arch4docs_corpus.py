@@ -837,6 +837,10 @@ class CommanderHistory(Documents):
                 self.assertCountEqual([(r["file"], r["line"]) for r in docs["example_hits"]],
                                       [("Readme.md", en), ("Readme_zh-CN.md", zh)])
                 self.assertFalse(any(r["type"] == "literal" for r in docs["occurrences"]))
+                peer, = docs["related_manuals"]
+                self.assertEqual((peer["source"], peer["file"]),
+                                 ("docs/deprecated.md", "docs/zh-CN/不再推荐使用的功能.md"))
+                self.assertGreaterEqual(peer["shared"], 5)
 
     def test_lost_translated_heading_points_back_to_encoded_contents_entry(self):
         rev = "74a23dd262cd16e180386dd389ea621bfd113cc1"
@@ -916,7 +920,7 @@ class CommanderHistory(Documents):
     def restore(self, revision, manual=False):
         paths = ["lib", "index.js", "package.json"]
         if manual:
-            paths.extend(n for n in self.git("ls-tree", "-r", "--name-only", revision).decode().splitlines()
+            paths.extend(n for n in self.git("ls-tree", "-rz", "--name-only", revision).decode().split("\0")
                          if n.endswith(".md"))
         data = self.git("archive", "--format=zip", revision, "--", *paths)
         with zipfile.ZipFile(io.BytesIO(data)) as archive:

@@ -2209,6 +2209,20 @@ class DeclarationSearch(Knowledge):
 
 
 class GroupedSearch(Knowledge):
+    def test_related_manuals_require_distinct_examples_and_respect_scope(self):
+        samples = ["```py\nx = %d\nprint(x)\n```\n\n" % i for i in range(3)]
+        self.write("a.md", "# Needle\n\n" + "".join(samples))
+        for name in ("b.md", "secrets.md", "CHANGELOG.md"):
+            self.write(name, "# Other\n\n" + "".join(samples))
+        self.write("repeat.md", samples[0].replace("0", "9") * 10)
+        for data in (self.view(query="Needle"), self.find(terms=[["Needle"]])):
+            peer, = data["related_manuals"]
+            self.assertEqual((peer["source"], peer["file"], peer["shared"]), ("a.md", "b.md", 3))
+        self.assertNotIn("related_manuals", self.view("a.md", query="Needle"))
+        for i in range(100):
+            self.write(f"common{i}.md", "".join(samples))
+        self.assertNotIn("related_manuals", self.view(query="Needle"))
+
     def test_grouped_site_positions_are_scoped_to_current_search_page(self):
         self.write("mkdocs.yml", "nav:\n  - a.md\n  - b.md\n  - secrets.md\n")
         self.write("docs/a.md", "# One\n\n" + "Marker.\n\n" * 12)

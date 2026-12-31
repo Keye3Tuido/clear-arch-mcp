@@ -143,3 +143,31 @@ def _following(lines, units, index, names):
             break
         result.update(line=start, end=end)
     return result if "line" in result else None
+
+
+def related_manuals(blocks, hits):
+    """Find review candidates using distinct examples exclusive to two indexed pages."""
+    owners = {digest: [] for name in hits for digest in blocks.get(name, ())}
+    if len(owners) < 3:
+        return []
+    for name, examples in blocks.items():
+        for digest in owners.keys() & examples.keys():
+            pages = owners[digest]
+            if len(pages) < 3:
+                pages.append(name)
+    pairs = {}
+    for digest, pages in owners.items():
+        if len(pages) != 2 or (pages[0] in hits) == (pages[1] in hits):
+            continue
+        source, peer = pages if pages[0] in hits else reversed(pages)
+        pair = pairs.setdefault((source, peer), [0, digest])
+        pair[0] += 1
+        if blocks[source][digest] < blocks[source][pair[1]]:
+            pair[1] = digest
+    rows = []
+    for (source, peer), (count, first) in pairs.items():
+        a, b = blocks[source], blocks[peer]
+        if count >= 3 and count * 2 >= max(len(a), len(b)):
+            rows.append(dict(source=source, source_line=a[first], file=peer, line=b[first],
+                             shared=count, source_examples=len(a), examples=len(b)))
+    return sorted(rows, key=lambda row: (-row["shared"], row["source"], row["file"]))

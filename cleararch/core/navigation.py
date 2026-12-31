@@ -836,6 +836,22 @@ def quantity_review(facts, focus, query, offset):
     return result
 
 
+def _related_manuals(units, hits):
+    # The text scan may stop mid-page. Compare indexed digests without reading more files.
+    blocks = defaultdict(dict)
+    for name, entries in units.items():
+        if not public_manual(name):
+            continue
+        history = False
+        for line, unit in entries:
+            if unit["type"] == "heading":
+                history = unit.get("section_role") == "history"
+            elif (not history and unit["type"] == "literal" and unit["end"] - line >= 3
+                  and unit.get("content")):
+                blocks[name].setdefault(unit["content"], line)
+    return example_context.related_manuals(blocks, hits)
+
+
 def document_matches(root: Path, facts: list[dict], focus: set[str], query: str, *, offset=0, groups=(), graph=None) -> dict:
     """Look for unmarked text on demand. No prose index, implicit dependency or generated snippet."""
     terms = [s.casefold() for s in query.split()[:8] if 0 < len(s) <= 128]
@@ -950,6 +966,13 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
     result = {"occurrences": matches, "search": search}
     if examples and examples.rows:
         result["example_hits"] = examples.rows
+    if not focus and (ordinary or groups):
+        hits = {row["file"] for row in matches + result.get("example_hits", [])}
+        if hits and (peers := _related_manuals(units, hits)):
+            result["related_manuals"] = peers[:4]
+            if len(peers) > 4:
+                search["related_manuals_limited"] = True
+                search["limited"] = True
     if examples and examples.limited:
         search["examples_limited"] = True
         search["limited"] = True

@@ -171,6 +171,8 @@ python -m unittest discover -s tests -t .
 
 资源保全测试在 [MkDocs 694a602](https://github.com/mkdocs/mkdocs/tree/694a6028f649de6881ddc13496077856dcb3abc6)、HTTPX 和 Commander.js 的临时副本中移除链接，核对能否定位并恢复原引用。另用 [HTTPX be56b74](https://github.com/encode/httpx/commit/be56b747350008b7b0456242691919f9086c0f32) 检验修改文档锚点是否误报。
 
+Commander.js 的 [选项存储方式变更](https://github.com/tj/commander.js/commit/832e62a40e1ee466cb1e2fd083d78e6a1a43cda7) 和 [通配命令变更](https://github.com/tj/commander.js/commit/a546970f42082d6ecc617a757bce46bcfe78b25f) 用于检验跨语言手册定位。测试读取两次变更前的文档，用共享示例查找可能需要复核的另一份指南。上游修改范围仅供对照，不能据此认定各语言版本必须同步。
+
 | 来源 | 版本 | 该版本的上游许可 |
 | --- | --- | --- |
 | [HTTPX](https://github.com/encode/httpx/tree/26d48e0634e6ee9cdc0533996db289ce4b430177) | 26d48e0 | [BSD-3-Clause](https://github.com/encode/httpx/blob/26d48e0634e6ee9cdc0533996db289ce4b430177/LICENSE.md) |

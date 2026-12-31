@@ -21,8 +21,8 @@ Full project. 52 rules assessed: info 20, n/a 3, pass 18, review 6, warn 5.
 | DEP-09 | auto | pass | adapters do not depend on frameworks implementations |
 | DEP-10 | auto | pass | no framework base classes or annotations inside |
 | DEP-11 | semantic | review | 0 type or platform switches found in inner layers |
-| CMP-01 | semantic | review | 19 files with many types or methods in scope |
-| CMP-02 | measure | warn | 71 of 92 frequently co-changing file pairs cross component boundaries (2 direct, 11 indirect, 58 ... |
+| CMP-01 | semantic | review | 20 files with many types or methods in scope |
+| CMP-02 | measure | warn | 83 of 107 frequently co-changing file pairs cross component boundaries (4 direct, 13 indirect, 66... |
 | CMP-03 | measure | info | no interface has 8 or more methods |
 | CMP-04 | measure | info | release metadata: CHANGELOG.md, pyproject.toml |
 | CMP-05 | measure | info | 13 components; changes often span components: consider grouping by change (CCP) |
@@ -48,7 +48,7 @@ Full project. 52 rules assessed: info 20, n/a 3, pass 18, review 6, warn 5.
 | BND-04 | measure | info | main holds 1 types and 26 branches |
 | BND-05 | measure | info | 0 partial boundaries (interface and its only implementations in one component) |
 | TST-01 | auto | pass | production code does not depend on tests |
-| TST-02 | measure | info | 7 test files exercise inner layers directly, 17 go through outer layers |
+| TST-02 | measure | info | 8 test files exercise inner layers directly, 18 go through outer layers |
 | TST-03 | measure | info | 0 test references to component internals, 0 tests coupled to 8 or more production files |
 | TST-04 | auto | pass | no test-support code inside production components |
 | TST-05 | measure | info | 0 inner components have no tests; 0 platform ties in inner layers |
@@ -66,20 +66,20 @@ Full project. 52 rules assessed: info 20, n/a 3, pass 18, review 6, warn 5.
 ## 3. Metrics
 
 - **DEP-03** `{"inner_abstractions":24,"inner_abstractions_implemented_outside":0,"outward_dependencies":0}`
-- **DEP-06** `{"cross_component_dependencies_from_inner_layers":24,"on_concrete_only":0}`
-- **CMP-02** `{"co_changing_pairs":92,"cross_pairs_with_direct_dependency":2,"cross_pairs_with_indirect_dependency":11,"cross_pairs_without_path":58,"pairs_across_components":71,"pairs_within_components":21,"window_days":90}`
+- **DEP-06** `{"cross_component_dependencies_from_inner_layers":25,"on_concrete_only":0}`
+- **CMP-02** `{"co_changing_pairs":107,"cross_pairs_with_direct_dependency":4,"cross_pairs_with_indirect_dependency":13,"cross_pairs_without_path":66,"pairs_across_components":83,"pairs_within_components":24,"window_days":90}`
 - **CMP-03** `{"interfaces":26,"max_methods":6,"wide_interfaces":0}`
 - **CMP-04** `{"change_log":true,"found":["CHANGELOG.md","pyproject.toml"],"version_file":true}`
 - **CMP-05** See full assessment for detailed metrics.
 - **MET-02** See full assessment for detailed metrics.
-- **MET-04** `{"mean":0.237,"outliers":["cleararch-domain","cleararch-infra"],"variance":0.016}`
+- **MET-04** `{"mean":0.242,"outliers":["cleararch-domain","cleararch-infra"],"variance":0.017}`
 - **MET-07** `{"changes":[],"compared_to":"v1.0.0","saved":["v1.0.0"],"saved_total":1}`
 - **STR-01** `{"component_names":["adapters","bin","cleararch","core","data","docs","domain","infra","integrations","plugins","scripts","templates"],"technical":["core"],"technical_ratio":0.08}`
 - **STR-02** `{"components":13,"components_with_public_entry":[]}`
 - **STR-03** `{"targets":0}`
 - **BND-02** `{"presenters":[]}`
 - **BND-04** `{"branches":26,"main_files":19,"types":1}`
-- **TST-02** `{"test_files":27,"test_only_inner_layers":7,"tests_through_outer_layers":17}`
+- **TST-02** `{"test_files":29,"test_only_inner_layers":8,"tests_through_outer_layers":18}`
 - **TST-03** `{"tests_coupled_to_many_files":0,"tests_using_internals":0}`
 - **TST-05** `{"inner_components":["cleararch-core","cleararch-domain"],"platform_ties_in_inner":0,"without_tests":[]}`
 - **DEC-01** `{"baseline_debt":0,"exceptions":0,"expired_exceptions":0}`
@@ -93,11 +93,11 @@ Full project. 52 rules assessed: info 20, n/a 3, pass 18, review 6, warn 5.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2026-12-31, agent): 保留插件契约名 checks 和 extract，按协议理解。 Reason: README 第 127 行及 docs/plugins 第 98、128、198、200 行说明插件作者如何实现提取及检查命令。多个语言实现同一协议，仅凭这些名称不能把说明绑定到...
-- **CLS-01** [historical] (2026-12-31, agent): 在 knowledge.describe 内按调用场景收集文档单元。 Reason: 同一个知识图同时为普通检查和按行查找提供结果。只有聚合时才知道调用方是否需要所有单元的位置。插件在单文件提取时不知道查询条件。修改现...
-- **CMP-01** [evidence matches] (2026-12-31, agent): 按配置、依赖事实、插件契约、架构评估、协议和安装维护分别组织。 Reason: core/config 供配置维护者使用，domain/config 限定规则作者可读的策略。graph 和 model 表达组图与评估所需的事实，ports 面向宿主...
+- **CMP-06** [evidence matches] (2026-12-31, agent): 保留发行包所需的文档和各接口示例的输入说明。 Reason: 规则说明 8 处、来源索引 7 处对应文件的摘要各自一致，供软件包和仓库分别读取。docs/mcp.md 的 3 个独立请求示例产生另 2 处同文提示。
+- **CLS-03** [evidence matches] (2026-12-31, agent): 保留插件协议名 checks 和 extract。 Reason: README 第 127 行和 docs/plugins.md 第 98、128、198、200 行说明多个语言插件共用的命令。五处均指协议，不指向单一实现。
+- **CLS-01** [historical] (2026-12-31, agent): 区分来源判断和取值结论，沿用单条记录的端点、主题和替换键。 Reason: doc_comparison 控制哪些判断能回答比较问题，doc_relations 在整批写入前核对已有主题。两者共用同一组来源角色。解析器无权覆盖历史...
+- **CMP-01** [evidence matches] (2026-12-31, agent): 按配置、依赖事实、插件协议、架构评估、安装维护及其公开用例区分职责。 Reason: 两个 config 分别面向配置维护者和策略作者，graph 与 model 表达提取和评估事实，ports 是宿主接口。assessment、mcp_server ...
 - **DEP-07** [evidence matches] (2026-12-31, agent): 检查结果仍在用例层转成普通数据供外层读取。 Reason: baseline 的 split、prune、relevant 和 checks 的 build_graph、inspect_layout、scoped 只在内部传递 Violation。ports.checks 与 extraction 的 recheck、build 及 documents.link 是...
-- **CMP-06** [evidence matches] (2026-12-31, agent): 保留规则与来源的打包副本及独立示例中的局部提示。 Reason: 核实规则 8 处、来源 7 处相同正文，docs 与 cleararch/data 对应文件各自逐字节一致，由回归检查同步。docs/mcp.md 的三个输入标签属于三个独立...
 - **TST-02** [historical] (2026-12-31, agent): 用例直接驱动，协议进程与文件写入隔离测试。 Reason: 使用临时目录验证链接、顺序、原子替换失败、导出和语义变更。
 - **BND-02** [historical] (2026-12-31, agent): 查询结果来自同一份项目图，文本适配器只格式化。 Reason: 核实 reports.context 与 output 的证据和结构化结果。
 - **DEP-11** [historical] (2026-12-31, agent): 插件分派经既有目录和清单，链接问题与文档语义集中处理。 Reason: 增量范围和严格复核都需要文档反向引用，后续分别复核两种范围。

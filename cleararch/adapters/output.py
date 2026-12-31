@@ -95,6 +95,14 @@ def _architecture(data: dict) -> list[str]:
                 lines.append(f"Selected unit: {local['local_units']} other local units, "
                              f"{local['dependencies']} dependent files "
                              f"including {local['documents']} documents.")
+            for scope, view in (("File", impact), ("Unit", local)):
+                if view and (review := view.get("review")):
+                    lines.append(f"{scope} review: {review['files']} files to inspect, "
+                                 f"{review['additional']} beyond confirmed dependencies.")
+                    for row in review["examples"][:4]:
+                        place = "former path" if row.get("source_unavailable") else row["status"]
+                        lines.append(f"  {_loc(row)} {row['role']} {row['target']} ({place}, "
+                                     f"review step {row['depth']})")
             if docs.get("next_offset"):
                 lines.append(f"More DocLang results: repeat arch_context with doc_offset={docs['next_offset']}.")
         if coverage.get("adapter_question"):

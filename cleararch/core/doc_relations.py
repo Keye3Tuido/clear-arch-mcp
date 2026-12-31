@@ -186,6 +186,8 @@ def restore(root: Path, graph: Graph) -> None:
             src, dst = src or item["source"], dst or item["target"]
             data = {"key": item["key"], "role": item["kind"], "subject": item["subject"], "target": dst["file"],
                     "target_line": dst["line"], "status": "confirmed" if current else "stale", **moves}
+            if src["file"] not in endpoints.files:
+                data["source_unavailable"] = True
             data.update({k: item[k] for k in ("decision", "reason", "date") if item.get(k)})
             graph.facts.append({"kind": "doc.relation", "file": src["file"], "line": src["line"], "detail": data})
             edge = (src["file"], src["line"], dst["file"])

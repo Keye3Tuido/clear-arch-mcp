@@ -425,6 +425,8 @@ def build() -> MCPServer:
             "units, conditions, instructions, links, attachments and unknown syntax. Keep sequences intact. "
             "Compare claims per fact and version. A code default, a specification and an example may differ "
             "deliberately. Use arch_record_decision with doc_relations for verified relationships. "
+            "Follow impact.review and unit_impact.review after changes. Recheck each broken step against "
+            "the source before treating downstream consumers as dependencies. "
             "Separate requested edits from protected material. If it is unclear what may be lost, show the "
             "smallest disputed pair and ask one specific question before changing it. Continue independent edits. "
             "Preview knowledge sections with arch_organize. Only apply reviewed edits within the user's scope. "

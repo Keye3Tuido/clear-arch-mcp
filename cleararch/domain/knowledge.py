@@ -1,10 +1,11 @@
 """Project-local knowledge evidence. Text equality never proves interchangeability."""
 from __future__ import annotations
 
-from collections import Counter, defaultdict, deque
+from collections import Counter, defaultdict
 import re
 
 from .changes import intersects
+from .doc_impact import impacts, section_at
 from .documents import key
 
 # Whole-project counts, local samples. Every endpoint can also be addressed by path and :line.
@@ -95,107 +96,6 @@ def candidates(facts, declarations=()):
         yield from _differences(groups, f"{name} ({aspect})", reviewed)
 
 
-def _section(units, name, line):
-    """Match a specific unit, its ancestor anchors and (for a heading) its complete section."""
-    ancestors, current = [], None
-    for (path, start), unit in units.items():
-        if path != name:
-            continue
-        level = unit.get("level")
-        if current:
-            if level and level <= current["level"]:
-                break
-            current["end"] = unit["end"]
-        elif level:
-            while ancestors and ancestors[-1][0] >= level:
-                ancestors.pop()
-            ancestors.append((level, start))
-        if start <= line <= unit["end"]:
-            current = {"start": start, "end": unit["end"], "level": level or 0,
-                       "parents": {n for _, n in ancestors}}
-            if not level:
-                break
-    return current
-
-
-def _unit_routes(facts):
-    """Each authored use can affect its own unit and links to containing sections."""
-    routes, headings, route = {}, [], None
-    for f in facts:
-        path, line, d = f["file"], f["line"], f["detail"]
-        if f["kind"] == "doc.file":
-            headings, route = [], None
-        elif f["kind"] == "doc.unit":
-            if level := d.get("level"):
-                while headings and headings[-1][0] >= level:
-                    headings.pop()
-                headings.append((level, line))
-            route = (line, *(n for _, n in reversed(headings) if n != line))
-            routes[path, line] = route
-        elif route and f["kind"] in {"doc.link", "doc.anchor", "doc.mention", "doc.definition"}:
-            routes[path, line] = route
-    return routes
-
-
-def _impacts(facts, paths, deps, section=None, offset=0):
-    """Follow uses across language boundaries. Navigation and suggestions remain direct leads."""
-    incoming = defaultdict(list)
-    docs = set()
-    routes = _unit_routes(facts) if section else {}
-
-    def add(src, line, dst, at, role, status, confirmed):
-        if src == dst and (not section or at is None):
-            return
-        anchor = routes[dst, at][0] if (dst, at) in routes else None
-        incoming[dst, anchor].append((src, line, role, status, confirmed))
-
-    for f in facts:
-        d, src, line = f["detail"], f["file"], f["line"]
-        if f["kind"] == "doc.file":
-            docs.add(src)
-        if not (dst := d.get("target")):
-            continue
-        role, status = d.get("role", "mention"), d["status"]
-        certain = role in ("uses", "embed") and status in ("resolved", "confirmed")
-        add(src, line, dst, d.get("target_line"), role, status, certain)
-        if role in {"sync", "conflict", "equivalent", "compare", "duplicate"}:
-            add(dst, d["target_line"], src, line, role, status, False)
-    for dep in deps:
-        if dep.kind not in {"doc_uses", "doc_embed", "doc_semantic"}:
-            certain = dep.kind != "inferred_include"
-            add(dep.src, dep.line, dep.dst, None, dep.kind, "resolved" if certain else "inferred", certain)
-    reached = set(paths)
-    todo = deque((p, None) for p in sorted(paths))
-    local = set()
-    if section:
-        todo.extend((p, n) for p, n in incoming if p in paths and n is not None
-                    and (n in section["parents"] or section["start"] <= n <= section["end"]))
-    seen, sample = set(), []
-    while todo:
-        target, anchor = todo.popleft()
-        # Consume each reverse bucket once, even for a cycle of uses within one file.
-        for path, line, role, status, certain in incoming.pop((target, anchor), ()):
-            if certain:
-                if path not in reached:
-                    todo.append((path, None))
-                reached.add(path)
-                if route := routes.get((path, line)):
-                    if path in paths and not section["start"] <= route[0] <= section["end"]:
-                        local.add(route[0])
-                    todo.extend((path, n) for n in route if (path, n) in incoming)
-            edge = (path, line if section else None, target, role, status)
-            if edge not in seen and len(seen) >= offset and len(sample) < _LIMIT:
-                sample.append({"file": path, "line": line, "target": target, "role": role,
-                               "status": status, "propagates": certain})
-            seen.add(edge)
-    affected = reached.difference(paths)
-    result = {"dependencies": len(affected), "documents": len(affected & docs),
-              "edges": len(seen), "examples": sample}
-    if section:
-        result["local_units"] = len(local)
-    return result
-
-
 def _brief(data):
     # Keep an unabridged destination in the source. A preview cannot be used as replacement text.
     row = {}
@@ -247,7 +147,10 @@ def describe(facts, focus, query="", *, context=False, deps=(), offset=0):
             source_hit = (n <= line <= data.get("end", n) or data.get("value_line") == line)
             target_hit = (kind in ("candidate", "relation") and target in focus and
                           line in (data.get("target_line"), data.get("target_value_line")))
-            relevant &= (source_hit and (not focus or name in focus)) or target_hit
+            move_hit = kind == "relation" and any(
+                point["file"] in focus and point["line"] == line
+                for k in ("source_candidate", "target_candidate") if (point := data.get(k)))
+            relevant &= (source_hit and (not focus or name in focus)) or target_hit or move_hit
         elif terms:
             text = key(" ".join([name, *(data.get(k, "") for k in ("title", "name", "raw", "subject", "target"))]))
             relevant &= any(w in text for w in terms)
@@ -270,9 +173,9 @@ def describe(facts, focus, query="", *, context=False, deps=(), offset=0):
             matches.add((target, data["target_line"]))
         groups[kind].append(row)
     result = {"totals": dict(totals), "selected": dict(selected),
-              "impact": _impacts(facts, focus, deps, offset=offset) if focus else None}
-    if line and len(focus) == 1 and (section := _section(units, next(iter(focus)), line)):
-        result["unit_impact"] = _impacts(facts, focus, deps, section, offset)
+              "impact": impacts(facts, focus, deps, offset, _LIMIT) if focus else None}
+    if line and len(focus) == 1 and (section := section_at(units, next(iter(focus)), line)):
+        result["unit_impact"] = impacts(facts, focus, deps, offset, _LIMIT, section)
     for kind in ("definition", "mention", "link", "candidate", "relation"):
         if groups[kind]:
             result[kind + "s"] = groups[kind]
@@ -282,8 +185,10 @@ def describe(facts, focus, query="", *, context=False, deps=(), offset=0):
                            for p, n in requested if (p, n) in units][:_LIMIT * 2]
         result["lookup"] = "Use paths plus query=':line' to get a specific unit. Read it before judging meaning."
         result["offset"] = offset
-        counts = [*selected.values(), (result["impact"] or {}).get("edges", 0),
-                  result.get("unit_impact", {}).get("edges", 0)]
+        counts = [0, *selected.values()]
+        for view in (result["impact"], result.get("unit_impact")):
+            if view:
+                counts.extend((view["edges"], view.get("review", {}).get("edges", 0)))
         if max(counts) > offset + _LIMIT:
             result["next_offset"] = offset + _LIMIT
     return result

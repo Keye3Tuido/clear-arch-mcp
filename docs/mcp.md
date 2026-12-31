@@ -55,6 +55,8 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 
 查询单份文档的具体行时，`unit_impact` 追踪相关单元和使用方，`impact` 保留整文件范围。将 `architecture.documents.next_offset` 作为 `doc_offset` 传回相同查询，可逐页获取文档结果。
 
+变更使依赖证据过期或明确的使用链接失效时，查看 `impact.review` 和 `unit_impact.review`。`additional` 给出有效依赖之外还需复核的文件数，`examples` 按离失效环节的步数展示路径。先核实失效位置，再沿路径检查下游。
+
 输入：
 
 ```json

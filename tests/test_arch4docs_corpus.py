@@ -820,6 +820,27 @@ class CommanderHistory(Documents):
         return subprocess.check_output(["git", "-C", os.environ["ARCH4DOCS_COMMANDER"],
                                         "-c", "core.autocrlf=false", *args])
 
+    def test_lost_translated_heading_points_back_to_encoded_contents_entry(self):
+        rev = "74a23dd262cd16e180386dd389ea621bfd113cc1"
+        name = "Readme_zh-CN.md"
+        self.restore(rev + "^", manual=True)
+        self.commit()
+        page = self.root / name
+        lines = page.read_bytes().splitlines(keepends=True)
+        sections = service.context(self.root, doc_terms=[["Tidelift"]])["architecture"]["documents"]["sections"]
+        section, = [s for s in sections if s["file"] == name]
+        self.assertEqual((section["heading_line"], section["toc_line"]), (1051, 54))
+        del lines[section["heading_line"] - 2:]
+        page.write_bytes(b"".join(lines))
+        work = service.context(self.root)["architecture"]["documents"]["maintenance"]
+        row = work["items"][0]
+        self.assertEqual((row["file"], row["line"], row["base_target_line"]), (name, 54, 1051))
+        del lines[row["line"] - 1]
+        page.write_bytes(b"".join(lines))
+        self.assertEqual(page.read_bytes(), self.git("show", rev + ":" + name))
+        after = service.context(self.root)["architecture"]["documents"]["maintenance"]
+        self.assertFalse(any(r.get("base_target_line") for r in after["items"]))
+
     def test_node_floor_in_both_manuals_preserves_compatibility_notes(self):
         revision = "a0ca1bd4722b8459c7d6bab426c283c63c39bb68"
         expected = {"Readme.md": 1139, "Readme_zh-CN.md": 1062}

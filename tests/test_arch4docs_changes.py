@@ -1508,6 +1508,23 @@ class OrdinaryMaintenance(Knowledge):
         self.assertEqual((row["file"], row["edited_name"]), ("guide.md", "retries"))
         self.assertNotIn("target", row)
 
+    def test_heading_removal_prioritizes_unedited_contents_and_callers(self):
+        old = "\n".join(f"[stale](#absent{i})" for i in range(14)) + "\n"
+        toc = "[步骤](#%E6%AD%A5%E9%AA%A4)\n"
+        self.write("guide.md", old + toc + "\n## 步骤\n\nKeep this exception.\n")
+        self.write("index.md", "[Steps](guide.md#步骤)\n")
+        self.commit()
+        self.write("guide.md", old + toc + "\n## 操作步骤\n\nKeep this exception.\n")
+        for docs in (self.view(), self.view("guide.md"), self.check(scope="changed")["architecture"]["documents"]):
+            work = docs["maintenance"]
+            self.assertEqual(work["total"], 16)
+            self.assertCountEqual([(r["file"], r["line"], r["base_target_line"])
+                                   for r in work["items"][:2]], [("guide.md", 15, 17), ("index.md", 1, 17)])
+            self.assertTrue(all(r.get("touches_edit") for r in work["items"][:2]))
+            self.assertFalse(any(r.get("touches_edit") for r in work["items"][2:]))
+        self.write("guide.md", old + toc + "\n## 步骤\n\nRevised exception.\n")
+        self.assertFalse(any(r.get("base_target_line") for r in self.view()["maintenance"]["items"]))
+
     def test_prioritize_edited_premise_across_pages_and_revisions(self):
         name = "规则 [1].md"
         rule = "企业用户每天最多导出10份报表。"

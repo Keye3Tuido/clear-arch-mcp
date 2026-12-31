@@ -18,7 +18,7 @@ def is_archive(name):
 
 
 def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edited=(), mentions=(),
-                evidence=(), resources=(), gaps=(), unlisted=(), options=(), reviews=()):
+                evidence=(), resources=(), gaps=(), unlisted=(), options=(), reviews=(), lost_anchors=None):
     """Direct evidence for an ordinary change. Never promote spelling matches to edges."""
     terms = {word.strip("`").casefold() for word in query.split()[:8]
              if 2 <= len(word) <= 100 and word.strip("`").replace(".", "_").isidentifier()}
@@ -71,7 +71,9 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
         if identity in seen:
             continue
         seen.add(identity)
-        direct = (name, line) in edited or (target, data.get("target_line")) in edited
+        former = (lost_anchors.get((name, line, target, data.get("fragment")))
+                  if status == "missing-anchor" and lost_anchors else None)
+        direct = bool(former) or (name, line) in edited or (target, data.get("target_line")) in edited
         urgent = action in {"repair_reference", "recheck_relation", "resolve_conflict", "disambiguate"}
         archived = action == "possible_use" and not terms and name not in focus and is_archive(name)
         priority += not archived and (urgent or direct or changed_name or action == "review_resource")
@@ -86,6 +88,8 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
             row = {"file": name, "line": line, "action": action}
             if direct:
                 row["touches_edit"] = True
+            if former:
+                row["base_target_line"] = former
             if changed_name:
                 row["edited_name"] = data["name"]
             if direct and "code_value" in data:

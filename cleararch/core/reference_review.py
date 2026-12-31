@@ -64,8 +64,21 @@ def _position(line, hunks, length):
 
 
 def review(root, base, facts, names, hunks, limits, replacements):
-    if not names:
+    # Deleting a heading can break a link whose own line never changed.
+    removed = replacements.anchor_pages
+    broken = {}
+    if removed:
+        for f in facts:
+            d = f["detail"]
+            if (f["kind"] == "doc.link" and d.get("status") == "missing-anchor"
+                    and d.get("target") in removed):
+                broken.setdefault(d["target"], []).append(f)
+    if not names and not broken:
         return
+    extra = sorted(broken.keys() - names)
+    if len(names) + len(extra) > 4:
+        limits.add("reference_unverified")
+    names = names.union(extra[:max(0, 4 - len(names))])
     prior = previous(root, base, names)
     if prior is None or names != prior.keys():
         limits.add("reference_unverified")
@@ -79,6 +92,14 @@ def review(root, base, facts, names, hunks, limits, replacements):
             elif f["kind"] == "doc.link":
                 current[f["file"]].append(f)
     for name in sorted(names):
+        if name in broken:
+            index = documents.Index(prior[name], {name})
+            for f in broken[name]:
+                d = f["detail"]
+                old = index.bind(f["file"], d)
+                if old.get("target") == name and old.get("target_line"):
+                    key = f["file"], f["line"], name, d["fragment"]
+                    replacements.lost_anchors[key] = old["target_line"]
         before = _references(prior[name])
         after = _references(current[name])
         missing = before.keys() - after.keys()
@@ -94,13 +115,12 @@ def review(root, base, facts, names, hunks, limits, replacements):
         if len(lines) > 4:
             row["additional_base_lines"] = len(lines) - 4
         yield row
-        if replacements:
-            for key, at in before.items():
-                kind, raw, _ = key
-                if (key not in missing or kind != "external" or not raw.startswith(("https://", "http://"))
-                        or "/" not in raw.split("://", 1)[1].rstrip("/")):
-                    continue
-                if len(replacements.links) >= 32:
-                    limits.add("document_edit_budget")
-                    break
-                replacements.links.setdefault(raw, (name, _position(at, hunks[name], lengths[name])))
+        for key, at in before.items():
+            kind, raw, _ = key
+            if (key not in missing or kind != "external" or not raw.startswith(("https://", "http://"))
+                    or "/" not in raw.split("://", 1)[1].rstrip("/")):
+                continue
+            if len(replacements.links) >= 32:
+                limits.add("document_edit_budget")
+                break
+            replacements.links.setdefault(raw, (name, _position(at, hunks[name], lengths[name])))

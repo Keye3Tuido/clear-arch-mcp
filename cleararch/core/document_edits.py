@@ -27,6 +27,8 @@ class Replacements:
         self.units = {}
         self.commands = {}
         self.links = {}
+        self.anchor_pages = set()
+        self.lost_anchors = {}
         self.skipped = set()
         self.excluded = {}
 

@@ -143,8 +143,7 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
     def incomplete():
         if manuals:
             limits.add("reference_unverified")
-            if replacements:
-                limits.add("document_edit_budget")
+            limits.add("document_edit_budget")
         return set()
 
     # Include already bound endpoints even for languages outside symbol search.
@@ -201,9 +200,11 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
             lines.update((page, n) for n in range(first, first + size))
             in_hunk = True
         elif in_hunk and page in manuals:
+            if row.startswith("-") and row[1:].lstrip(" >\t").startswith(("#", "---", "===", "<")):
+                replacements.anchor_pages.add(page)
             if reference_review.relevant(row):
                 references.add(page)
-            if (replacements and row.startswith("+") and previous.startswith("-")
+            if (row.startswith("+") and previous.startswith("-")
                     and size == 1 and hunks[page][-1][1] == 1):
                 replacements.add(page, first, previous[1:], row[1:], limits)
         elif in_hunk and page in code and row.startswith(("+", "-")):
@@ -224,8 +225,7 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
                 navigation.return_change(previous[1:], row[1:], returns)
         previous = row
     changes.flush()
-    if replacements:
-        replacements.bind(facts)
+    replacements.bind(facts)
     reviews.extend(reference_review.review(root, base, facts, references, hunks, limits, replacements))
     if removed_read:
         for path, oid in env_sources.items():
@@ -292,7 +292,7 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         hints, returns, candidates = {}, {}, {}
         changes = behavior.Changes()
         reviews, limits = [], set()
-        replacements = document_edits.Replacements() if ordinary and cross_file else None
+        replacements = document_edits.Replacements()
         edited = (_edited_units(root, facts, dirty & graph.files, doc_base, hints, returns, candidates, changes,
                                 reviews, limits, replacements) if ordinary and dirty and doc_base else set())
         paths_changed = navigation.code_paths(dirty, limits) if ordinary else ()
@@ -303,7 +303,7 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
                   if ordinary and "package.json" in dirty else None)
         growth = additions.compare(root, doc_base, candidates, limits)
         evidence = navigation.option_evidence(root, facts, hints, returns, limits, paths_changed, metadata, growth,
-                                              extras, module, changes, replacements)
+                                              extras, module, changes, replacements if cross_file else None)
         mentions = navigation.edited_mentions(facts, edited) if edited else set()
         leads = navigation.proposition_leads(facts, scope, edited) if ordinary else ()
         site, listed, unlisted = None, {}, ()
@@ -311,6 +311,7 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
             site, listed, unlisted = site_for(dirty, limits)
         if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file, leads=leads,
                                         edited=edited, mentions=mentions, evidence=evidence, reviews=reviews,
+                                        lost_anchors=replacements.lost_anchors,
                                         gaps=navigation.navigation_gaps(facts, edited), unlisted=unlisted,
                                         options=option_lists.additions(root, doc_base, dirty, facts, limits)
                                         if ordinary else (),

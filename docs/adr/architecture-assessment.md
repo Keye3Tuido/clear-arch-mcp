@@ -93,9 +93,9 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
+- **CLS-01** [evidence matches] (2026-12-31, agent): 将失去目标的目录和跨页链接标为直接复核 Reason: 保留原链接和原优先级规则，只有旧页可定位目标时才额外标出原坐标。
+- **CMP-01** [evidence matches] (2026-12-31, agent): 共用资源保全和标题复核额度 Reason: 同一旧页只解析一次，资源核查优先分配文件数量，超过范围显示未核验。
+- **DEP-07** [evidence matches] (2026-12-31, agent): 沿用领域层的锚点绑定及 Git 历史读取端口 Reason: 当前失效链接只与目标页基线的锚点对照，未新增文件读取接口。
 - **CLS-03** [evidence matches] (2026-12-31, agent): 内部接口以文档修订和同文位置命名 Reason: 内容摘要使用标准库，算法和 Git 参数均未成为领域层接口。
-- **CLS-01** [evidence matches] (2026-12-31, agent): 旧内容只作为复核线索 Reason: 返回改动页与候选位置，不推断权威，不生成依赖边或自动替换。
-- **CMP-01** [evidence matches] (2026-12-31, agent): 共享文档差异和示例读取预算 Reason: 正文匹配使用现有内容摘要与运行环境事实，命令复用经摘要验证的示例，网址沿用资源核查。
-- **DEP-07** [evidence matches] (2026-12-31, agent): 复用已有 Git 差异和解析事实 Reason: 单行对照只使用当前请求的数据，不引入外部服务或持久化旧文。
 - **CLS-04** [evidence matches] (2026-12-31, agent): 沿用单份摘要缓存 Reason: 仅缓存至多 16 个消失的字面量键名，旧对象或工作树内容变化均失效，未缓存环境值或语法树。
 - **CMP-06** [evidence matches] (2026-12-31, agent): 保留打包副本和局部操作标签 Reason: 规则文档和包内资源比对一致，MCP 多处重复的输入标签属于各自操作。新增范围说明与协议和用户手册一致。

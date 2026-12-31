@@ -137,6 +137,8 @@ def _architecture(data: dict) -> list[str]:
                     if target and row.get("target_line"):
                         target += f":{row['target_line']}"
                     marker = " [touches edit]" if row.get("touches_edit") else ""
+                    if "base_target_line" in row:
+                        marker += f" [lost anchor at Git base target line {row['base_target_line']}]"
                     if "index_file" in row:
                         marker += f" [local index {row['index_file']}:{row['index_start']}-{row['index_end']}]"
                     if "site_line" in row:

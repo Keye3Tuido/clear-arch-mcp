@@ -58,19 +58,19 @@ def _extras(old, new, name):
     return {f"{name}[{k}]": k not in before for k in after}
 
 
-def _pair(root, base, path, parse, limits):
+def manifest_pair(root, base, path, parse, limits, limit=_LIMIT):
     if not base or base.startswith("-"):
         return None
     try:
         run = ports.vcs().run
-        entry = run(root, "ls-tree", "-lz", base, "--", path)
+        entry = run(root, "--literal-pathspecs", "ls-tree", "-lz", base, "--", path)
         if not entry:
             return None
         mode, kind, oid, size = entry.partition("\t")[0].split()
-        if kind != "blob" or mode == "120000" or int(size) > _LIMIT:
+        if kind != "blob" or mode == "120000" or int(size) > limit:
             limits.add("manifest_unverified")
             return None
-        raw = ports.storage().source(root, Path(path), _LIMIT)
+        raw = ports.storage().source(root, Path(path), limit)
         if not raw:
             limits.add("manifest_unverified")
             return None
@@ -103,7 +103,7 @@ def _entry(obj):
 
 def module_change(root, base, limits):
     """A removed require condition warrants review, even if runtime interop still works."""
-    pair = _pair(root, base, "package.json", _package, limits)
+    pair = manifest_pair(root, base, "package.json", _package, limits)
     if not pair:
         return None
     old, new = pair
@@ -127,7 +127,7 @@ def module_change(root, base, limits):
 def changes(root, base, limits, extras):
     """Compare public requirements and collect optional group names without storing their values."""
     empty = {}, set()
-    pair = _pair(root, base, _FILE, _project, limits)
+    pair = manifest_pair(root, base, _FILE, _project, limits)
     if not pair:
         return empty
     old, new = pair

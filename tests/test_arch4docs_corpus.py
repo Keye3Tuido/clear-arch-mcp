@@ -479,6 +479,78 @@ class HistoricalChanges(Documents):
                 finally:
                     case.doCleanups()
 
+    def replay_defaults(self, rev, owner, expected):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "mkdocs"
+
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(repo), "-c", "core.autocrlf=false", *args])
+
+        source = f"mkdocs/themes/{owner}/mkdocs_theme.yml"
+        script = f"mkdocs/themes/{owner}/js/base.js"
+        production = [source] + ([script] if rev.startswith("a836155") else [])
+        data = git("archive", "--format=zip", rev + "^", "docs", "mkdocs.yml", *production)
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            for name in archive.namelist():
+                if name.endswith("/"):
+                    continue
+                self.assertFalse(Path(name).is_absolute() or ".." in Path(name).parts)
+                self.write(name, archive.read(name))
+        self.commit()
+        for name in production:
+            self.write(name, git("show", rev + ":" + name))
+        old = {p: p.read_bytes() for p in (self.root / "docs").rglob("*") if p.is_file()}
+        docs = service.context(self.root)["architecture"]["documents"]
+        rows = docs.get("maintenance", {}).get("items", [])
+        self.assertTrue(all(p.read_bytes() == body for p, body in old.items()))
+        if not expected:
+            self.assertFalse(any(r["action"] == "review_option_list" for r in rows))
+            return
+        first = rows[0]
+        title, heading, picture, example, keys = expected
+        page = f"docs/user-guide/{title}.md"
+        self.assertEqual((first["file"], first["line"], first["target"], first["action"]),
+                         (page, heading, source, "review_option_list"))
+        self.assertEqual(first["missing_keys"], keys)
+        self.assertEqual(first["asset_lines"], [picture])
+        self.assertIn(example, first["example_lines"])
+        if owner == "mkdocs":
+            self.assertEqual(first["site_theme_line"], 9)
+        else:
+            self.assertNotIn("site_theme_line", first)
+        if rev.startswith("a836155"):
+            self.assertFalse(any(r["file"].endswith("/deploying-your-docs.md") for r in rows))
+        # Check retraction independently from detecting the old location. One
+        # upstream change had no manual patch, so supply its option locally.
+        if owner == "readthedocs":
+            lines = old[self.root / page].splitlines(keepends=True)
+            lines.insert(first["peer_lines"][0] - 1, b"* `hljs_style`: Select the syntax highlighting style.\n\n")
+            self.write(page, b"".join(lines))
+        else:
+            self.write(page, git("show", rev + ":" + page))
+        current = self.check(scope="changed")["architecture"]["documents"]
+        self.assertFalse(any(r["action"] == "review_option_list"
+                             for r in current.get("maintenance", {}).get("items", [])))
+        self.assertTrue(all(p.read_bytes() == body for p, body in old.items() if p != self.root / page))
+
+    def test_theme_option_context(self):
+        guide = "choosing-your-theme"
+        for rev, owner, expected in [
+            ("a83615554940f681b9c292b21de78e84616017c8", "mkdocs",
+             (guide, 19, 24, 39, ["color_mode", "hljs_style_dark", "user_color_mode_toggle"])),
+            ("ea1c6c468d6700c88875189421640634cc408e62", "readthedocs",
+             (guide, 128, 134, 145, ["hljs_style"])),
+            ("15e31f7e68cd2bcdaa0dc8728f510aa924b10f02", "mkdocs",
+             ("styling-your-docs", 25, 31, 46, ["nav_style"])),
+            ("8353493606344f3b25922e2a877c4b8485827a69", "mkdocs", None),
+        ]:
+            with self.subTest(revision=rev):
+                case = HistoricalChanges()
+                case.setUp()
+                try:
+                    case.replay_defaults(rev, owner, expected)
+                finally:
+                    case.doCleanups()
+
     def test_mkdocs_replaced_screenshot(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "mkdocs"
         revision = "fa52d3ae71251ae1c760cbe9b31caced816573d1"

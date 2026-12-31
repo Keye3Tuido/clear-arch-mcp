@@ -700,6 +700,84 @@ class OrdinaryMaintenance(Knowledge):
         self.assertFalse(any(r.get("match") == "behavior"
                              for r in self.view().get("maintenance", {}).get("items", [])))
 
+    def test_broad_comment_needs_more_than_two_shared_words(self):
+        self.write("ui.js", "init();\n")
+        self.write("guide.md", "Match system requirements before installation.\n")
+        self.commit()
+        self.write("ui.js", "// Match system display color preference.\nmatchSystemDisplayColorPreference();\n")
+        self.assertFalse(self.view().get("maintenance"))
+        self.write("guide.md", "Match system color settings.\n")
+        self.assertEqual(self.view()["maintenance"]["items"][0]["match"], "behavior")
+
+    def test_defaults_additions_follow_the_owner_and_existing_documented_keys(self):
+        yaml = "width: 3\nheight: 2\n"
+        path = "themes/paper/defaults.yml"
+        self.write(path, yaml)
+        self.write("docs/preview.png", b"image")
+        self.write("docs/secrets.png", b"private")
+        body = ("- **`width`**: Width\n- __`height`__：高度\n\n"
+                "![Preview](preview.png)\n\n![Hidden](secrets.png)\n\n~~~yaml\nwidth: 3\n~~~\n")
+        manual = "# paper\n\n" + body + "\n# other\n\n" + body
+        self.write("docs/manual.md", manual)
+        self.write("docs/changes.md", manual)
+        self.write("docs/secrets.md", manual)
+        self.write("docs/past.md", "# History\n\n" + manual.replace("# ", "## "))
+        self.commit()
+
+        def options():
+            return [r for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_option_list"]
+
+        self.write(path, yaml + "contrast: 1\nborder: false\npassword: omitted\n")
+        row, = options()
+        self.assertEqual((row["file"], row["line"], row["peer_lines"]), ("docs/manual.md", 1, [3, 4]))
+        self.assertEqual(row["missing_keys"], ["border", "contrast"])
+        self.assertEqual((row["asset_lines"], row["example_lines"]), ([6], [10]))
+        self.assertNotIn("site_theme_line", row)
+        self.write("docs/manual.md", manual.replace("# paper", "# paper\n\n- `border`: 说明"))
+        self.assertEqual(options()[0]["missing_keys"], ["contrast"])
+        self.write("docs/manual.md", manual.replace("# paper", "# paper\n\n- `border`: 说明\n- `contrast`: 说明"))
+        self.assertFalse(options())
+        self.write("docs/manual.md", manual)
+        self.write(path, yaml)
+        self.assertFalse(options())
+
+    def test_defaults_skip_test_sources_and_nested_theme_names(self):
+        body = "# paper\n\n- `one`: first\n- `two`: second\n"
+        base = "one: true\ntwo: false\n"
+        self.write("docs/options.md", body)
+        self.write("tests/paper/defaults.yml", base)
+        self.write("themes/paper/mkdocs_theme.yml", base)
+        self.write("mkdocs.yml", "theme:\n  other:\n    name: paper\n")
+        self.commit()
+        self.write("tests/paper/defaults.yml", base + "extra: true\n")
+        self.assertFalse(self.view().get("maintenance"))
+        self.write("themes/paper/mkdocs_theme.yml", base + "third: false\n")
+        row, = self.view()["maintenance"]["items"]
+        self.assertEqual(row["missing_keys"], ["third"])
+        self.assertNotIn("site_theme_line", row)
+        self.write("mkdocs.yml", "theme:\n  name: paper\n")
+        self.assertEqual(self.view()["maintenance"]["items"][0]["site_theme_line"], 1)
+
+    def test_defaults_require_unique_section_and_small_verified_expansion(self):
+        path = "themes/paper/defaults.yaml"
+        base = "width: 5\nheight: 3\n"
+        body = "# paper\n\n- `width`: w\n- `height`: h\n"
+        self.write(path, base)
+        self.write("a.md", body)
+        self.commit()
+        self.write(path, base + "contrast: 5\n")
+        self.write("b.md", body)
+        self.assertFalse(self.view().get("maintenance"))
+        self.write("b.md", "# other\n")
+        self.write("a.md", body.replace("height", "length"))
+        self.assertFalse(self.view().get("maintenance"))
+        self.write("a.md", body)
+        self.write(path, base + "height: 1\ncontrast: 5\n")
+        self.assertIn("manifest_unverified", self.view()["discovery_limits"])
+        self.write(path, base + "".join(f"option_{i}: 5\n" for i in range(17)))
+        self.assertIn("manifest_budget", self.view()["discovery_limits"])
+
     def test_behavior_chinese_prose_and_source_hunk_boundaries(self):
         self.write("ledger.py", "def run():\n    pass\n    sync()\n    pass\n")
         self.write("manual.md", "发票完成后才可以办理退款。\n")

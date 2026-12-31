@@ -894,4 +894,11 @@ class Semantics(Documents):
                 self.write("docs/guide.md", "# Guide\n\nBilling cycles.\n")
                 result = (await call("arch_context", doc_terms=[["Billing cycles"]]))["architecture"]["documents"]
                 self.assertEqual(result["site_navigation"]["pages"]["docs/guide.md"]["site_line"], 2)
+                self.write("themes/paper/defaults.yml", "width: 1\nheight: 3\n")
+                self.write("docs/page.md", "# paper\n\n- `width`: w\n- `height`: h\n")
+                self.commit()
+                self.write("themes/paper/defaults.yml", "width: 1\nheight: 3\nborder: 0\n")
+                data = (await call("arch_context"))["architecture"]["documents"]
+                row, = [r for r in data["maintenance"]["items"] if r["action"] == "review_option_list"]
+                self.assertEqual((row["file"], row["missing_keys"]), ("docs/page.md", ["border"]))
         asyncio.run(exercise())

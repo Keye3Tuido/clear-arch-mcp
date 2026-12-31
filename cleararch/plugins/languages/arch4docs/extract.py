@@ -143,6 +143,9 @@ def _facts(path, digest, content):
         elif option and kind in {"paragraph", "warning"} and _OPTION_SUBJECT.match(body):
             # Preserve only the nearest heading, never a resolved pronoun binding.
             unit["option_subject"] = option
+        if kind == "item" and (key := re.match(
+                r" {0,3}[-*+][ \t]+(\*\*|__|)\x60([a-zA-Z]\w{1,63})\x60\1[ \t]*[:：]", body)):
+            unit["option_key"] = key[2]
         if option and kind == "item" and (field := re.match(
                 r" {0,3}[-*+][ \t]+\x60([a-zA-Z]\w{1,63}(?:\.[a-zA-Z]\w{1,63}){1,4})\x60(?=\s|$|[:：])", body)):
             if field[1].startswith(option + "."):

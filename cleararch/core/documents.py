@@ -6,7 +6,7 @@ from pathlib import Path
 from cleararch.domain import doc_plan, documents, knowledge
 from cleararch.domain.model import Violation
 
-from . import additions, behavior, doc_relations, navigation, ports, project_metadata, site_navigation
+from . import additions, behavior, doc_relations, navigation, option_lists, ports, project_metadata, site_navigation
 from .graph import Dep, Graph
 
 
@@ -304,6 +304,8 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file, leads=leads,
                                         edited=edited, mentions=mentions, evidence=evidence,
                                         gaps=navigation.navigation_gaps(facts, edited), unlisted=unlisted,
+                                        options=option_lists.additions(root, doc_base, dirty, facts, limits)
+                                        if ordinary else (),
                                         resources=dirty - graph.files if ordinary else ()):
             site_navigation.attach(result, site, listed, work["items"])
             result["maintenance"] = work

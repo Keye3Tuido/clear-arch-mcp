@@ -137,7 +137,14 @@ def _architecture(data: dict) -> list[str]:
                         marker += f" [local index {row['index_file']}:{row['index_start']}-{row['index_end']}]"
                     if "site_line" in row:
                         marker += f" [site entry {row['site_line']}, group {row['site_group']}]"
-                    if row["action"] == "review_site_navigation":
+                    if row["action"] == "review_option_list":
+                        marker += f" [check defaults for {', '.join(row['missing_keys'])}]"
+                        for field in ("peer_lines", "asset_lines", "example_lines"):
+                            if field in row:
+                                marker += f" [{field}: {', '.join(map(str, row[field]))}]"
+                        if "site_theme_line" in row:
+                            marker += f" [active theme at mkdocs.yml:{row['site_theme_line']}]"
+                    elif row["action"] == "review_site_navigation":
                         marker += f" [new page unlisted, check navigation at line {row['site_group']}]"
                     elif row["action"] == "review_navigation":
                         marker += f" [check contents entries at lines {row['toc_before']}-{row['toc_after']}]"

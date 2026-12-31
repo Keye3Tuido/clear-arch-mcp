@@ -102,6 +102,10 @@ class Matches:
                 paired = len(shared & flags) >= 2
                 if not paired and len(shared & anchors & uncommon) < 2:
                     continue
+                # Two words shared with a broad comment can describe an unrelated
+                # operation. Chinese bigrams overlap and are not independent words.
+                if not paired and len(shared & anchors) == 2 and sum(t.isascii() for t in anchors) >= 5:
+                    continue
                 score = sum(1 / self.counts[t] for t in sorted(shared))
                 key = path, hunk
                 rank = (paired, score, len(shared))

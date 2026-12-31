@@ -845,6 +845,36 @@ class HistoricalChanges(Documents):
         self.assertTrue(any(f["kind"] == "doc.link" and f["line"] == 833 and f["detail"]["status"] == "resolved"
                             and f["detail"].get("fragment") == "hooksbeforeretry" for f in self.graph()[0].facts))
 
+    def test_globby_changed_function_options_cover_separate_calls(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "globby"
+        if not repo.is_dir():
+            self.skipTest("requires globby under ARCH4DOCS_HISTORY")
+        rev = "b8078522e0d5895b9cb7be74253161d9d5bc1cb3"
+
+        def read(version, name):
+            return subprocess.check_output(["git", "-C", str(repo), "show", version + ":" + name])
+
+        def hits(docs):
+            return [(r["line"], r["target_line"], r["missing_keys"]) for r in
+                    docs.get("maintenance", {}).get("items", []) if r["action"] == "review_function_options"]
+
+        manual = read(rev + "^", "readme.md")
+        self.write("readme.md", manual)
+        self.write("index.d.ts", read(rev + "^", "index.d.ts"))
+        self.commit()
+        self.write("index.d.ts", read(rev, "index.d.ts"))
+        expected = [(195, 411, ["gitignore", "globalGitignore", "ignoreFiles"]),
+                    (215, 458, ["gitignore"]), (315, 513, ["gitignore"])]
+        for docs in (service.context(self.root)["architecture"]["documents"],
+                     self.check(scope="changed")["architecture"]["documents"]):
+            self.assertEqual(hits(docs), expected)
+        lines = manual.splitlines(keepends=True)
+        lines[198] = b"Tasks exclude `gitignore`, `globalGitignore` and `ignoreFiles`. " + lines[198]
+        self.write("readme.md", b"".join(lines))
+        self.assertEqual(hits(service.context(self.root)["architecture"]["documents"]), expected[1:])
+        self.write("readme.md", read(rev, "readme.md"))
+        self.assertFalse(hits(service.context(self.root)["architecture"]["documents"]))
+
     def test_globby_new_option_checks_existing_adapter_requirement(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "globby"
         if not repo.is_dir():

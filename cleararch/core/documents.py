@@ -227,6 +227,7 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
                 if "deprecat" in row.lower() or single and "deprecat" in previous.lower():
                     deprecations.observe(notices, page, number, row[1:], previous[1:] if single else "", limits)
                 return_contracts.requirement(contracts, page, number, row[1:], limits)
+                return_contracts.function_options(contracts, page, number, row[1:], limits)
                 changes.add(page, number, row[1:])
                 number += 1
             navigation.option_names(row[1:], hints, removed=row.startswith("-"))
@@ -249,7 +250,7 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
                                         lambda p: ports.storage().source(root, Path(p), 262144), hints, limits))
     changes.contracts = return_contracts.bind(contracts, facts,
                                               lambda p: ports.storage().source(root, Path(p), 262144),
-                                              navigation.public_manual, limits, changes.requirements)
+                                              navigation.public_manual, limits, changes.requirements, reviews)
     replacements.bind(facts, reviews)
     reviews.extend(reference_review.review(root, base, facts, references, hunks, limits, replacements))
     if removed_read:

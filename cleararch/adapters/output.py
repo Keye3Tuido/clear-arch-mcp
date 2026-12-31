@@ -99,6 +99,8 @@ def _architecture(data: dict) -> list[str]:
                                  "Use known public option names to check the manual.")
                 if any(v.startswith("addition_") for v in limits):
                     lines.append("Some new interfaces or changed docstrings could not be checked for documentation locations.")
+                if any(v.startswith("function_options_") for v in limits):
+                    lines.append("Partial comparison of function options. Check remaining declarations and sections.")
                 if any(v.startswith("option_requirement_") for v in limits):
                     lines.append("Some cross-option requirements could not be checked.")
                 if any(v.startswith("property_note_") for v in limits):
@@ -169,6 +171,8 @@ def _architecture(data: dict) -> list[str]:
                         if row.get("since"):
                             marker += f" since {row['since']}"
                         marker += "]"
+                    elif row["action"] == "review_function_options":
+                        marker += f" [check {row['edited_name']} scope for {', '.join(row['missing_keys'])}]"
                     elif row["action"] == "review_option_scope":
                         cases = ", ".join(f"{c['file']}:{c['line']}" for c in row["test_cases"])
                         marker += f" [verify {row['edited_name']} across cases at {cases}]"

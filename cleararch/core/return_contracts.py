@@ -19,7 +19,9 @@ _CALLED = re.compile(r"`([a-zA-Z]\w{1,63})\(\)`")
 _ACCESS = re.compile(r"`([a-zA-Z]\w{1,63})(?:\.\w{1,64}){1,3}`")
 
 
-_ORDER = {"return_contract": 0, "property_note": 1, "option_requirement": 2}
+_OPTIONS = re.compile(r"`[a-zA-Z]\w{1,63}`(?:\s*(?:,|、|和|或|\band\b|\bor\b)\s*"
+                      r"(?:(?:and|or)\s+)?`[a-zA-Z]\w{1,63}`){0,7}\s*(?:\boptions?\b|选项)")
+_ORDER = {"return_contract": 0, "property_note": 1, "option_requirement": 2, "function_options": 3}
 
 
 def _record(rows, path, line, key, text, kind, limits):
@@ -45,6 +47,17 @@ def requirement(rows, path, line, text, limits):
     owners = set(_CODE.findall(text)) & set(_ACCESS.findall(text))
     if callers and len(owners) == 1:
         _record(rows, path, line, (owners.pop(), callers), text, "option_requirement", limits)
+
+
+def function_options(rows, path, line, text, limits):
+    if (not path.endswith((".ts", ".tsx", ".js", ".mjs")) or path.endswith((".test-d.ts", ".spec-d.ts"))
+            or len(text) > 1024 or "`" not in text or ("option" not in text and "选项" not in text)
+            or text.lstrip(" *\t").startswith(("@", "/", "#", "throw ", "const ", "let ", "var ", "return "))
+            or any(t in text for t in ("```", "~~~", "*/"))):
+        return
+    keys = frozenset(k for match in _OPTIONS.finditer(text) for k in _CODE.findall(match[0]))
+    if keys:
+        _record(rows, path, line, keys, text, "function_options", limits)
 
 
 def _key(text):
@@ -84,6 +97,10 @@ def _member(lines, line, after, kind):
         return
     for i in range(line, min(line + 48, len(lines) - 1)):
         if lines[i].strip() == "*/":
+            if kind == "function_options":
+                match = re.match(r"\s*export\s+(?:default\s+)?(?:async\s+)?function\s+([a-zA-Z]\w{1,63})\s*[(<]",
+                                 lines[i + 1][:512])
+                return match[1] if match else None
             pattern = _DECL if kind == "return_contract" else _PROPERTY
             match = pattern.match(lines[i + 1][:512])
             if match and match[1] not in {"if", "for", "while", "switch", "catch", "constructor"}:
@@ -98,10 +115,10 @@ def _prefix(page):
     return prefix.split("/docs/")[0].removesuffix("/docs")
 
 
-def bind(rows, facts, read, public, limits, requirements):
+def bind(rows, facts, read, public, limits, requirements, reviews):
     if not rows:
         return {}
-    files, declarations, related = {}, {}, {}
+    files, declarations, related, functions = {}, {}, {}, {}
     for path, line, key, after, kind in sorted(rows, key=lambda row: _ORDER[row[-1]]):
         if path not in files:
             if len(files) >= 4:
@@ -109,7 +126,12 @@ def bind(rows, facts, read, public, limits, requirements):
                 continue
             files[path] = read(path).decode("utf-8-sig", "replace").splitlines()
         member = _member(files[path], line, after, kind)
-        if not member:
+        if kind == "function_options":
+            if member:
+                functions.setdefault(member, []).append((path, line, key))
+            elif not files[path]:
+                limits.add("function_options_unverified")
+        elif not member:
             limits.add(kind + "_unverified")
         elif kind == "option_requirement":
             owner, callers = key
@@ -117,6 +139,8 @@ def bind(rows, facts, read, public, limits, requirements):
                 related.setdefault(owner, []).append((path, line, member, callers))
         else:
             declarations.setdefault(member, []).append((path, line, key, kind))
+    if functions:
+        reviews.extend(_missing_options(functions, facts, public, limits))
     if related:
         _bind_requirements(related, facts, public, requirements, limits)
     if not declarations:
@@ -138,15 +162,105 @@ def bind(rows, facts, read, public, limits, requirements):
     return sections
 
 
-def _bind_requirements(related, facts, public, requirements, limits):
-    pages = {f["file"] for f in facts if f["kind"] == "doc.unit" and f["detail"]["type"] == "heading"
-             and f["detail"]["title"].strip("`") in related and public(f["file"])}
-    if not pages:
+def _missing_options(functions, facts, public, limits):
+    """Compare each documented call separately. An example is not a contract."""
+    headings = _headings(facts, functions, public, calls=True)
+    if not headings:
         return
-    headings = {}
+    keys_by_section = _prose_mentions(facts, headings, set().union(
+        *(options for rows in functions.values() for _, _, options in rows)))
+    count = 0
+    for page, entries in headings.items():
+        calls, keys, stack = {}, set(), []
+        for line, d in sorted(entries, key=lambda item: item[0]):
+            while stack and stack[-1][0] >= d["level"]:
+                stack.pop()
+            skip = d.get("section_role") or (bool(stack) and stack[-1][1])
+            stack.append((d["level"], bool(skip)))
+            if skip:
+                continue
+            title = d["title"].strip("`")
+            if title.isidentifier():
+                keys.add(title)
+            elif (call := _TITLE.fullmatch(title)) and call[1] in functions:
+                calls.setdefault(call[1], []).append((line, d["section"]))
+        if not calls or not keys:
+            continue
+        prefix = _prefix(page)
+        for member, places in calls.items():
+            sources = [(path, at, options & keys) for path, at, options in functions[member]
+                       if (not prefix or path.startswith(prefix + "/")) and options & keys]
+            if not sources:
+                continue
+            if len(places) != 1 or len({path for path, _, _ in sources}) > 1:
+                limits.add("function_options_unverified")
+                continue
+            line, section = places[0]
+            present = keys_by_section.get((page, section), set())
+            for path, at, options in sources:
+                missing = sorted(options - present)
+                if not missing:
+                    continue
+                if count >= 8:
+                    limits.add("function_options_budget")
+                    return
+                count += 1
+                if len(missing) > 8:
+                    limits.add("function_options_budget")
+                yield dict(file=page, line=line, action="review_function_options", edited_name=member,
+                           target=path, target_line=at, missing_keys=missing[:8])
+
+
+def _prose_mentions(facts, pages, keys):
+    # Only keep matching lines. Long code examples and unrelated paragraphs need no index.
+    lines, mentions = {}, {}
     for f in facts:
-        if f["file"] in pages and f["kind"] == "doc.unit" and f["detail"]["type"] == "heading":
-            headings.setdefault(f["file"], []).append((f["line"], f["detail"]))
+        if f["kind"] != "doc.mention" or f["file"] not in pages:
+            continue
+        key = f["detail"]["name"]
+        if key not in keys:
+            if key.startswith("{") and key.endswith("}"):
+                key = key[1:-1].strip()
+            match = re.fullmatch(r"([a-zA-Z]\w{1,63})\s*[:=]\s*(?:true|false)", key)
+            if not match or match[1] not in keys:
+                continue
+            key = match[1]
+        lines.setdefault((f["file"], f["line"]), set()).add(key)
+    if not lines:
+        return mentions
+    for f in facts:
+        if f["kind"] != "doc.unit" or f["file"] not in pages:
+            continue
+        d = f["detail"]
+        if d["type"] in {"paragraph", "warning", "quote", "item", "table"}:
+            for line in range(f["line"], d["end"] + 1):
+                if names := lines.get((f["file"], line)):
+                    mentions.setdefault((f["file"], d["section"]), set()).update(names)
+    return mentions
+
+
+def _headings(facts, wanted, public, *, calls=False):
+    pages = set()
+    for f in facts:
+        if f["kind"] != "doc.unit" or f["detail"]["type"] != "heading":
+            continue
+        title = f["detail"]["title"].strip("`")
+        if calls:
+            if "(" not in title or not (match := _TITLE.fullmatch(title)):
+                continue
+            title = match[1]
+        if title in wanted and public(f["file"]):
+            pages.add(f["file"])
+    headings = {}
+    if pages:
+        for f in facts:
+            if f["file"] in pages and f["kind"] == "doc.unit" and f["detail"]["type"] == "heading":
+                headings.setdefault(f["file"], []).append((f["line"], f["detail"]))
+    return headings
+
+
+def _bind_requirements(related, facts, public, requirements, limits):
+    headings = _headings(facts, related, public)
     for page, entries in headings.items():
         prefix = _prefix(page)
         stack, groups = [], {}

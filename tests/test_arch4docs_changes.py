@@ -822,6 +822,66 @@ class OrdinaryMaintenance(Knowledge):
         self.assertFalse(any(r["action"] == "review_navigation"
                              for r in self.view().get("maintenance", {}).get("items", [])))
 
+    def test_function_options_check_each_call_and_preserve_partial_coverage(self):
+        old = "/**\n * Merge records.\n */\nexport function combine(records, options) {}\n"
+        self.write("api.ts", old)
+        manual = ("## read()\n\n### strict\n\n### fast\n\n### safe\n\n"
+                  "## combine(records, options)\n\nSupports `strict`.\n\n"
+                  "```ts\ncombine(items, {fast: true})\n```\n\n## combineSync()\n\nUse `safe` and `fast`.")
+        for page in ("guide.md", "secrets.md", "CHANGELOG.md", "packages/other/docs/api.md"):
+            self.write(page, manual)
+        self.write("history.md", manual)
+        self.write("old.md", "# History\n\n" + manual)
+        self.write("duplicate.md", manual + "\n\n## combine(other)\n")
+        self.commit()
+        changed = old.replace("Merge records.", "The `strict`, `fast` and `safe` options are ignored. privateMarker")
+        self.write("api.ts", changed)
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            row, = [r for r in docs["maintenance"]["items"] if r["action"] == "review_function_options"]
+            self.assertEqual((row["file"], row["line"], row["target_line"]), ("guide.md", 9, 2))
+            self.assertEqual(row["missing_keys"], ["fast", "safe"])
+            self.assertIn("function_options_unverified", docs["discovery_limits"])
+            self.assertNotIn("privateMarker", str(row))
+        self.write("guide.md", manual.replace("Supports `strict`.", "Ignores `strict` and `fast`."))
+        row, = [r for r in self.view()["maintenance"]["items"] if r["action"] == "review_function_options"]
+        self.assertEqual(row["missing_keys"], ["safe"])
+        self.write("guide.md", manual.replace("Supports `strict`.", "Ignores `strict`, `fast` and `safe`."))
+        self.assertNotIn("review_function_options", str(self.view().get("maintenance")))
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_function_options_keep_source_lines_and_skip_diagnostic_strings(self):
+        self.write("api.ts", "/**\n * Select a format.\n */\nexport function save() {}\n")
+        self.write("manual.md", "## save()\n\nWrite data.\n\n## zip\n\n## pretty\n")
+        for i in range(5):
+            self.write(f"a{i}.ts", "export const version = 1;\n")
+        self.commit()
+        body = "/**\n * The `zip` option selects compression.\n * The `pretty` option controls layout.\n */\n"
+        self.write("api.ts", body + "export function save() {}\n")
+        for i in range(5):
+            self.write(f"a{i}.ts", "throw new Error('Invalid `zip` option');\n")
+        docs = self.view()
+        rows = [r for r in docs["maintenance"]["items"] if r["action"] == "review_function_options"]
+        self.assertEqual([(r["target_line"], r["missing_keys"]) for r in rows], [(2, ["zip"]), (3, ["pretty"])])
+        self.assertNotIn("function_options_budget", docs.get("discovery_limits", []))
+
+    def test_function_options_require_an_export_and_skip_examples(self):
+        old = "/**\n * 合并记录。\n */\nexport function merge() {}\n"
+        self.write("api.js", old)
+        self.write("guide.md", "## read()\n\n### strict\n\n## merge()\n\n合并记录。\n")
+        self.commit()
+        new = old.replace("合并记录。", "支持 `strict` 选项。")
+        for invalid in (new.replace("export ", ""), new.replace("/**", "/** @internal"),
+                        new.replace("/**", "/** @example"), new.replace("strict", "Strict"),
+                        new.replace("merge()", "merged()"), new.replace("strict", "other")):
+            self.write("api.js", invalid)
+            self.assertNotIn("review_function_options", str(self.view().get("maintenance")))
+        self.write("api.js", new)
+        row, = [r for r in self.view()["maintenance"]["items"] if r["action"] == "review_function_options"]
+        self.assertEqual((row["edited_name"], row["missing_keys"]), ("merge", ["strict"]))
+        for literal in ("strict: true", "{ strict: false }", "strict=true"):
+            self.write("guide.md", f"## read()\n\n### strict\n\n## merge()\n\n可以设置 `{literal}`。\n")
+            self.assertNotIn("review_function_options", str(self.view().get("maintenance")))
+
     def test_option_requirement_ties_each_prerequisite_to_its_call_and_sibling_options(self):
         rule = "When using `fast` or `safe`, the adapter must provide `read`."
         manual = ("## send(items)\n\n### Options\n\n#### fast\n\n#### adapter\n\n" + rule +

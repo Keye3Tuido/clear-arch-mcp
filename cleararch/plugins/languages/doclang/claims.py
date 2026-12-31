@@ -91,12 +91,26 @@ _EN_RULE = re.compile(
     r"(?P<literal>" + _EN_NUMBER + r") (?P<object>[a-z][a-z -]{0,35}?) "
     r"(?P<period>daily|weekly|monthly|yearly|hourly|per (?:calendar )?(?:day|week|month|year|hour)|"
     r"every 24 hours|per rolling 24 hours)(?:, except (?P<exception>[^,.;]{1,48}))?", re.I)
+_EN_VALUE = r"(?P<literal>" + _EN_NUMBER + r") (?P<unit>milliseconds?|seconds?|minutes?|hours?|days?|bytes?)"
 _DEFAULT = re.compile(
-    r"(?:the )?default (?P<object>[a-z][a-z -]{0,64}?) (?P<bound>is) "
-    r"(?P<literal>" + _EN_NUMBER + r") (?P<unit>milliseconds?|seconds?|minutes?|hours?|days?|bytes?)", re.I)
+    r"(?:the )?(?P<cue>default) (?P<object>[a-z][a-z -]{0,64}?) (?P<bound>is) " + _EN_VALUE, re.I)
 _ZH_DEFAULT = re.compile(
     r"(?P<object>[\u4e00-\u9fffA-Za-z]{1,32}?)(?P<bound>默认值为|默认为)\s*"
     r"(?P<literal>" + _ZH_NUMBER + r")\s*(?P<unit>秒|毫秒|分钟|小时|天|字节|次|份)")
+_EXAMPLE = re.compile(r"(?:例如|比如|假设|示例)[，,:：]?\s*|(?:for example,|suppose|example:)\s+", re.I)
+_ZH_METRIC = re.compile(
+    r"(?P<object>[\u4e00-\u9fffA-Za-z]{1,32}?)(?P<cue>当前为|当前支持|不得超过|必须至少|保证至少支持|保证至少|承诺至少|为)"
+    r"\s*(?P<literal>" + _ZH_NUMBER + r")\s*(?P<unit>秒|毫秒|分钟|小时|天|字节|次|份)")
+_EN_METRIC = re.compile(
+    r"(?:the )?(?P<object>[a-z][a-z -]{0,64}?) "
+    r"(?P<cue>is currently|must not exceed|must be at least|is guaranteed to be at least|is) "
+    + _EN_VALUE, re.I)
+_METRICS = {
+    **dict.fromkeys(("当前为", "当前支持", "is currently"), ("fact", "eq")),
+    **dict.fromkeys(("不得超过", "must not exceed"), ("constraint", "le")),
+    **dict.fromkeys(("必须至少", "must be at least"), ("constraint", "ge")),
+    **dict.fromkeys(("保证至少", "保证至少支持", "承诺至少", "is guaranteed to be at least"), ("commitment", "ge")),
+}
 _OPS = {
     **dict.fromkeys(("最多", "至多", "不超过", "不得超过", "up to", "at most", "no more than"), "le"),
     **dict.fromkeys(("至少", "最少", "不少于", "不低于", "at least", "no less than"), "ge"),
@@ -117,7 +131,7 @@ _MODAL = re.compile(
 
 
 def _record(kind, identity, match, start, **data):
-    topic = repr((kind, *identity)).encode()
+    topic = repr(("metric" if kind == "default" else kind, *identity)).encode()
     return {"kind": kind, "topic": hashlib.sha256(topic).hexdigest()[:24],
             "span": [start, start + match.end()],
             "fields": {k: [start + match.start(k), start + match.end(k)]
@@ -154,12 +168,16 @@ def _period_kind(period):
     return "unspecified"
 
 
-def _clause(sentence, start):
+def _clause(sentence, start, example):
     match = (_ZH_RULE.fullmatch(sentence) or _EN_RULE.fullmatch(sentence)
-             or _DEFAULT.fullmatch(sentence) or _ZH_DEFAULT.fullmatch(sentence))
+             or _DEFAULT.fullmatch(sentence) or _ZH_DEFAULT.fullmatch(sentence)
+             or _ZH_METRIC.fullmatch(sentence) or _EN_METRIC.fullmatch(sentence))
     if not match:
         return _qualitative(sentence, start)
     fields = {k: v for k, v in match.groupdict().items() if v}
+    cue = fields.get("cue", "").casefold()
+    if cue in ("为", "is") and not example:
+        return None
     identity = [fields.get(k, "") for k in ("actor", "action", "object")]
     if (any(_UNSAFE.search(t) or _WINDOW.search(t) for t in identity)
             or _NUMBER.search(fields.get("action", ""))
@@ -171,24 +189,45 @@ def _clause(sentence, start):
         return None
     # Equality of an actor/action/object is only a retrieval key. Period,
     # exception, comparator, unit and section must still be compared separately.
+    if "bound" not in fields:
+        role, operator = _METRICS.get(cue, ("example", "eq"))
+        action = "支持" if cue.endswith("支持") else ""
+        return _record("metric", (action, fields["object"]), match, start,
+                       role=role, operator=operator, value=value, period_kind="absent")
     operator = _OPS.get(fields["bound"].lower(), "default")
-    return _record("default" if operator == "default" else "limit", identity, match, start,
-                   operator=operator, value=value, period_kind=_period_kind(fields.get("period", "").lower()))
+    if operator == "default":
+        return _record("default", ("", fields["object"]), match, start,
+                       operator=operator, value=value, period_kind="absent")
+    return _record("limit", identity, match, start, operator=operator, value=value,
+                   period_kind=_period_kind(fields["period"].lower()))
 
 
-def propositions(body):
+def propositions(body, example_line=None):
     """Keep offsets into the LF-normalized unit, never a second copy of its text."""
-    if len(body) > 4096 or not re.search(
+    if len(body) > 4096 or not (example_line or re.search(
             r"默认|每|滚动|过去|最近|如果|只要|只有|若|除非|当|必须|不得|禁止|允许|不能|不应|可以|只能|"
-            r"\b(?:default|if|when|unless|may|must|should|can|cannot)\b", body, re.I):
+            r"当前|保证|承诺|例如|假设|比如|示例|"
+            r"\b(?:default|if|when|unless|may|must|should|can|cannot|currently|guaranteed|example|suppose)\b", body, re.I)):
         return []
     result, start = [], 0
     for stop in _BREAK.finditer(body):
         clause = body[start:stop.start()]
-        if (stop[0] not in ("?", "？") and 5 <= len(clause) <= 384
-                and (item := _clause(clause.strip(), start + len(clause) - len(clause.lstrip())))):
+        pos = start + len(clause) - len(clause.lstrip())
+        start = stop.end()
+        if stop[0] in ("?", "？") or not 5 <= len(clause) <= 384:
+            continue
+        sentence = clause.strip()
+        prefix = _EXAMPLE.match(sentence)
+        skip = prefix.end() if prefix else 0
+        if item := _clause(sentence[skip:], pos + skip, bool(prefix or example_line)):
+            if prefix:
+                item["fields"]["example"] = [pos, pos + skip]
+                item["span"][0] = pos
+            if example_line:
+                item["example_line"] = example_line
+            if prefix or example_line:
+                item["role"] = "example"
             result.append(item)
             if len(result) == 8:
                 break
-        start = stop.end()
     return result

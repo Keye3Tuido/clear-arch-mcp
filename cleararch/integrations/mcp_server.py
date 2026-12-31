@@ -85,6 +85,7 @@ INSTRUCTIONS = (
     "For limits, defaults, conditions and modals inspect proposition_review at the relevant line. "
     "A constraint relation compares numeric predicates assuming the same scope. It never proves safe replacement. "
     "Compare exceptions, alternatives, units and time windows. Do not infer calendar days from daily. "
+    "Statement roles are surface cues. Different roles compare as unknown, and none establishes authority. "
     "Record verified doc_relations. If authority or loss is genuinely ambiguous, keep disputed content "
     "and ask only about the unresolved choice. Leave unrelated files alone. "
     "By default, track `arch.yml` and `.cleararch/` in Git, including archives, unless project policy says otherwise. Exclude `.cleararch/arch.lock`. "

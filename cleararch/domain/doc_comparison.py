@@ -58,7 +58,16 @@ def compare_constraints(source, other):
     def unknown(reason):
         return {"relation": "unknown", "other_preserves_source": None, "reason": reason}
 
-    if source["kind"] not in ("default", "limit") or source["kind"] != other["kind"]:
+    if source.get("role") != other.get("role"):
+        return unknown("role")
+    role, kind = source.get("role"), source["kind"]
+    if role is not None and role not in ("constraint", "default"):
+        return unknown(role)
+    if kind != other["kind"] or kind not in ("default", "limit", "metric"):
+        return unknown("non_numeric")
+    if kind == "metric" and (role != "constraint" or any(
+            row.get("operator") not in ("le", "ge") or not row["evidence"].get("unit")
+            for row in (source, other))):
         return unknown("non_numeric")
     if source["unparsed"] or other["unparsed"] or source["compound"] or other["compound"]:
         return unknown("additional_context")
@@ -71,7 +80,7 @@ def compare_constraints(source, other):
             return unknown(key)
     if left.get("modal", "").casefold() in ("may", "can", "可", "可以", "允许"):
         return unknown("ambiguous_modal")
-    if source["kind"] == "limit" and left.get("unit") != right.get("unit"):
+    if kind in ("limit", "metric") and left.get("unit") != right.get("unit"):
         return unknown("unit")
     a, b = _interval(source), _interval(other)
     if not a or not b:

@@ -118,7 +118,8 @@ def _architecture(data: dict) -> list[str]:
                     measure = (f"{claim['operator']} {claim['value']} ({claim['period_kind']}) "
                                if "operator" in claim else "")
                     lines.append(f"{claim['file']}:{claim['sentence_line']} [{claim['ordinal']}] {claim['kind']} "
-                                 + measure + " ".join(f"{k}={v!r}" for k, v in claim["evidence"].items()))
+                                 + f"role={claim['role']} " + measure
+                                 + " ".join(f"{k}={v!r}" for k, v in claim["evidence"].items()))
                     if claim["unparsed"]:
                         lines.append("Read unparsed text in this unit before drawing conclusions.")
                 for item_row in clauses.get("items", ()):
@@ -128,6 +129,7 @@ def _architecture(data: dict) -> list[str]:
                     lines.append("Numeric constraint assuming shared scope (source to other): "
                                  + constraint["relation"] + reason)
                     lines.append(f"Compare [{item_row['source_ordinal']}] to {other['file']}:{other['sentence_line']} "
+                                 f"role={other['role']} "
                                  f"[{other['ordinal']}]: " + (", ".join(item_row["differences"]) or
                                                              "no detected field differences; verify scope"))
             if (review := docs.get("quantity_review")) and review["count"]:

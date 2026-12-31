@@ -556,6 +556,81 @@ class Propositions(Knowledge):
         self.assertEqual(review()["count"], 14)
 
 
+class StatementRoles(Knowledge):
+    def test_same_quantity_different_roles(self):
+        roles = ("fact", "constraint", "commitment", "default", "example")
+        for sentences in (
+                ("重试次数当前为5次。", "重试次数不得超过5次。", "重试次数保证至少5次。",
+                 "重试次数默认为5次。", "例如，重试次数为5次。"),
+                ("The timeout is currently five seconds.", "The timeout must not exceed five seconds.",
+                 "The timeout is guaranteed to be at least five seconds.", "The default timeout is five seconds.",
+                 "For example, the timeout is five seconds.")):
+            for role, text in zip(roles, sentences):
+                self.write(role + ".md", text)
+            for role, text in zip(roles, sentences):
+                with self.subTest(text=text):
+                    review = self.view(role + ".md", query=":1")["proposition_review"]
+                    row, = review["selected"]
+                    self.assertEqual((row["role"], row["value"]), (role, "5"))
+                    self.assertEqual({k: text[a:b] for k, (a, b) in row["fields"].items()}, row["evidence"])
+                    self.assertEqual({p["other"]["role"] for p in review["items"]}, set(roles) - {role})
+                    for pair in review["items"]:
+                        self.assertIn("role", pair["differences"])
+                        self.assertEqual(pair["constraint"]["relation"], "unknown")
+                        self.assertIsNone(pair["constraint"]["other_preserves_source"])
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_examples_and_ambiguity_are_not_binding(self):
+        for prefix in ("例如，", "假设", "# 示例\n\n## 连接\n\n", "# Examples {#demo}\n\n"):
+            for n in (1, 2):
+                self.write(f"{n}.md", f"{prefix}超时默认为{n}秒。")
+            review = self.view("1.md", query=f":{prefix.count(chr(10)) + 1}")["proposition_review"]
+            self.assertEqual(review["selected"][0]["role"], "example")
+            self.assertEqual(review["items"][0]["constraint"]["relation"], "unknown")
+        for sentence in ("Users may read files.", "会员可以进入大厅。", "若完成审核，则允许进入。"):
+            self.write("ambiguous.md", sentence)
+            row, = self.view("ambiguous.md", query=":1")["proposition_review"]["selected"]
+            self.assertEqual(row["role"], "unknown")
+
+    def test_scope_and_negation(self):
+        for text in ("服务不保证至少5次。", "系统可能支持5次。", "The timeout is not currently five seconds.",
+                     "服务保证至少5次？"):
+            self.write("note.md", text)
+            self.assertNotIn("proposition_review", self.view("note.md", query=":1"))
+        self.write("note.md", "The timeout must not exceed 5 or 10 seconds.")
+        row, = self.view("note.md", query=":1")["proposition_review"]["selected"]
+        self.assertNotIn("value", row)
+        self.write("a.md", "系统当前支持5次。")
+        self.write("b.md", "系统保证至少支持5次。")
+        p = self.view("a.md", query=":1")["proposition_review"]
+        self.assertEqual(p["selected"][0]["role"], "fact")
+        self.assertEqual(p["items"][0]["other"]["role"], "commitment")
+        self.assertEqual(p["items"][0]["constraint"]["relation"], "unknown")
+
+    def test_numerical_relations_remain_protected_by_type(self):
+        for text, role in (("重试次数当前为5次。", "fact"), ("重试次数不得超过5次。", "constraint"),
+                           ("重试次数保证至少5次。", "commitment"), ("重试次数默认为5次。", "default"),
+                           ("例如，重试次数为5次。", "example")):
+            self.write("claim.md", text)
+            row, = self.view("claim.md", query=":1")["proposition_review"]["selected"]
+            self.assertEqual(row["role"], role)
+            result = knowledge.compare_constraints(row, {**row, "value": "6"})
+            expected = {"constraint": "entails", "default": "disjoint"}.get(role, "unknown")
+            self.assertEqual(result["relation"], expected)
+
+    def test_metric_scope_and_units(self):
+        self.write("a.md", "# 示例\n\n## 测试\n\n超时不得超过5秒。\n\n# 正式\n\n超时不得超过5秒。")
+        row, = self.view("a.md", query=":5")["proposition_review"]["selected"]
+        self.assertEqual((row["role"], row["example_line"]), ("example", 1))
+        for bound, expected in (("必须至少6秒", "disjoint"), ("不得超过6分钟", "unknown"),
+                                ("不得超过6秒", "entails"), ("不得超过6.5秒", "unknown")):
+            self.write("b.md", f"# 正式\n\n超时{bound}。")
+            review = self.view("a.md", query=":9")["proposition_review"]
+            self.assertEqual(review["selected"][0]["role"], "constraint")
+            pair, = [p for p in review["items"] if p["other"]["file"] == "b.md"]
+            self.assertEqual(pair["constraint"]["relation"], expected, bound)
+
+
 class ConstraintPairs(Knowledge):
     """Expected relation of the left constraint to the right under one shared scope."""
 

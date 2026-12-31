@@ -315,13 +315,24 @@ def proposition_review(root, facts, focus, query, offset):
             cursor = b
         if body[cursor:].strip(" \t\n.!。！;；"):
             residual.append([cursor, len(body)])
+        evidence = {k: body[a:b] for k, (a, b) in part["fields"].items()}
+        role = part.get("role")
+        if not role:
+            modal = evidence.get("modal", "").casefold()
+            if part["kind"] == "default":
+                role = "default"
+            elif modal in ("must", "must not", "必须", "禁止", "不得", "需") or (
+                    part["kind"] == "limit" and not modal):
+                role = "constraint"
+            else:
+                role = "unknown"
         return {"file": file, "line": n, "hash": unit["hash"], "ordinal": i,
                 "sentence_line": n + body.count("\n", 0, part["span"][0]),
                 "section": unit["section"][:128], "span": part["span"], "fields": part["fields"],
                 "unparsed": residual, "compound": len(unit["propositions"]) > 1,
                 "heading_scope": unit.get("heading_scope", ""),
-                "evidence": {k: body[a:b] for k, (a, b) in part["fields"].items()},
-                **{k: part[k] for k in ("kind", "operator", "value", "period_kind") if k in part}}
+                "evidence": evidence, "role": role,
+                **{k: part[k] for k in ("kind", "operator", "value", "period_kind", "example_line") if k in part}}
 
     selected, topics = [], defaultdict(list)
     for i, part in enumerate(seed["detail"]["propositions"]):
@@ -361,7 +372,7 @@ def proposition_review(root, facts, focus, query, offset):
                 if not other:
                     limited = True
                     continue
-                diff = [k for k in ("operator", "value", "period_kind") if source.get(k) != other.get(k)]
+                diff = [k for k in ("role", "operator", "value", "period_kind") if source.get(k) != other.get(k)]
                 diff += [k for k in ("period", "unit", "modal", "trigger", "condition", "exception",
                                       "consequence", "otherwise")
                          if source["evidence"].get(k) != other["evidence"].get(k)]

@@ -621,6 +621,62 @@ class Semantics(Documents):
         self.assertEqual(self.view()["relations"][0]["status"], "stale")
         self.assertFalse(self.graph()[0].deps)
 
+    def test_verifying_a_source_does_not_settle_a_value_comparison(self):
+        self.write("contract.md", "timeout defaults to 10 s\n")
+        self.write("guide.md", "timeout defaults to 5 s\n")
+        v = self.view()
+        pair, = v["candidates"]
+        src, dst = unit(v, "guide.md", 1), unit(v, "contract.md", 1)
+        for role in ("reference", "uses"):
+            service.record_decisions(self.root, [decision(src, dst, role, subject=pair["subject"])])
+            self.assertEqual(self.view()["candidates"], [pair])
+            self.assertIn("CMP-06", self.check(scope="full")["self_review"])
+        self.assertEqual(self.view("contract.md")["impact"]["dependencies"], 1)
+
+    def test_accidental_conflict_reclassification_cannot_erase_either_judgement(self):
+        src, dst = self.example()
+        path = self.root / ".cleararch/decisions.jsonl"
+        first = service.record_decisions(self.root, [decision(src, dst)])["recorded"]
+        key = first["doc_relations"][0]["key"]
+        for role in ("conflict", "reference", "conflict", "uses"):
+            before = path.read_bytes()
+            with self.assertRaisesRegex(service.ServiceError, "different subject.*replaces"):
+                service.record_decisions(self.root, [decision(src, dst, subject="Other fact"),
+                                                      decision(src, dst, role)])
+            self.assertEqual(path.read_bytes(), before)
+            replacement = decision(src, dst, role, replaces=key)
+            self.assertTrue(service.record_decisions(self.root, [replacement])["written"])
+            self.assertFalse(service.record_decisions(self.root, [replacement])["written"])
+            self.assertEqual([(r["key"], r["role"]) for r in self.view()["relations"]], [(key, role)])
+
+    def test_code_can_depend_on_a_contract_and_violate_it_at_the_same_time(self):
+        self.write("contract.md", "# Download\n\ndownload.timeout defaults to 10\n")
+        self.write("client.py", "def download(timeout=5): pass\n")
+        v = self.view("contract.md", "client.py")
+        pair, = v["candidates"]
+        contract = unit(v, "contract.md", 3)
+        source = {"file": "client.py", "line": 1, "hash": v["code"][0]["hash"]}
+        applies = decision(source, contract, "uses", subject="Download implementation contract")
+        applies.update(decision="The function implements the download contract.",
+                       reason="The function is the public download entry point for this version.")
+        mismatch = decision(source, contract, "conflict", subject=pair["subject"])
+        mismatch.update(decision="The default is inconsistent.", reason="The contract specifies 10, the code uses 5.")
+        service.record_decisions(self.root, [applies, mismatch])
+        self.assertFalse(service.record_decisions(self.root, [applies, mismatch])["written"])
+        history._DECISION_INDEX_CACHE.clear()
+        history._index_path(self.root / ".cleararch/decisions.jsonl").unlink(missing_ok=True)
+        v = self.view("contract.md")
+        self.assertEqual(v["impact"]["dependencies"], 1)
+        self.assertNotIn("candidates", v)
+        self.assertCountEqual([r["role"] for r in v["relations"]], ["uses", "conflict"])
+        self.assertIn("CMP-06", self.check(scope="full")["self_review"])
+        self.write("client.py", "def download(timeout=10): pass\n")
+        v = self.view("contract.md")
+        self.assertEqual([r["status"] for r in v["relations"]], ["stale", "stale"])
+        self.assertEqual(v["impact"]["dependencies"], 0)
+        self.assertEqual(v["impact"]["review"]["files"], 1)
+        self.assertEqual(v["candidates"][0]["code_value"], "10")
+
     def test_document_and_implementation_defaults_are_candidates_even_if_they_agree(self):
         self.write("reference.md", "`send.timeout` defaults to 5\n\nLIMIT: 3\n\nCall `send`.")
         self.write("network/client.py", "LIMIT = 3\nSECRET = 'not indexable'\n"

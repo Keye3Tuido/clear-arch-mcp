@@ -4,6 +4,8 @@ import re
 
 from .documents import key
 
+SOURCE_ROLES = frozenset({"uses", "reference"})
+
 _TIME = re.compile(r"([0-9]{1,24})(?:\.([0-9]{1,12}))?[ \t]*([a-z]+|毫秒|秒|分钟|小时)")
 _MILLISECONDS = {
     **dict.fromkeys(("ms", "millisecond", "milliseconds", "毫秒"), 1),
@@ -132,7 +134,8 @@ def candidates(facts, declarations=()):
                 # claim even if neither of the compared documents changed.
                 anchor = d.get("target_candidate", {"file": d["target"], "line": d["target_line"]})
                 stale[d["subject"]][point] = {"file": anchor["file"], "line": anchor["line"]}
-        elif d["status"] == "confirmed":
+        elif d["status"] == "confirmed" and d["role"] not in SOURCE_ROLES:
+            # Knowing where a claim came from does not establish that it is accurate.
             pair = frozenset(((f["file"], f["line"]), (d["target"], d["target_line"])))
             reviewed.add((pair, d["subject"]))
     unit = None

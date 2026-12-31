@@ -232,13 +232,17 @@ class DocumentEndpoint(BaseModel):
 class DocumentRelation(BaseModel):
     source: DocumentEndpoint
     target: DocumentEndpoint
-    subject: str = Field(max_length=160, description="The precise fact, question and scope being compared.")
+    subject: str = Field(max_length=160, description=(
+        "The precise fact and scope. Use a separate subject for what depends on what. "
+        "Keep the candidate subject for the verdict on its value."))
     kind: Literal["uses", "reference", "equivalent", "sync", "conflict", "independent", "scope"] = Field(
         description="Only uses adds a dependency edge.")
     partition: str = Field("", max_length=80, description=(
         "For scope only. Name a mutually exclusive partition for this exact subject. Use the claim as source "
         "and its canonical group heading as target. Read the contract first. Never infer scope from a name."))
-    replaces: str = Field("", description="Previous relation key when rechecking the same subject after a move or edit.")
+    replaces: str = Field("", description=(
+        "Previous key for the same subject after a move or edit. Required to deliberately switch "
+        "between conflict and uses or reference."))
 
 
 class DecisionIn(BaseModel):
@@ -438,6 +442,8 @@ def build() -> MCPServer:
             "Use doc_terms to look for alternate phrasings in the same unit. Verify every match in context. "
             "Compare claims per fact and version. A code default, a specification and an example may differ "
             "deliberately. Use arch_record_decision with doc_relations for verified relationships. "
+            "A dependency can violate its contract. Record uses and conflict under separate subjects, "
+            "keeping the candidate subject for the comparison. "
             "Default to section evidence. Use context=field with field_hash only for independent numeric fields. "
             "Use scope only for a documented partition of mutually exclusive groups for one exact subject. "
             "Headings alone cannot establish independence. Keep unverified claims open. "

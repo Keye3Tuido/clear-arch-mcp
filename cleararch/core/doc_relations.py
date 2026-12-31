@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from cleararch.domain.doc_comparison import ScopeIndex
+from cleararch.domain.doc_comparison import SOURCE_ROLES, ScopeIndex
 from cleararch.domain.knowledge import KINDS, partition_name, validate_relation
 
 from . import history, ports
@@ -73,7 +73,7 @@ class Endpoints:
             if fact["kind"] == "doc.relation":
                 d = fact["detail"]
                 position = _position(fact["file"], fact["line"], d["target"], d["target_line"], d["subject"], d["role"])
-                self.previous[d["key"]] = position
+                self.previous[d["key"]] = (d["subject"], d["role"])
                 self.at[position] = d["key"]
                 if d["role"] == "scope":
                     self.scopes[d["key"]] = (d["partition"], d["target"], d["target_line"])
@@ -160,12 +160,16 @@ class Endpoints:
         existing = self.at.get(position)
         key = request.get("replaces") or existing
         if key:
-            if not isinstance(key, str) or key not in self.previous or self.previous[key][-1] != position[-1]:
+            if not isinstance(key, str) or key not in self.previous or self.previous[key][0] != subject:
                 raise ValueError("replaces must name a previous relation about the same subject")
             if existing and existing != key:
                 raise ValueError("the new endpoints already have a judgement for this subject")
             if bool(partition) != (key in self.scopes):
                 raise ValueError("a scope cannot replace another kind of relation")
+            roles = (self.previous[key][1], request["kind"])
+            if not request.get("replaces") and "conflict" in roles and SOURCE_ROLES.intersection(roles):
+                raise ValueError("use a different subject for the dependency or reference to preserve the conflict, "
+                                 "or provide replaces to correct the previous judgement")
             if partition and not request.get("replaces") and self.scopes[key] != (partition, dst["file"], dst["line"]):
                 raise ValueError("provide replaces with the previous key to change a scope")
         else:
@@ -182,7 +186,8 @@ class Endpoints:
                 src, dst = r["source"], r["target"]
                 position = _position(src["file"], src["line"], dst["file"], dst["line"], r["subject"], r["kind"])
                 if position in positions:
-                    raise ValueError("give one conclusion per document relation in a batch")
+                    raise ValueError("give one conclusion per document relation in a batch. "
+                                     "Use different subjects for source and value judgements.")
                 positions.add(position)
             if any(not isinstance(key, str) or key not in self.stale and key not in self.scopes for key in retired):
                 raise ValueError("only a known stale document relation or scope can be retired")

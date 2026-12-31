@@ -173,6 +173,8 @@ def _architecture(data: dict) -> list[str]:
                         marker += "]"
                     elif row["action"] == "review_function_options":
                         marker += f" [check {row['edited_name']} scope for {', '.join(row['missing_keys'])}]"
+                    elif row["action"] == "review_option_range":
+                        marker += " [listed values exceed the declared type, verify both against the implementation]"
                     elif row["action"] == "review_option_scope":
                         cases = ", ".join(f"{c['file']}:{c['line']}" for c in row["test_cases"])
                         marker += f" [verify {row['edited_name']} across cases at {cases}]"

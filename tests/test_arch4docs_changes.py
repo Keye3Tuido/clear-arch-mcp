@@ -633,6 +633,39 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_option_range_review_tracks_both_lines_and_clears_after_repair(self):
+        old = "# Shade\n\nType: `string | boolean`\\\nDefault: `'red'`\\\nValues: `'red' | boolean`\n"
+        self.write("guide.md", old)
+        self.commit()
+        partial = old.replace("string | boolean", "string | false | undefined")
+        self.write("guide.md", partial)
+        data, summary = reports.context(self.root, ())
+        self.assertIn("listed values exceed", summary)
+        for docs in (data["architecture"]["documents"], self.check(scope="changed")["architecture"]["documents"]):
+            row, = [r for r in docs["maintenance"]["items"] if r["action"] == "review_option_range"]
+            self.assertEqual((row["file"], row["line"], row["target_line"]), ("guide.md", 3, 5))
+        self.write("guide.md", partial.replace("red' | boolean", "red' | false"))
+        self.assertNotIn("review_option_range", str(self.view()))
+        self.write("guide.md", old.replace("red' | boolean", "red' | 42"))
+        self.assertIn("review_option_range", str(self.view()))
+
+    def test_option_range_review_respects_context_and_unknown_types(self):
+        for path in ("guide.md", "history.md", "secrets.md"):
+            self.write(path, "# Option\n")
+        self.commit()
+        bad = "类型：`number | false`\n取值：`1 | true`\n"
+        for path in ("history.md", "secrets.md"):
+            self.write(path, "# Option\n\n" + bad)
+        for fragment in ("```\n" + bad + "```", "## 示例\n\n" + bad, "## History\n\n" + bad,
+                         bad.replace("number", "Mode"), bad.replace("false", "boolean"),
+                         bad.replace("取值", "\n## Next\n\n取值"), bad.replace("1 | true", "1 | 2"),
+                         "Type: `'x' | 1 | 0`\nValues: `\"x\" | 1.0 | -0`",
+                         "Type: `true | false`\nValues: `boolean`"):
+            self.write("guide.md", "# Option\n\n" + fragment)
+            self.assertNotIn("review_option_range", str(self.view()), fragment)
+        self.write("guide.md", "# Option\n\n" + bad)
+        self.assertIn("review_option_range", str(self.view()))
+
     def test_deprecated_alias_locates_missing_guide_entries_without_inventing_a_version(self):
         source = "class Store {\n  constructor() {\n    this.oldKey = [];\n  }\n}\n"
         self.write("lib/store.js", source)

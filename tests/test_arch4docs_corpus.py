@@ -845,6 +845,33 @@ class HistoricalChanges(Documents):
         self.assertTrue(any(f["kind"] == "doc.link" and f["line"] == 833 and f["detail"]["status"] == "resolved"
                             and f["detail"].get("fragment") == "hooksbeforeretry" for f in self.graph()[0].facts))
 
+    def test_ora_type_and_values_must_agree_after_partial_edit(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "ora"
+        if not repo.is_dir():
+            self.skipTest("requires ora under ARCH4DOCS_HISTORY")
+        rev = "bc3a28363a9873304ffb56420cb55fe83a7f41e8"
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        page = "readme.md"
+        old = read(rev + "^", page).splitlines(keepends=True)
+        new = read(rev, page).splitlines(keepends=True)
+        self.write(page, b"".join(old))
+        self.write("index.d.ts", read(rev + "^", "index.d.ts"))
+        self.commit()
+        self.write("index.d.ts", read(rev, "index.d.ts"))
+        old[78] = new[78]
+        self.write(page, b"".join(old))
+        for docs in (service.context(self.root)["architecture"]["documents"],
+                     self.check(scope="changed")["architecture"]["documents"]):
+            first = docs["maintenance"]["items"][0]
+            self.assertEqual((first["action"], first["line"], first["target_line"]),
+                             ("review_option_range", 79, 81))
+        old[80] = new[80]
+        self.write(page, b"".join(old))
+        self.assertNotIn("review_option_range", str(service.context(self.root)["architecture"]["documents"]))
+
     def test_globby_changed_function_options_cover_separate_calls(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "globby"
         if not repo.is_dir():

@@ -263,6 +263,11 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
         if f["kind"] != "doc.unit" or f["file"] not in pages:
             continue
         name, start, d = f["file"], f["line"], f["detail"]
+        if name in manuals and (pair := d.get("range_mismatch")):
+            at, other = start + pair[0], start + pair[1]
+            if (name, at) in lines or (name, other) in lines:
+                reviews.append(dict(file=name, line=at, action="review_option_range",
+                                    target=name, target_line=other, touches_edit=True))
         if (any((name, n) in lines for n in range(start, d["end"] + 1))
                 or any((name, p[1]) in lines for p in d.get("premises", ()))
                 or any(("lead" in part and (name, part["lead"][1]) in lines)

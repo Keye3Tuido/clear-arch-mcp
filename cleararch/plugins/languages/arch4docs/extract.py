@@ -22,6 +22,55 @@ _RUNTIME = re.compile(
     r"(?P<version>\d{1,2}\.\d{1,3})(?:\+|[ \t]*(?:版本)?或(?:以上|更高))(?:[ \t]*版本)?[。.]?", re.I)
 
 
+_FIELD = re.compile(r"(type|values|类型|取值|可选值)\s*[:：]\s*\x60([^\x60]{1,256})\x60\\?", re.I)
+_ATOM = re.compile(r"string|number|boolean|true|false|null|undefined|-?\d+(?:\.\d+)?|'[^'\\|]*'|\"[^\"\\|]*\"")
+
+
+def _canonical_atom(atom):
+    if atom.startswith('"'):
+        return "'" + atom[1:-1] + "'"
+    if atom[0] in "-0123456789":
+        whole, _, fraction = atom.lstrip("-").partition(".")
+        number = ((whole.lstrip("0") or "0") + "." + fraction.rstrip("0")).rstrip(".")
+        return "-" + number if atom.startswith("-") and number != "0" else number
+    return atom
+
+
+def _range_mismatch(body):
+    """Compare explicit unions only. A narrower list of values is legitimate."""
+    if len(body) > 768 or "\n" not in body or "\x60" not in body:
+        return
+    rows = body.split("\n")
+    if len(rows) not in (2, 3):
+        return
+    fields = {}
+    for index, row in enumerate(rows):
+        if not (match := _FIELD.fullmatch(row.strip())):
+            if not re.fullmatch(r"(?:default|默认值?)\s*[:：]\s*\x60[^\x60]+\x60\\?", row.strip(), re.I):
+                return
+            continue
+        key = "type" if match[1].casefold() in ("type", "类型") else "values"
+        atoms = {atom.strip() for atom in match[2].split("|")}
+        if key in fields or not all(_ATOM.fullmatch(atom) for atom in atoms):
+            return
+        fields[key] = index, {_canonical_atom(atom) for atom in atoms}
+    if len(fields) != 2:
+        return
+    at, allowed = fields["type"]
+    other, values = fields["values"]
+    if "boolean" in allowed:
+        allowed.update(("true", "false"))
+    if "boolean" in values:
+        values.update(("true", "false"))
+        values.remove("boolean")
+    for atom in values - allowed:
+        if atom[0] in "'\"" and "string" in allowed:
+            continue
+        if atom[0] in "-0123456789" and "number" in allowed:
+            continue
+        return [at, other]
+
+
 _NODE_ENGINE = r"Node(?:\.js)?"
 _NODE_PROJECT = r"(?P<project>(?:@[\w.-]{1,64}/)?[\w.-]{1,128})"
 _NODE_VERSION = r"v?(?P<version>[1-9][0-9]{0,2})"
@@ -180,6 +229,8 @@ def _facts(path, digest, content):
                 r" {0,3}[-*+]\s+\x60([a-zA-Z0-9][a-zA-Z0-9._-]{0,63})\x60(?=\s|$|[:：])", body)):
             unit["package"] = re.sub(r"[-_.]+", "-", package[1].lower())
         if kind == "paragraph" and history_level is None and (not scopes or not scopes[-1][0]):
+            if mismatch := _range_mismatch(body):
+                unit["range_mismatch"] = mismatch
             if runtime := _RUNTIME.fullmatch(body):
                 unit["runtime"] = [runtime["version"], (runtime["project"] or "").casefold()]
             elif node := _node_requirement(body):

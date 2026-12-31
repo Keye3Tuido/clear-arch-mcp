@@ -4,7 +4,7 @@ from cleararch.domain import documents
 from . import ports
 
 
-def previous(root, base, paths, *, missing=None):
+def previous(root, base, paths, *, missing=None, supplemental=()):
     """Read bounded historical document facts without writing to the parse cache."""
     if not paths:
         return {}
@@ -12,35 +12,47 @@ def previous(root, base, paths, *, missing=None):
         return None
     try:
         run = ports.vcs().run
+        extra = set(sorted(set(supplemental) - set(paths))[:4 - len(paths)])
+        if sum(map(len, extra)) + sum(map(len, paths)) > 4096:
+            extra.clear()
         # Query paths only. Never read the target blobs as part of link ranking.
         args = "--literal-pathspecs", "ls-tree", "-lz", base or "HEAD", "--"
         try:
-            listing = run(root, *args, *sorted(set(paths).union(missing or ())))
+            listing = run(root, *args, *sorted(set(paths).union(missing or (), extra)))
         except (ports.VcsError, OSError, ValueError):
-            if not missing:
+            if not missing and not extra:
                 raise
-            missing.clear()
+            if missing is not None:
+                missing.clear()
             listing = run(root, *args, *sorted(paths))
-        objects = []
+        objects = {}
+        result = {}
         remaining = 1024 * 1024
         for item in filter(None, listing.split("\0")):
             meta, path = item.split("\t", 1)
             if missing is not None:
                 missing.discard(path)
-            if path not in paths:
-                continue
-            mode, kind, oid, size = meta.split()
-            if kind != "blob" or mode == "120000" or int(size) > remaining:
-                return None
-            remaining -= int(size)
-            objects.append((path, oid))
-        result = {}
-        for path, oid in objects:
-            raw = run(root, "cat-file", "blob", oid).encode("utf-8", "surrogateescape")
-            snapshot = ports.plugins().document_preview(root, path, raw)
-            if snapshot.notes:
-                return None
-            result[path] = snapshot.facts
+            if path in paths or path in extra:
+                objects[path] = meta
+        # Removed resources and anchors have first claim on both file and byte limits.
+        for path in sorted(objects, key=lambda p: (p in extra, p)):
+            try:
+                mode, kind, oid, size = objects[path].split()
+                if kind != "blob" or mode == "120000" or int(size) > remaining:
+                    if path in extra:
+                        continue
+                    return None
+                remaining -= int(size)
+                raw = run(root, "cat-file", "blob", oid).encode("utf-8", "surrogateescape")
+                snapshot = ports.plugins().document_preview(root, path, raw)
+                if snapshot.notes:
+                    if path in extra:
+                        continue
+                    return None
+                result[path] = snapshot.facts
+            except (ports.VcsError, ports.PluginError, OSError, ValueError):
+                if path not in extra:
+                    raise
         return result
     except (ports.VcsError, ports.PluginError, OSError, ValueError):
         return None
@@ -101,6 +113,29 @@ def _base_missing(prior, current, hunks, lengths, missing):
     return matches
 
 
+def _unchanged_links(prior, current, hunks, lengths):
+    """Map intact source lines only. A removed reference definition can change an untouched line."""
+    for name, links in current.items():
+        if name not in hunks or len(hunks[name]) > 128 or len(prior[name]) > 8192 or len(links) > 512:
+            continue
+        old = {}
+        for f in prior[name]:
+            if f["kind"] != "doc.link":
+                continue
+            at, d = f["line"], f["detail"]
+            if any(start <= at < start + count for start, count, _, _ in hunks[name]):
+                continue
+            line = _position(at, hunks[name], lengths[name])
+            old.setdefault(line, []).append((d["raw"], d["syntax"], d["role"]))
+        now = {}
+        for f in links:
+            d = f["detail"]
+            now.setdefault(f["line"], []).append((d["raw"], d["syntax"], d["role"]))
+        for line, row in now.items():
+            if old.get(line) == row:
+                yield name, line
+
+
 def review(root, base, facts, names, hunks, limits, replacements):
     # Deleting a heading can break a link whose own line never changed.
     removed = replacements.anchor_pages
@@ -115,11 +150,20 @@ def review(root, base, facts, names, hunks, limits, replacements):
     if not hunks and not broken:
         return
     optional = not names and not broken
-    missing, pages = set(), set()
+    missing, pages, incoming, unresolved = set(), set(), {}, set()
     for f in facts:
-        if f["file"] not in hunks or f["kind"] != "doc.link":
+        if f["kind"] != "doc.link":
             continue
         d = f["detail"]
+        if (d.get("target") in hunks and d.get("status") == "missing-anchor"
+                and d["role"] in ("navigation", "destination") and d["syntax"] != "wiki"):
+            links = incoming.setdefault(d["target"], [])
+            if len(links) < 512:
+                links.append(f)
+        if f["file"] not in hunks:
+            continue
+        if d.get("status") == "missing-definition" and d["syntax"] == "reference":
+            unresolved.add(f["file"])
         if (d.get("status") == "missing-file" and d["role"] in ("navigation", "destination")
                 and d["syntax"] != "wiki" and d.get("target") and "\0" not in d["target"]):
             missing.add(d["target"])
@@ -129,39 +173,54 @@ def review(root, base, facts, names, hunks, limits, replacements):
     if len(missing) > 128 or sum(map(len, missing)) > 4096:
         missing.clear()
     if optional:
-        if not missing or len(pages) > 4:
+        names = pages if missing and len(pages) <= 4 else set()
+        if not names:
+            names = set(sorted(unresolved | incoming.keys(), key=lambda p: (-len(incoming.get(p, ())), p))[:4])
+        if not names:
             return
-        names = pages
     extra = sorted(broken.keys() - names)
     if len(names) + len(extra) > 4:
         limits.add("reference_unverified")
     names = names.union(extra[:max(0, 4 - len(names))])
-    prior = previous(root, base, names, missing=missing)
-    if prior is None or names != prior.keys():
+    spare = (pages if missing else set()).union(incoming, unresolved)
+    prior = previous(root, base, names, missing=missing, supplemental=spare)
+    if prior is None or not names <= prior.keys():
         if not optional:
             limits.add("reference_unverified")
         return
-    current = {name: [] for name in names}
+    current = {name: [] for name in prior}
     lengths = {}
     for f in facts:
-        if f["file"] in names:
+        if f["file"] in current:
             if f["kind"] == "doc.file":
                 lengths[f["file"]] = f["detail"]["lines"]
             elif f["kind"] == "doc.link":
                 current[f["file"]].append(f)
     if missing:
         replacements.base_missing = _base_missing(prior, current, hunks, lengths, missing)
+    intact = set(_unchanged_links(prior, current, hunks, lengths)) if unresolved or incoming else set()
+    replacements.base_unresolved = {(name, f["line"]) for name in unresolved for f in current.get(name, ())
+                                    if f["detail"].get("status") == "missing-definition"
+                                    and (name, f["line"]) in intact}
+    for name in prior.keys() & (broken.keys() | incoming.keys()):
+        index = documents.Index(prior[name], {name})
+        for f in broken.get(name, incoming.get(name, ())):
+            d = f["detail"]
+            old = index.bind(f["file"], d)
+            if old.get("target") != name:
+                continue
+            key = f["file"], f["line"], name, d["fragment"]
+            if old.get("target_line"):
+                replacements.lost_anchors[key] = old["target_line"]
+            elif (old.get("status") == "missing-anchor" and d["role"] in ("navigation", "destination")
+                  and d["syntax"] != "wiki"):
+                if (f["file"], f["line"]) in intact:
+                    replacements.base_missing_anchors.add(key)
+                elif f["file"] not in hunks:
+                    replacements.incoming_anchors.add(key)
     if optional:
         return
     for name in sorted(names):
-        if name in broken:
-            index = documents.Index(prior[name], {name})
-            for f in broken[name]:
-                d = f["detail"]
-                old = index.bind(f["file"], d)
-                if old.get("target") == name and old.get("target_line"):
-                    key = f["file"], f["line"], name, d["fragment"]
-                    replacements.lost_anchors[key] = old["target_line"]
         before = _references(prior[name])
         after = _references(current[name])
         missing = before.keys() - after.keys()

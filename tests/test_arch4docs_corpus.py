@@ -1165,6 +1165,23 @@ class HistoricalChanges(Documents):
         self.assertEqual((top["file"], top["match_line"]), ("docs/index.md", 123))
         self.assertNotIn("manual_entry", updated)
 
+    def test_markdown_typo_edits_keep_changed_api_labels_ahead_of_prior_gaps(self):
+        if not (Path(os.environ["ARCH4DOCS_HISTORY"]) / "markdown").is_dir():
+            self.skipTest("requires Python-Markdown under ARCH4DOCS_HISTORY/markdown")
+        rev = "4177c1b8f38541b40111f0258919e000d1a76a50"
+        git = self.restore_site("markdown", rev)
+        for path in ("docs/cli.md", "docs/extensions/api.md", "docs/extensions/md_in_html.md", "docs/library.md"):
+            self.write(path, git("show", rev + ":" + path))
+        for data in (service.context(self.root), self.check(scope="changed")):
+            work = data["architecture"]["documents"]["maintenance"]
+            self.assertEqual(work["priority_total"], 2)
+            self.assertEqual([(r["file"], r["line"]) for r in work["items"][:2]],
+                             [("docs/extensions/api.md", 325), ("docs/library.md", 351)])
+            self.assertEqual((work["base_missing_anchor_total"], work["base_missing_definition_total"]), (42, 109))
+        tail = service.context(self.root, doc_offset=work["total"] - 1)["architecture"]["documents"]["maintenance"]
+        self.assertEqual(len(tail["items"]), 1)
+        self.assertTrue(any(k.startswith("base_missing_") for k in tail["items"][0]))
+
     def test_markdown_release_pages_follow_current_api_evidence(self):
         if not (Path(os.environ["ARCH4DOCS_HISTORY"]) / "markdown").is_dir():
             self.skipTest("requires Python-Markdown under ARCH4DOCS_HISTORY/markdown")

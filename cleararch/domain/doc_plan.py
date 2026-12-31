@@ -32,7 +32,8 @@ def is_archive(name):
 
 def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edited=(), mentions=(),
                 evidence=(), resources=(), gaps=(), unlisted=(), options=(), reviews=(), lost_anchors=None,
-                base_missing=()):
+                base_missing=(), base_missing_anchors=(), incoming_anchors=(), base_unresolved=(),
+                manual_edits=(), added_names=()):
     """Direct evidence for an ordinary change. Never promote spelling matches to edges."""
     terms = {word.strip("`").casefold() for word in query.split()[:8]
              if 2 <= len(word) <= 100 and word.strip("`").replace(".", "_").isidentifier()}
@@ -41,8 +42,9 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
     buckets = {k: [] for k in ("edited_risk", "remaining_copy", "review_navigation", "repair_reference", "recheck_relation",
                                "resolve_conflict", "disambiguate", "module_format", "direct", "review_resource",
                                "review_addition", "related_name", "heading", "option", "behavior", "constraint",
-                               "compare", "sync", "possible_use", "review_proposition", "other_mentions", "archive", "base_missing")}
-    priority = deferred = 0
+                               "compare", "sync", "possible_use", "review_proposition", "other_mentions",
+                               "edited_names", "archive", "base_missing")}
+    priority = deferred = deferred_anchors = deferred_labels = edited_names = 0
     seen = set()
     for f in facts:
         name, line, kind, data = f["file"], f["line"], f["kind"], f["detail"]
@@ -82,6 +84,9 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
             continue
         identity = (name, line, action, target, data.get("target_line"),
                     data["name"] if changed_name else data.get("subject"))
+        if status == "missing-anchor":
+            # A line may link to both a previously missing and a newly removed heading.
+            identity += (data.get("fragment"), role, data.get("syntax"))
         if identity in seen:
             continue
         seen.add(identity)
@@ -92,10 +97,18 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
         archived = action == "possible_use" and not terms and name not in focus and is_archive(name)
         existing = (action == "repair_reference" and status == "missing-file" and target not in focus
                     and (name, line, target, role) in base_missing)
-        priority += not (archived or existing) and (urgent or direct or changed_name or action == "review_resource")
+        key = name, line, target, data.get("fragment")
+        old_anchor = (status == "missing-anchor" and not direct and role in ("navigation", "destination")
+                      and data.get("syntax") != "wiki" and (
+                          key in base_missing_anchors or name not in focus and key in incoming_anchors))
+        old_label = status == "missing-definition" and not direct and (name, line) in base_unresolved
+        priority += not (archived or existing or old_anchor or old_label) and (
+            urgent or direct or changed_name or action == "review_resource")
         bucket = buckets[action]
-        if existing:
-            deferred += 1
+        if existing or old_anchor or old_label:
+            deferred_labels += old_label
+            deferred += existing
+            deferred_anchors += old_anchor
             bucket = buckets["base_missing"]
         elif urgent and direct:
             bucket = buckets["edited_risk"]
@@ -107,6 +120,10 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
             row = {"file": name, "line": line, "action": action}
             if existing:
                 row["base_missing_file"] = True
+            if old_label:
+                row["base_missing_definition"] = True
+            if old_anchor:
+                row["base_missing_anchor"] = True
             if archived:
                 row["archive"] = True
             if direct:
@@ -224,7 +241,12 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
         primary = ("heading", "predicate", "return_value", "option_behavior", "runtime", "removed_dependency",
                    "environment_read", "support_statement", "command_limit")
         group = action if addition else "heading" if origin in primary else "option"
-        if origin == "inline":
+        # A spelling hit on a rewritten line still needs verification. An untouched
+        # occurrence of the same name should be the first place to check.
+        if origin in ("inline", "example", "key") and option in added_names and (name, line) in manual_edits:
+            group = "edited_names"
+            edited_names += 1
+        elif origin == "inline":
             if (name, option) in inline_seen:
                 group = "other_mentions"
             inline_seen.add((name, option))
@@ -232,10 +254,12 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
             group = origin
         if not addition and name not in focus and is_archive(name):
             group = "archive"
-        priority += group not in ("other_mentions", "archive")
+        priority += group not in ("other_mentions", "edited_names", "archive")
         bucket = buckets[group]
         if len(bucket) < offset + _PAGE:
             row = {"file": name, "line": line, "action": action, "edited_name": option, "match": origin}
+            if group == "edited_names":
+                row["edited_name_only"] = True
             if group == "archive":
                 row["archive"] = True
             bucket.append(row)
@@ -246,7 +270,13 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                 "related_name", "heading", "option", "behavior")
         if deferred:
             result["base_missing_total"] = deferred
-        if deferred or (priority and any(buckets[k] for k in cues)):
+        if deferred_labels:
+            result["base_missing_definition_total"] = deferred_labels
+        if deferred_anchors:
+            result["base_missing_anchor_total"] = deferred_anchors
+        if edited_names:
+            result["edited_name_only_total"] = edited_names
+        if deferred or deferred_anchors or deferred_labels or edited_names or (priority and any(buckets[k] for k in cues)):
             result["priority_total"] = priority
             result["offset"] = offset
         return result

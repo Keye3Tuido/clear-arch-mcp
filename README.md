@@ -195,6 +195,8 @@ Commander.js 的 [选项存储方式变更](https://github.com/tj/commander.js/c
 
 [Python-Markdown 自动链接变更](https://github.com/Python-Markdown/markdown/commit/527b81ee8add2782e97db5c27e35ba46c1779b71) 用于检查测试文本和现行手册的排序。将 `ARCH4DOCS_HISTORY` 指向包含 `markdown` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_markdown_task_keeps_strong_test_match_beside_current_manuals`。测试使用该提交的标题查询，核对总览入口、测试位置、显式路径检索和修订后的正文位置。详见[自动链接复测](docs/arch4docs.md#python-markdown-自动链接复测)。
 
+[Python-Markdown 拼写修订](https://github.com/Python-Markdown/markdown/commit/4177c1b8f38541b40111f0258919e000d1a76a50) 和父版本用于[核对旧引用与本次风险的排序](docs/arch4docs.md#混合修订的复核成本)。仅将本地 Git 中的文档和站点配置作为测试输入，遵循该版本的 [BSD-3-Clause](https://github.com/Python-Markdown/markdown/blob/4177c1b8f38541b40111f0258919e000d1a76a50/LICENSE.md)。将 `ARCH4DOCS_HISTORY` 指向包含 `markdown` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_markdown_typo_edits_keep_changed_api_labels_ahead_of_prior_gaps`。
+
 [Python-Markdown 强调语法处理器变更](https://github.com/Python-Markdown/markdown/commit/6f825aa753d672ec2d8ec5bc7b70d14b919d2fe1) 用于核对现行 API 手册优先级和历史页分页。测试还检查旧类声明与手册引用的位置，并在更新引用后核对提示是否消失。站点插件的渲染结果不在测试范围内。将 `ARCH4DOCS_HISTORY` 指向包含 `markdown` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_markdown_release_pages_follow_current_api_evidence`。
 
 [python-dotenv 工具迁移](https://github.com/theskumar/python-dotenv/commit/02b68577f37da2c4f4b9377d7a0ca2b58fdacf20) 用于核对测试和文档构建两组命令。将 `ARCH4DOCS_HISTORY` 指向包含 `python-dotenv` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_dotenv_runner_migration_reaches_test_and_documentation_commands`。测试只读 Git 文件，在临时副本中检查局部修订后的剩余提示。详见[工具迁移复测](docs/arch4docs.md#python-dotenv-工具迁移复测)。

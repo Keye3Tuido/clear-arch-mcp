@@ -283,6 +283,8 @@ def option_names(line, hints, *, removed):
     def add(name, role):
         if name in hints or len(hints) < 64:
             hints.setdefault(name, set()).add(role)
+            if removed or "deprecat" in line.lower():
+                hints[name].add("risk")
 
     if removed:
         for match in _URL_ORIGIN.finditer(line):

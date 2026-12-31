@@ -2242,6 +2242,86 @@ class OrdinaryMaintenance(Knowledge):
         self.write("two.md", body)
         self.assertIn("package_context", str(self.view()))
 
+    def test_mixed_revision_ranks_untouched_occurrences_before_edited_names(self):
+        source = "def make(\n): pass\n"
+        self.write("api.py", source)
+        prose = "Try `theme`.\n\nKeep `theme`.\n\n"
+        example = "```python\nmake(theme=0)\nmake(theme=1)\n```\n"
+        self.write("guide.md", prose + example)
+        self.commit()
+        self.write("api.py", source.replace("(\n", "(\n    theme: int = 2,\n"))
+        self.write("guide.md", (prose + example).replace("Try", "Select").replace("theme=0", "theme=2"))
+        data, summary = reports.context(self.root, ())
+        for docs in (data["architecture"]["documents"], self.check(scope="changed")["architecture"]["documents"]):
+            work = docs["maintenance"]
+            self.assertEqual((work["priority_total"], work["total"], work["edited_name_only_total"]), (2, 4, 2))
+            self.assertEqual([r["line"] for r in work["items"]], [3, 7, 1, 6])
+            self.assertEqual([r["line"] for r in work["items"] if r.get("edited_name_only")], [1, 6])
+        self.assertIn("doc_offset=2", summary)
+        self.assertNotIn("guide.md:6 ", summary)
+        _, rest = reports.context(self.root, (), doc_offset=2)
+        self.assertIn("[rewritten line]", rest)
+        self.commit()
+        old = self.check(scope="changed", base="HEAD~1")["architecture"]["documents"]["maintenance"]
+        self.assertEqual(old["edited_name_only_total"], 2)
+
+    def test_removed_or_deprecated_option_stays_visible_on_rewritten_lines(self):
+        self.write("api.py", "def make(\n    retries: int = 0,\n): pass\n")
+        self.write("guide.md", "```python\nmake(retries=0, mode=1)\n```\n")
+        self.commit()
+        self.write("api.py", "def make(\n    other: int = 0,\n):\n    warn(\"'mode' is deprecated\")\n")
+        self.write("guide.md", "```python\nmake(retries=2, mode=2, other=3)\n```\n")
+        work = self.view()["maintenance"]
+        self.assertEqual([v["edited_name"] for v in work["items"][:work["priority_total"]]], ["retries", "mode"])
+        self.assertTrue(work["items"][-1]["edited_name_only"])
+
+    def test_missing_path_on_another_page_uses_only_spare_history_capacity(self):
+        old = "See [manual](../generated).\n"
+        self.write("docs/a.md", old)
+        for i in range(4):
+            self.write(f"docs/z{i}.md", f"![Image](image{i}.png)\n")
+        self.commit()
+        self.write("docs/a.md", "Notice\n\n" + old + "\n[New](new.md)\n")
+        for count in range(1, 5):
+            self.write(f"docs/z{count-1}.md", "Revised.\n")
+            work = self.view()["maintenance"]
+            self.assertEqual(sum(r["action"] == "review_removed_references" for r in work["items"]), count)
+            self.assertEqual(work.get("base_missing_total", 0), int(count < 4))
+            self.assertTrue(all(r.get("target") != "generated" for r in work["items"][:count]))
+            self.assertTrue(any(r.get("target") == "docs/new.md" for r in work["items"][:work["priority_total"]]))
+        self.assertEqual(work["priority_total"], 6)
+
+    def test_baseline_anchors_keep_new_and_lost_destinations_ahead_of_old_gaps(self):
+        self.write("page.md", "# Notes\n\n[Self](#missing)\n\n## Removed\n")
+        self.write("incoming.md", "[Old](page.md#absent) [Lost](page.md#removed)\n")
+        self.write("other.md", "[Old](page.md#absent)\n")
+        self.commit()
+        self.write("page.md", "# Notes\n\n[Self](#missing)\n\n## Current\n")
+        self.write("new.md", "[New](page.md#absent)\n")
+        self.write("other.md", "[New](page.md#unknown)\n")
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            work = docs["maintenance"]
+            self.assertEqual((work["total"], work["priority_total"], work["base_missing_anchor_total"]), (5, 3, 2))
+            first, rest = work["items"][:3], work["items"][3:]
+            self.assertEqual({r["file"] for r in first}, {"new.md", "incoming.md", "other.md"})
+            self.assertEqual([r["base_target_line"] for r in first if "base_target_line" in r], [5])
+            self.assertEqual({r["file"] for r in rest if r.get("base_missing_anchor")}, {"page.md", "incoming.md"})
+        scoped = self.view("page.md")["maintenance"]["items"]
+        self.assertFalse(any(r.get("base_missing_anchor") for r in scoped if r["file"] == "new.md"))
+
+    def test_unresolved_label_needs_the_same_untouched_line_and_prior_role(self):
+        old = "[Old][unknown]\n\n[Was valid][known]\n\n[Original][other]\n\n[known]: form.pdf\n"
+        self.write("guide.md", old)
+        self.write("form.pdf", b"form")
+        self.commit()
+        self.write("guide.md", "Introduction\n\n[Old][unknown]\n\n[Was valid][known]\n\n[Original][changed]\n")
+        work = self.view()["maintenance"]
+        self.assertEqual(work["base_missing_definition_total"], 1)
+        self.assertEqual([r["line"] for r in work["items"] if r.get("base_missing_definition")], [3])
+        first = work["items"][:work["priority_total"]]
+        self.assertEqual({r["line"] for r in first if r.get("status") == "missing-definition"}, {5, 7})
+        self.assertTrue(any(r["action"] == "review_removed_references" for r in first))
+
     def test_preexisting_targets_follow_new_breakage_and_keep_page_offsets(self):
         old = "".join(f"[Read](generated/{i}.html)\n" for i in range(14))
         self.write("guide.md", old + "\n[More][next]\n\n[next]: topic.html\n\n"
@@ -2804,6 +2884,18 @@ class PropositionDecisions(Knowledge):
         self.record("conflict", replaces=key)
         current = self.review()["items"][0]["semantic_review"]
         self.assertEqual((current["status"], current["role"], current["key"]), ("confirmed", "conflict", key))
+
+    def test_stale_conflict_precedes_an_unchanged_unresolved_label(self):
+        original = "完成认证后：\n\n" + self.rule + "\n\n[Old][missing]\n"
+        self.write("a.md", original)
+        self.record("conflict")
+        self.commit()
+        self.write("a.md", original + "\n补充说明。\n")
+        work = self.view()["maintenance"]
+        self.assertEqual(work["priority_total"], 1)
+        first, last = work["items"]
+        self.assertEqual((first["action"], first["role"]), ("recheck_relation", "conflict"))
+        self.assertTrue(last["base_missing_definition"])
 
     def test_opposing_decision_cannot_hide_conflict_in_either_direction(self):
         self.record("independent")

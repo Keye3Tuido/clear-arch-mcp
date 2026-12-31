@@ -275,6 +275,9 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     additions.include_references(candidates, removed_api, facts, navigation.public_manual, limits)
     if not lines:
         return set()
+    # Keep exact added lines separate from unit starts inferred for semantic ranking.
+    if hints and manuals:
+        changes.manual_edits = {(p, n) for p, n in lines if p in manuals}
     for f in facts:
         if f["kind"] != "doc.unit" or f["file"] not in pages:
             continue
@@ -368,6 +371,11 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
                                                    limits))
         if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file, leads=leads,
                                         edited=edited, mentions=mentions, evidence=evidence, reviews=reviews,
+                                        manual_edits=changes.manual_edits,
+                                        base_missing_anchors=replacements.base_missing_anchors,
+                                        incoming_anchors=replacements.incoming_anchors if cross_file else (),
+                                        base_unresolved=replacements.base_unresolved,
+                                        added_names={k for k, v in hints.items() if v <= {"argument", "key"}},
                                         lost_anchors=replacements.lost_anchors, base_missing=replacements.base_missing,
                                         gaps=navigation.navigation_gaps(facts, edited), unlisted=unlisted,
                                         options=option_lists.additions(root, doc_base, dirty, facts, limits)

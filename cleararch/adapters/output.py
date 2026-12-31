@@ -145,11 +145,23 @@ def _architecture(data: dict) -> list[str]:
                 if work.get("base_missing_total"):
                     lines.append(f"Link locations with targets also absent at Git base: {work['base_missing_total']}. "
                                  "Check generated paths before editing.")
+                if work.get("base_missing_definition_total"):
+                    lines.append(f"Reference labels unresolved in both versions: {work['base_missing_definition_total']}. "
+                                 "Verify site-generated references.")
+                if work.get("base_missing_anchor_total"):
+                    lines.append(f"Links to anchors also absent at Git base: {work['base_missing_anchor_total']}. "
+                                 "Check generated anchors before editing.")
+                if work.get("edited_name_only_total"):
+                    lines.append(f"Name matches on rewritten lines: {work['edited_name_only_total']}. "
+                                 "Verify these after untouched uses. An edit does not prove correctness.")
                 first = work.get("priority_total", 0)
                 rows = work["items"]
-                if work.get("base_missing_total") and not work["offset"] and not first:
+                prior_gaps = any(work.get(k) for k in ("base_missing_total", "base_missing_anchor_total",
+                                                       "base_missing_definition_total"))
+                if prior_gaps and not work["offset"] and not first:
                     lines.append("No priority items. See maintenance.items for paged evidence.")
                     rows = [row for row in rows if not row.get("base_missing_file")
+                            and not row.get("base_missing_anchor") and not row.get("base_missing_definition")
                             and not (row["action"] == "possible_use" and row.get("status") == "candidate")]
                 if first and not work["offset"]:
                     lines.append(f"Priority items: {first} (risks and edit matches).")
@@ -162,6 +174,12 @@ def _architecture(data: dict) -> list[str]:
                     if target and row.get("target_line"):
                         target += f":{row['target_line']}"
                     marker = " [touches edit]" if row.get("touches_edit") else ""
+                    if row.get("edited_name_only"):
+                        marker += " [rewritten line]"
+                    if row.get("base_missing_definition"):
+                        marker += " [label also unresolved at Git base]"
+                    if row.get("base_missing_anchor"):
+                        marker += " [anchor also absent at Git base]"
                     if row.get("base_missing_file"):
                         marker += " [also absent at Git base]"
                     if row.get("archive"):

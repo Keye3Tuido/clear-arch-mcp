@@ -80,6 +80,7 @@ class Changes:
         self.contracts = {}
         self.constructors = {}
         self.public_options = {}
+        self.manual_edits = set()
         self.requirements = {}
         self.hunk = []
         self.has_comment = False

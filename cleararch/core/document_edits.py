@@ -81,6 +81,9 @@ class Replacements:
         self.anchor_pages = set()
         self.lost_anchors = {}
         self.base_missing = set()
+        self.base_missing_anchors = set()
+        self.incoming_anchors = set()
+        self.base_unresolved = set()
         self.skipped = set()
         self.excluded = {}
 

@@ -2072,6 +2072,17 @@ class OrdinaryMaintenance(Knowledge):
         historical = self.check(scope="changed", base="HEAD~1")["architecture"]["documents"]
         self.assertEqual(historical["maintenance"]["items"], [row])
 
+    def test_namespace_on_wrapped_line_does_not_define_a_term(self):
+        self.write("guide.md", "Call `storage::read`.\n")
+        self.write("other.md", "Use `storage` and `cache`.\n")
+        self.commit()
+        self.write("guide.md", "Call `use\nstorage::reader::*;` in this example.\n\n"
+                   "cache::read()\n\nquota := 12\n\nsize: 3\n\n`net::limit`: 2\n")
+        facts = self.graph()[0].facts
+        names = {f["detail"]["name"] for f in facts if f["kind"] == "doc.definition"}
+        self.assertEqual(names, {"quota", "size", "net::limit"})
+        self.assertFalse(any(r["file"] == "other.md" for r in self.view().get("maintenance", {}).get("items", [])))
+
     def test_heading_term_reaches_navigation_and_prose_without_binding_links(self):
         old = "# `retry now`\n"
         new = "# `retry_now`\n"

@@ -498,7 +498,7 @@ class HistoricalChanges(Documents):
             self.assertEqual({(r["file"], r["line"]) for r in work["items"]
                               if r["target"] == asset and r["action"] == "review_resource"}, expected)
 
-    def review_new_page(self, project, revision, path, group):
+    def restore_site(self, project, revision):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / project
 
         def git(*args):
@@ -511,6 +511,10 @@ class HistoricalChanges(Documents):
                     self.assertFalse(Path(name).is_absolute() or ".." in Path(name).parts)
                     self.write(name, archive.read(name))
         self.commit()
+        return git
+
+    def review_new_page(self, project, revision, path, group):
+        git = self.restore_site(project, revision)
         self.assertFalse((self.root / path).exists())
         body = git("show", revision + ":" + path)
         self.write(path, body)
@@ -551,6 +555,36 @@ class HistoricalChanges(Documents):
 
     def test_extensions_share_advanced_group(self):
         self.review_new_page("httpx", "c51af4ba52d4103517a91f770e617cc579803b2d", "docs/advanced/extensions.md", 27)
+
+    def test_cli_reference_follows_the_user_guide_index(self):
+        revision = "b2083d07f5d07ddfd82c1534bfef7203b77b4307"
+        git = self.restore_site("mkdocs", revision)
+        terms = [["command line", "CLI"]]
+        docs = service.context(self.root, doc_terms=terms)["architecture"]["documents"]
+        positions = docs["site_navigation"]["pages"]
+        config = positions["docs/user-guide/configuration.md"]
+        deploy = positions["docs/user-guide/deploying-your-docs.md"]
+        index = config["index_file"]
+        self.assertEqual(index, deploy["index_file"])
+        self.assertEqual(config["index_line"] + 1, deploy["index_line"])
+        page = Path(index).with_name("cli.md").as_posix()
+        self.write(page, "# Command Line Interface\n")
+        work = service.context(self.root)["architecture"]["documents"]["maintenance"]
+        first = work["items"][0]
+        self.assertEqual((first["action"], first["index_file"]), ("review_site_navigation", index))
+        original = (self.root / index).read_bytes()
+        lines = original.splitlines(keepends=True)
+        pos = config["index_line"]
+        title = (self.root / page).read_text().splitlines()[0].removeprefix("# ")
+        lines.insert(pos, f"- [{title}]({Path(page).name})\n".encode())
+        self.write(index, b"".join(lines))
+        self.assertEqual((self.root / index).read_bytes(), git("show", revision + ":" + index))
+        current = self.check(scope="changed")["architecture"]["documents"]
+        self.assertFalse(any(r["action"] == "review_site_navigation"
+                             for r in current.get("maintenance", {}).get("items", [])))
+        updated = service.context(self.root, doc_terms=[["Command Line Interface"]])["architecture"]["documents"]
+        self.assertEqual(updated["site_navigation"]["pages"][page]["index_line"], pos + 1)
+        self.assertEqual((self.root / "mkdocs.yml").read_bytes(), git("show", revision + "^:mkdocs.yml"))
 
     def test_api_shares_developer_group(self):
         self.review_new_page("mkdocs", "9c0a8e50b11b70f803500cd73e7256b63f64b5e3", "docs/dev-guide/api.md", 30)

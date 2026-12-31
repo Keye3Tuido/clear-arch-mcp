@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 3 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 2 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -93,11 +93,9 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-01** [evidence matches] (2026-12-31, agent): 新页仅作为复核候选 Reason: 只比较已知公开页面，重复条目或同目录跨组时退回导航起点，不改变依赖关系或原文。
-- **CMP-01** [evidence matches] (2026-12-31, agent): 隔离导航格式与目录证据 Reason: 由 site_navigation 复用 YAML 子集与存储端口，普通维护按需读取单份根配置，不新增索引。
-- **DEP-07** [evidence matches] (2026-12-31, agent): 仅传入页面路径和分组行号 Reason: 站点配置的解析和 Git 对照留在应用层，领域排序不新增实体或文件访问参数。
+- **CLS-01** [evidence matches] (2026-12-31, agent): 目录候选保持查询边界 Reason: 按当前页和公开目标返回，含重复、私密或失效目标的列表不用于选址。新增页面复核不创建硬依赖。
+- **CMP-01** [evidence matches] (2026-12-31, agent): 在站点导航模块集中关联目录文件 Reason: 检索和日常维护共用位置匹配，不为目录再读正文或建立缓存。
+- **DEP-07** [evidence matches] (2026-12-31, agent): 复用既有文档事实和行号 Reason: 只消费已有 doc.unit 和 doc.link，外层只展示位置，未引入实体参数。
 - **CLS-04** [evidence matches] (2026-12-31, agent): 沿用单份摘要缓存 Reason: 仅缓存至多 16 个消失的字面量键名，旧对象或工作树内容变化均失效，未缓存环境值或语法树。
 - **CLS-03** [evidence matches] (2026-12-31, agent): 上游项目名称只用于出处与许可说明 Reason: 本批仅调整 README，未改变内层协议。章节和目录使用标题与链接坐标，未引入以语料项目或解析器命名的接口。
 - **CMP-06** [evidence matches] (2026-12-31, agent): 保留打包副本和局部操作标签 Reason: 规则文档和包内资源比对一致，MCP 多处重复的输入标签属于各自操作。新增范围说明与协议和用户手册一致。
-- **TST-02** [historical] (2026-12-31, agent): 保留纯函数与项目测试两层验证。 Reason: 集合运算直接调用比较函数，ExemptionScope 使用隔离项目核对原文坐标及增量失效。
-- **BND-02** [historical] (2026-12-31, agent): 输出层只格式化结果。 Reason: 输出仅展示作用域状态、总数和行号，数值判断留在领域层。

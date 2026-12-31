@@ -891,4 +891,7 @@ class Semantics(Documents):
                 self.assertIn("review_site_navigation", instructions)
                 self.assertEqual(data["site_navigation"]["end"], 3)
                 self.assertEqual(data["maintenance"]["items"][0]["action"], "review_site_navigation")
+                self.write("docs/guide.md", "# Guide\n\nBilling cycles.\n")
+                result = (await call("arch_context", doc_terms=[["Billing cycles"]]))["architecture"]["documents"]
+                self.assertEqual(result["site_navigation"]["pages"]["docs/guide.md"]["site_line"], 2)
         asyncio.run(exercise())

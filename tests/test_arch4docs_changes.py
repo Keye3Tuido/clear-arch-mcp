@@ -755,6 +755,38 @@ class OrdinaryMaintenance(Knowledge):
         rows = work["items"] + self.view(offset=12)["maintenance"]["items"]
         self.assertEqual({r["line"] for r in rows if r["file"] == "CHANGELOG.md"}, set(range(2, 16)))
 
+    def test_delegated_navigation_requires_one_unambiguous_public_list(self):
+        site = ("nav:\n  - home.md\n  - News: news.md\n  - Guides: guides/\n"
+                "plugins:\n  - literate-nav:\n      nav_file: README.md\n")
+        self.write("mkdocs.yml", site)
+        for name in ("home", "news", "guides/a", "guides/b", "guides/secrets"):
+            self.write(f"docs/{name}.md", "# Topic\n")
+        index = "docs/guides/README.md"
+        links = "# 阅读\n\n- [甲](a.md)\n- [乙](b.md)\n"
+        self.write(index, links)
+        self.commit()
+        self.write("docs/guides/new.md", "# New\n")
+        self.write("docs/guides/secrets.md", "# Changed\n")
+
+        def gaps():
+            return [r for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_site_navigation"]
+
+        row, = gaps()
+        self.assertEqual((row["index_file"], row["index_start"], row["index_end"], row["site_group"]),
+                         (index, 3, 4, 4))
+        for tail in ("- [甲](a.md)", "- [无](missing.md)", "- [私](secrets.md)",
+                     "- [甲](a.md) [乙](b.md)", "- [外](../home.md)", "\n- [另](new.md)"):
+            self.write(index, links + tail + "\n")
+            self.assertFalse(gaps(), tail)
+        self.write(index, links)
+        self.write("mkdocs.yml", site.replace("README.md", "../README.md"))
+        self.assertFalse(gaps())
+        self.write("mkdocs.yml", site)
+        self.assertEqual(len(gaps()), 1)
+        self.write(index, links + "- [新增](new.md)\n")
+        self.assertFalse(gaps())
+
     def test_site_navigation_only_flags_new_pages_and_rechecks_config_without_cache(self):
         config = "site_name: Local\ndocs_dir: pages\nnav:\n  - 中文指南:\n    - One: a.md\n    - './b.md'\n"
         self.write("mkdocs.yml", config)
@@ -1896,6 +1928,19 @@ class DeclarationSearch(Knowledge):
 
 
 class GroupedSearch(Knowledge):
+    def test_grouped_site_positions_are_scoped_to_current_search_page(self):
+        self.write("mkdocs.yml", "nav:\n  - a.md\n  - b.md\n  - secrets.md\n")
+        self.write("docs/a.md", "# One\n\n" + "Marker.\n\n" * 12)
+        self.write("docs/b.md", "# Two\n\nMarker.\n")
+        self.write("docs/secrets.md", "Marker.\n")
+        first = self.find(terms=[["Marker"]])
+        self.assertEqual(first["site_navigation"]["pages"], {"docs/a.md": {"site_line": 2, "site_group": 1}})
+        self.assertNotIn("site_line", first["occurrences"][0])
+        more = service.context(self.root, doc_terms=[["Marker"]], doc_offset=12)["architecture"]["documents"]
+        self.assertEqual(set(more["site_navigation"]["pages"]), {"docs/b.md"})
+        scoped = service.context(self.root, ["docs/b.md"], doc_terms=[["Marker"]])["architecture"]["documents"]
+        self.assertNotIn("site_navigation", scoped)
+
     def test_grouped_navigation_collapses_contents_and_body_hits_without_changing_evidence(self):
         self.write("guide.md", "# Guide\n\n- [Alpha](#alpha)\n- [Billing](#billing)\n- [Gamma](#gamma)\n\n"
                    "## Alpha\n\n## Billing\n\nBilling is monthly.\n\n### Gamma\n")

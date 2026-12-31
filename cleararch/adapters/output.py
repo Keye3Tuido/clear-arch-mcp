@@ -113,6 +113,10 @@ def _architecture(data: dict) -> list[str]:
             if site := docs.get("site_navigation"):
                 lines.append(f"Site navigation: {site['file']}:{site['line']}-{site['end']}. "
                              "Check where related guides and reference pages belong.")
+                for page, loc in site.get("pages", {}).items():
+                    where = (f"{loc['index_file']}:{loc['index_line']}" if "index_line" in loc
+                             else f"{site['file']}:{loc['site_line']}")
+                    lines.append(f"{page} listed at {where}")
             if work := docs.get("maintenance"):
                 lines.append(f"Related document evidence ({work['total']}). Verify scope before editing. "
                              "Possible uses alone do not establish dependencies.")
@@ -129,6 +133,8 @@ def _architecture(data: dict) -> list[str]:
                     if target and row.get("target_line"):
                         target += f":{row['target_line']}"
                     marker = " [touches edit]" if row.get("touches_edit") else ""
+                    if "index_file" in row:
+                        marker += f" [local index {row['index_file']}:{row['index_start']}-{row['index_end']}]"
                     if "site_line" in row:
                         marker += f" [site entry {row['site_line']}, group {row['site_group']}]"
                     if row["action"] == "review_site_navigation":

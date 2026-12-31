@@ -261,6 +261,18 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
     points = dict.fromkeys((r["file"], r["line"]) for r in matches["occurrences"]) if groups else None
     result = knowledge.describe(facts, focus, query, context=lookup is not None, deps=graph.deps, offset=offset,
                                 matched=points)
+
+    def site_for(dirty, limits):
+        public = (f["file"] for f in facts if f["kind"] == "doc.file"
+                  and navigation.public_manual(f["file"]))
+        return site_navigation.inspect(root, public, dirty, doc_base, limits, facts)
+
+    if groups and points and (not paths or from_code):
+        limits = set()
+        site, listed, _ = site_for(set(), limits)
+        site_navigation.attach(result, site, listed, matches["occurrences"], search=True)
+        if limits:
+            result["discovery_limits"] = sorted(limits)
     if not groups and not query.strip().startswith(":"):
         # Explicit paths take precedence. Do not mix unrelated worktree edits into a search.
         scope = focus if paths or query.strip() else set(selected or ())
@@ -288,19 +300,12 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         leads = navigation.proposition_leads(facts, scope, edited) if ordinary else ()
         site, listed, unlisted = None, {}, ()
         if ordinary and dirty:
-            public = (f["file"] for f in facts if f["kind"] == "doc.file"
-                      and navigation.public_manual(f["file"]))
-            site, listed, unlisted = site_navigation.inspect(root, public, dirty, doc_base, limits)
+            site, listed, unlisted = site_for(dirty, limits)
         if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file, leads=leads,
                                         edited=edited, mentions=mentions, evidence=evidence,
                                         gaps=navigation.navigation_gaps(facts, edited), unlisted=unlisted,
                                         resources=dirty - graph.files if ordinary else ()):
-            if site:
-                for row in work["items"]:
-                    if pair := listed.get(row["file"]):
-                        row["site_line"], row["site_group"] = pair
-                    if "site_group" in row:
-                        result["site_navigation"] = site
+            site_navigation.attach(result, site, listed, work["items"])
             result["maintenance"] = work
             if work["total"] > offset + len(work["items"]):
                 result["next_offset"] = offset + len(work["items"])

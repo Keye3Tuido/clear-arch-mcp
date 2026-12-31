@@ -152,7 +152,7 @@ def link(root: Path, graph: Graph, inventory: list[str] | None = None, *, is_doc
     return issues
 
 
-def _edited_units(root, facts, scope, base, hints):
+def _edited_units(root, facts, scope, base, hints, returns):
     """Rank only. Keep file-level evidence on missing history, deletion or large changes."""
     pages = {f["file"] for f in facts if f["kind"] == "doc.file" and f["file"] in scope}
     # Include already bound endpoints even for languages outside symbol search.
@@ -176,6 +176,7 @@ def _edited_units(root, facts, scope, base, hints):
     in_hunk = False
     if len(patch) > 2_000_000:
         return set()
+    previous = ""
     for row in patch.split("\n"):
         if row.startswith("diff --git "):
             page = None
@@ -187,11 +188,16 @@ def _edited_units(root, facts, scope, base, hints):
             first, size = int(start), int(count or 1)
             if len(lines) + size > 8192:
                 hints.clear()
+                returns.clear()
                 return set()
             lines.update((page, n) for n in range(first, first + size))
             in_hunk = True
         elif in_hunk and page in code and row.startswith(("+", "-")):
             navigation.option_names(row[1:], hints, removed=row.startswith("-"))
+            if (row.startswith("+") and previous.startswith("-") and page.endswith((".py", ".pyi"))
+                    and len(returns) < 64):
+                navigation.return_change(previous[1:], row[1:], returns)
+        previous = row
     if not lines:
         return set()
     for f in facts:
@@ -233,10 +239,12 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
             cross_file = any(p in graph.files and p not in pages for p in focus)
         ordinary = scope and not query.strip()
         dirty = scope & lookup[5] if lookup and len(lookup) > 5 else scope
-        hints = {}
-        edited = (_edited_units(root, facts, dirty & graph.files, doc_base, hints)
+        hints, returns = {}, {}
+        edited = (_edited_units(root, facts, dirty & graph.files, doc_base, hints, returns)
                   if ordinary and dirty and doc_base else set())
-        evidence = navigation.option_evidence(root, facts, hints)
+        limits = set()
+        paths_changed = navigation.code_paths(dirty) if ordinary else ()
+        evidence = navigation.option_evidence(root, facts, hints, returns, limits, paths_changed)
         mentions = navigation.edited_mentions(facts, edited) if edited else set()
         leads = navigation.proposition_leads(facts, scope, edited) if ordinary else ()
         if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file, leads=leads,
@@ -245,6 +253,8 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
             result["maintenance"] = work
             if work["total"] > offset + len(work["items"]):
                 result["next_offset"] = offset + len(work["items"])
+        if limits:
+            result["discovery_limits"] = sorted(limits)
     if matches:
         result.update(matches)
         if result.get("search", {}).get("more"):

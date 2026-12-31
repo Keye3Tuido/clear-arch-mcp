@@ -280,12 +280,30 @@ def _example_matches(text, hints, patterns):
                 yield term, "example" if role == "argument" else role
 
 
-def option_evidence(root, facts, hints):
+_SIGNATURE = re.compile(
+    r"""(\s*(?:async\s+)?def\s+([a-zA-Z]\w{2,63})\s*\(.*\))\s*->\s*(["']?)([a-zA-Z]\w{0,63})\3\s*:\s*"""
+)
+_RETURN_VALUE = re.compile(r"(?:\breturns?\b|返回(?:值为|值是|值|了)?)\s*\x60([a-zA-Z]\w{0,63})\x60", re.I)
+_EXAMPLE_CALL = re.compile(r"\s*(?:>>>\s*)?(?:await\s+)?(?:\w+\.)*([a-zA-Z]\w{2,63})\s*\([^()]*\)\s*")
+
+
+def return_change(before, after, returns):
+    """Pair adjacent signatures only. Retain no parameter values or source lines."""
+    if max(len(before), len(after)) > 2048:
+        return
+    old, new = _SIGNATURE.fullmatch(before), _SIGNATURE.fullmatch(after)
+    if old and new and old[1] == new[1] and old[4] != new[4]:
+        name = old[2]
+        returns[name] = old[4] if name not in returns else None
+
+
+def option_evidence(root, facts, hints, returns, limits, paths):
     """Search only public, hash-verified examples. No examples are executed or cached."""
-    if not hints:
+    if not hints and not paths:
         return
     files_by_name = {}
     examples = defaultdict(list)
+    last_paragraph = None
     predicates = {s[3:] for s in hints if "predicate" in hints[s]}
     roles = set().union(*hints.values())
     patterns = [(p, r) for p, r in ((_ARGUMENT, "argument"), (_KEY, "key"), (_CALL, "call"),
@@ -293,10 +311,13 @@ def option_evidence(root, facts, hints):
     for f in facts:
         name, line, d = f["file"], f["line"], f["detail"]
         if f["kind"] == "doc.file":
-            if not _private(Path(name)):
+            if patterns and not _private(Path(name)):
                 files_by_name[name] = d["hash"]
+        elif returns and f["kind"] == "doc.unit" and d["type"] == "paragraph":
+            last_paragraph = (name, d["end"])
         elif f["kind"] == "doc.unit" and d["type"] == "literal" and patterns:
-            examples[name].append((line, d["end"]))
+            prior = last_paragraph[1] if last_paragraph and last_paragraph[0] == name else 0
+            examples[name].append((line, d["end"], prior))
         elif f["kind"] == "doc.unit" and d["type"] == "heading":
             title = d["title"].strip("\x60")
             if title in hints and not _private(Path(name)):
@@ -305,9 +326,12 @@ def option_evidence(root, facts, hints):
                 yield name, line, "is_" + title, "predicate"
         elif f["kind"] == "doc.mention":
             term = d["name"]
-            if term in hints and not _private(Path(name)):
+            if paths and (path := term.replace("\\", "/").removeprefix("./")) in paths:
+                if not _private(Path(name)):
+                    yield name, line, path, "source_path"
+            elif term in hints and not _private(Path(name)):
                 yield name, line, term, "inline"
-            elif "(" in term:
+            elif "call" in roles and "(" in term:
                 for match in _CALL.finditer(term):
                     if "call" in hints.get(match[1], ()) and not _private(Path(name)):
                         yield name, line, match[1], "call"
@@ -315,19 +339,27 @@ def option_evidence(root, facts, hints):
         return
     budget, remaining = 1024 * 1024, 64
     for name, digest in files_by_name.items():
-        if budget <= 0 or not remaining:
-            break
         if name not in examples:
             continue
+        if budget <= 0 or not remaining:
+            limits.add("example_budget")
+            break
         remaining -= 1
         raw = storage().source(root, Path(name), min(_FILE_LIMIT, budget))
         budget -= len(raw)
         if hashlib.sha256(raw).hexdigest() != digest:
+            limits.add("example_unverified")
             continue
         lines = raw.decode("utf-8-sig").splitlines()
-        for start, end in examples[name]:
+        for start, end, prior in examples[name]:
             if not lines[start - 1].lstrip(" >\t").startswith(("\x60\x60\x60", "~~~")):
                 continue
+            # Only the first standalone call can illustrate a preceding return statement.
+            if (prior and start < end and (prior == start - 1 or prior == start - 2 and not lines[prior].strip())
+                    and (call := _EXAMPLE_CALL.fullmatch(lines[start])) and (old := returns.get(call[1]))):
+                statement = lines[prior - 1]
+                if "(" not in statement and _RETURN_VALUE.findall(statement) == [old]:
+                    yield name, prior, call[1], "return_value"
             for at in range(start, end):
                 for term, role in _example_matches(lines[at], hints, patterns):
                     yield name, at + 1, term, role

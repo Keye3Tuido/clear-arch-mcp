@@ -208,9 +208,27 @@ class HistoricalChanges(Documents):
         hits = self.replay("mkdocs", "80feaf03a42dacdd0740259b647014d5f0f9d839", [row], query=row[2])
         self.assertIn(row[:2], hits)
 
+    def test_httpx_return_contract(self):
+        revision = "9415af643f23600403740baad0a466edc5cdbec1"
+        rows = [("docs/api.md", 73, "raise_for_status"), ("docs/quickstart.md", 291, "None")]
+        hits = self.replay("httpx", revision, rows)
+        self.assertTrue(all(row[:2] in hits for row in rows))
+        # Apply the two reviewed corrections without disturbing unrelated examples.
+        for (path, line, _), old, new in zip(rows, (b"**None**", b"simply return `None`"),
+                                             (b"**Response**", b"return the `Response` instance")):
+            doc = self.root / path
+            source = doc.read_bytes().splitlines(keepends=True)
+            self.assertEqual(source[line - 1].count(old), 1)
+            source[line - 1] = source[line - 1].replace(old, new)
+            doc.write_bytes(b"".join(source))
+            repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "httpx"
+            upstream = subprocess.check_output(["git", "-C", str(repo), "show", revision + ":" + path])
+            self.assertEqual(source[line - 1], upstream.splitlines(keepends=True)[line - 1])
+        work = service.context(self.root)["architecture"]["documents"].get("maintenance", {})
+        self.assertFalse(any(r.get("match") == "return_value" for r in work.get("items", ())))
+
     def test_public_examples(self):
         for repo, revision, row in [
-            ("httpx", "9415af643f23600403740baad0a466edc5cdbec1", ("docs/api.md", 73, "raise_for_status")),
             ("httpx", "1805ee0d22f96e2b29f0500dd3076e10020004bf", ("docs/advanced/ssl.md", 18, "ssl_context=")),
             ("mkdocs", "7245a636cc1a2b4018d74f1e271a4b7f61bce5e0",
              ("docs/user-guide/configuration.md", 420, "absolute_links:")),
@@ -221,10 +239,7 @@ class HistoricalChanges(Documents):
                 case = HistoricalChanges()
                 case.setUp()
                 try:
-                    targets = [row]
-                    if revision.startswith("9415af6"):
-                        targets.append(("docs/quickstart.md", 291, "None"))
-                    self.assertIn(row[:2], case.replay(repo, revision, targets))
+                    self.assertIn(row[:2], case.replay(repo, revision, [row]))
                 finally:
                     case.doCleanups()
 

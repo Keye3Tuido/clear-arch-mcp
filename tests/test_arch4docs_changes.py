@@ -632,6 +632,63 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_explicit_source_paths_prefer_the_changed_file_over_neighbors(self):
+        for name in ("src/api.py", "src/base.py", "tools/api.py", "settings.py"):
+            self.write(name, "pass\n")
+        self.write("guide.md", "Edit `src/api.py`.\nSee `src/base.py`, `src/`, `tools/api.py`, "
+                               "`settings.py`, `api.py` and `src/api.py.bak`.\n")
+        self.write("windows.md", "Edit `.\\src\\api.py`.\n")
+        self.write("secrets.md", "Edit `src/api.py`.\n")
+        self.write("history.md", "[Old](https://example.org/v1/src/api.py)\n")
+        self.commit()
+        self.assertNotIn("maintenance", service.context(self.root)["architecture"]["documents"])
+        for name in ("src/api.py", "settings.py"):
+            self.write(name, "print(1)\n")
+        for report in (service.context(self.root), self.check(scope="changed")):
+            rows = report["architecture"]["documents"]["maintenance"]["items"]
+            self.assertEqual([(r["file"], r["line"], r["match"], r["edited_name"]) for r in rows],
+                             [(name, 1, "source_path", "src/api.py") for name in ("guide.md", "windows.md")])
+        self.assertNotIn("maintenance", self.view("src/base.py"))
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_return_value_needs_a_changed_signature_and_adjacent_call(self):
+        old = 'def send(item) -> None:\n    pass\n'
+        self.write("api.py", old)
+        example = "```pycon\n>>> client.send(item)\n```\n"
+        self.write("guide.md", "On success, returns `None`.\n\n" + example)
+        self.write("local.md", "成功时返回 `None`。\n" + example)
+        self.write("other.md", "Returns `None`.\n\n" + example.replace("send", "save"))
+        self.write("scope.md", "Returns `None`.\n\n## Another method\n\n" + example)
+        self.write("current.md", "Returns `Receipt`.\n\n" + example)
+        self.write("wrong.md", "`other()` returns `None`.\n\n" + example)
+        self.write("secrets.md", "Returns `None`.\n\n" + example)
+        self.commit()
+
+        def statements(report):
+            work = report["architecture"]["documents"].get("maintenance", {})
+            return {(r["file"], r["line"]) for r in work.get("items", ())
+                    if r.get("match") == "return_value"}
+
+        self.write("api.py", old.replace("item", "arg"))
+        self.assertFalse(statements(service.context(self.root)))
+        self.write("api.py", old.replace("None", '"Receipt"'))
+        for report in (service.context(self.root), self.check(scope="changed")):
+            self.assertEqual(statements(report), {("guide.md", 1), ("local.md", 1)})
+        self.assertFalse(self.graph()[0].deps)
+        self.write("guide.md", "On success, returns `Receipt`.\n\n" + example)
+        self.assertEqual(statements(service.context(self.root)), {("local.md", 1)})
+
+    def test_partial_example_search_is_visible_even_without_a_hit(self):
+        self.write("api.py", "def send() -> None:\n    pass\n")
+        for i in range(65):
+            self.write(f"guide{i}.md", "```py\nother()\n```\n")
+        self.commit()
+        self.write("api.py", "def send() -> int:\n    return 1\n")
+        docs = service.context(self.root)["architecture"]["documents"]
+        self.assertEqual(docs["discovery_limits"], ["example_budget"])
+        self.assertNotIn("maintenance", docs)
+        self.assertNotIn("discovery_limits", self.view("guide1.md"))
+
     def test_only_replaced_resources_prompt_review_of_unchanged_captions(self):
         guide = self.write("guide.md", "![Panel](img/p.png)\n\n[Download](v1.pdf)\n\n"
                                        "[Source](api.py) [Guide](other.md) ![Else](else/p.png)\n")

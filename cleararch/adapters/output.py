@@ -93,6 +93,8 @@ def _architecture(data: dict) -> list[str]:
             n = docs["totals"]
             lines.append(prefix + f"Arch4Docs: {n.get('file', 0)} documents, {n.get('definition', 0)} definitions, "
                          f"{n.get('link', 0)} references, {n.get('candidate', 0)} comparison candidates.")
+            if limits := docs.get("discovery_limits"):
+                lines.append("Partial example search (" + ", ".join(limits) + "). Check relevant examples manually.")
             if work := docs.get("maintenance"):
                 lines.append(f"Related document evidence ({work['total']}). Verify scope before editing. "
                              "Possible uses alone do not establish dependencies.")

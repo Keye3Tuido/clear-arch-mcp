@@ -709,6 +709,72 @@ class OrdinaryMaintenance(Knowledge):
         self.write("guide.md", "Match system color settings.\n")
         self.assertEqual(self.view()["maintenance"]["items"][0]["match"], "behavior")
 
+    def test_removed_references_report_base_positions_without_disclosing_destinations(self):
+        original = ("# Guide\n\n[Details](https://example.org/guide?private=old-value)\n"
+                    "![Map](assets/map.png)\n[Download](files/manual.zip)\n\nKeep this.\n")
+        self.write("guide.md", original)
+        self.write("assets/map.png", b"image")
+        self.write("files/manual.zip", b"archive")
+        self.write("secrets.md", original)
+        self.write("CHANGELOG.md", original)
+        self.commit()
+        for name in ("guide.md", "secrets.md", "CHANGELOG.md"):
+            self.write(name, "# Guide\n\nKeep this.\n")
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            row, = docs["maintenance"]["items"]
+            self.assertEqual(row, {"action": "review_removed_references", "file": "guide.md",
+                                   "line": 3, "base_lines": [3, 4, 5], "touches_edit": True,
+                                   "removed": {"embed": 1, "external": 1, "file": 1}})
+            self.assertNotIn("old-value", str(docs))
+            self.assertNotIn("map.png", str(row))
+        self.assertNotIn("maintenance", self.view("secrets.md"))
+        self.write("guide.md", original)
+        self.assertNotIn("maintenance", self.view())
+
+    def test_resource_review_uses_parsed_links_and_normalizes_rewrites(self):
+        body = ("# Links\n\n![图](images/help%20page.png)\n[More][ref]\n\n[ref]: https://example.org/info\n"
+                "\nhttps://example.org/info\n\n~~~\nhttps://example.org/code\n~~~\n")
+        self.write("images/help page.png", b"ok")
+        self.write("guide.md", body)
+        self.commit()
+
+        def reviews():
+            return [r for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_removed_references"]
+
+        self.write("guide.md", '<img src="./images/help page.png">\n\n[New](https://example.org/info)\n')
+        self.assertFalse(reviews())
+        self.write("guide.md", body.replace("[More][ref]", "More").replace("\nhttps://example.org/info\n", "\n"))
+        row, = reviews()
+        self.assertEqual(row["removed"], {"external": 1})
+        self.assertEqual(row["base_lines"], [4])
+        self.write("guide.md", body.replace("![图]", "[图]"))
+        self.assertEqual(reviews()[0]["removed"], {"embed": 1})
+        self.write("guide.md", "~~~md\n" + body + "~~~\n")
+        self.assertEqual(reviews()[0]["removed"], {"embed": 1, "external": 1})
+
+    def test_resource_review_tracks_deletions_after_insertions_and_reports_truncation(self):
+        links = "".join(f"https://example.org/item{i}\n" for i in range(6))
+        self.write("guide.md", "# Guide\n\nIntro\n" + links + "End\n")
+        self.commit()
+        self.write("guide.md", "# Guide\nNew\nText\n\nIntro\nEnd\n")
+        row, = self.view()["maintenance"]["items"]
+        self.assertEqual((row["line"], row["base_lines"]), (6, [4, 5, 6, 7]))
+        self.assertEqual((row["additional_base_lines"], row["removed"]), (2, {"external": 6}))
+        self.write("guide.md", "")
+        row, = self.view()["maintenance"]["items"]
+        self.assertEqual((row["line"], row["additional_base_lines"]), (1, 2))
+
+    def test_resource_review_reports_budget_and_respects_explicit_paths(self):
+        for i in range(5):
+            self.write(f"file{i}.md", "https://example.org/path\n")
+        self.commit()
+        for i in range(5):
+            self.write(f"file{i}.md", "Text\n")
+        self.assertIn("reference_unverified", self.view()["discovery_limits"])
+        row, = self.view("file2.md")["maintenance"]["items"]
+        self.assertEqual((row["file"], row["base_lines"]), ("file2.md", [1]))
+
     def test_defaults_additions_follow_the_owner_and_existing_documented_keys(self):
         yaml = "width: 3\nheight: 2\n"
         path = "themes/paper/defaults.yml"

@@ -901,4 +901,12 @@ class Semantics(Documents):
                 data = (await call("arch_context"))["architecture"]["documents"]
                 row, = [r for r in data["maintenance"]["items"] if r["action"] == "review_option_list"]
                 self.assertEqual((row["file"], row["missing_keys"]), ("docs/page.md", ["border"]))
+                self.write("docs/guide.md", "# Guide\n\n[Info](https://example.org/old?keep=hidden-marker)\n")
+                self.commit()
+                self.write("docs/guide.md", "# Guide\n\nInfo\n")
+                data = await call("arch_context")
+                row, = data["architecture"]["documents"]["maintenance"]["items"]
+                self.assertEqual((row["action"], row["removed"]), ("review_removed_references", {"external": 1}))
+                self.assertNotIn("hidden-marker", str(data))
+                self.assertIn("review_removed_references", instructions)
         asyncio.run(exercise())

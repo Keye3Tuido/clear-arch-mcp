@@ -169,6 +169,8 @@ python -m unittest discover -s tests -t .
 
 [语料测试和历史回放](tests/test_arch4docs_corpus.py) 从本地 Git 仓库读取指定版本。下表列出语料快照或历史选样起点，具体回放提交见测试文件。完整文档和附件不随 ClearArch 分发。
 
+资源保全测试在 [MkDocs 694a602](https://github.com/mkdocs/mkdocs/tree/694a6028f649de6881ddc13496077856dcb3abc6)、HTTPX 和 Commander.js 的临时副本中移除链接，核对能否定位并恢复原引用。另用 [HTTPX be56b74](https://github.com/encode/httpx/commit/be56b747350008b7b0456242691919f9086c0f32) 检验修改文档锚点是否误报。
+
 | 来源 | 版本 | 该版本的上游许可 |
 | --- | --- | --- |
 | [HTTPX](https://github.com/encode/httpx/tree/26d48e0634e6ee9cdc0533996db289ce4b430177) | 26d48e0 | [BSD-3-Clause](https://github.com/encode/httpx/blob/26d48e0634e6ee9cdc0533996db289ce4b430177/LICENSE.md) |

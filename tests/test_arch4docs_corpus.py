@@ -551,6 +551,77 @@ class HistoricalChanges(Documents):
                 finally:
                     case.doCleanups()
 
+    def test_review_resources_removed_while_rewriting_real_pages(self):
+        # Remove just the link markup and retain the readable caption. This
+        # leaves no dangling link for a current-tree checker to diagnose.
+        cases = [
+            ("mkdocs", "694a6028f649de6881ddc13496077856dcb3abc6",
+             "docs/user-guide/choosing-your-theme.md", 24, "embed", "docs/img/mkdocs.png"),
+            ("httpx", REVISIONS["httpx"], "docs/advanced/proxies.md", 1, "external", None),
+            ("commander", "6d7d1143f1a681dae2116f216cf255212a6208f8", "Readme.md", 74,
+             "file", "examples/split.js"),
+        ]
+        for project, revision, path, line, kind, asset in cases:
+            if project == "commander" and not os.getenv("ARCH4DOCS_COMMANDER"):
+                continue
+            with self.subTest(project=project):
+                repo = (Path(os.environ["ARCH4DOCS_COMMANDER"]) if project == "commander"
+                        else Path(os.environ["ARCH4DOCS_HISTORY"]) / project)
+                case = HistoricalChanges()
+                case.setUp()
+                self.addCleanup(case.doCleanups)
+                self.check_removed_resource(case, repo, revision, path, line, kind, asset)
+
+    def check_removed_resource(self, case, repo, revision, path, line, kind, asset):
+        def raw(name):
+            return subprocess.check_output(["git", "-C", str(repo), "show", revision + ":" + name])
+
+        original = raw(path)
+        doc = case.write(path, original)
+        if asset:
+            case.write(asset, raw(asset))
+        case.commit()
+        lines = original.splitlines(keepends=True)
+        prior = lines[line - 1]
+        replacement, count = re.subn(rb"!?\[([^]]+)\]\([^)]+\)", rb"\1", prior)
+        self.assertEqual(count, 1)
+        lines[line - 1] = replacement
+        doc.write_bytes(b"".join(lines))
+        start = time.perf_counter()
+        report = service.context(case.root)["architecture"]["documents"]
+        row = report["maintenance"]["items"][0]
+        print(revision[:7], kind, "review seconds", round(time.perf_counter() - start, 3))
+        self.assertEqual((row["action"], row["removed"], row["base_lines"]),
+                         ("review_removed_references", {kind: 1}, [line]))
+        self.assertEqual(doc.read_bytes(), b"".join(lines))
+        lines[row["base_lines"][0] - 1] = prior
+        doc.write_bytes(b"".join(lines))
+        self.assertEqual(doc.read_bytes(), original)
+        if asset:
+            self.assertEqual((case.root / asset).read_bytes(), raw(asset))
+        after = service.context(case.root)["architecture"]["documents"]
+        self.assertFalse(any(r["action"] == "review_removed_references"
+                             for r in after.get("maintenance", {}).get("items", [])))
+
+    def test_repaired_document_anchors_do_not_report_removed_resources(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "httpx"
+        revision = "be56b747350008b7b0456242691919f9086c0f32"
+        path = "docs/index.md"
+
+        def raw(tag, name):
+            return subprocess.check_output(["git", "-C", str(repo), "show", tag + ":" + name])
+
+        for name in (path, "docs/async.md", "docs/advanced/transports.md"):
+            self.write(name, raw(revision + "^", name))
+        self.commit()
+        self.write(path, raw(revision, path))
+        docs = service.context(self.root)["architecture"]["documents"]
+        self.assertFalse(any(r["action"] == "review_removed_references"
+                             for r in docs.get("maintenance", {}).get("items", [])))
+        links = [f["detail"] for f in self.graph()[0].facts if f["kind"] == "doc.link"
+                 and f["file"] == path and f["line"] == 71]
+        self.assertEqual([r["status"] for r in links], ["resolved", "resolved"])
+
     def test_mkdocs_replaced_screenshot(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "mkdocs"
         revision = "fa52d3ae71251ae1c760cbe9b31caced816573d1"

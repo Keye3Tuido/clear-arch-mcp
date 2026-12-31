@@ -6,7 +6,8 @@ from pathlib import Path
 from cleararch.domain import doc_plan, documents, knowledge
 from cleararch.domain.model import Violation
 
-from . import additions, behavior, doc_relations, navigation, option_lists, ports, project_metadata, site_navigation
+from . import (additions, behavior, doc_relations, navigation, option_lists, ports,
+               project_metadata, reference_review, site_navigation)
 from .graph import Dep, Graph
 
 
@@ -71,28 +72,10 @@ def _valid_range(data, lines):
 
 
 def _previous_names(root, base, paths):
-    """Consult a small number of old headings only when a name lookup needs them."""
-    if len(paths) > 4 or sum(map(len, paths)) > 4096 or base.startswith("-"):
+    prior = reference_review.previous(root, base, paths)
+    if prior is None:
         return None
-    try:
-        run = ports.vcs().run
-        listing = run(root, "--literal-pathspecs", "ls-tree", "-lz", base or "HEAD", "--", *sorted(paths))
-        names = set()
-        remaining = 1024 * 1024
-        for item in filter(None, listing.split("\0")):
-            meta, path = item.split("\t", 1)
-            mode, kind, oid, size = meta.split()
-            if kind != "blob" or mode == "120000" or int(size) > remaining:
-                return None
-            remaining -= int(size)
-            raw = run(root, "cat-file", "blob", oid).encode("utf-8", "surrogateescape")
-            previous = ports.plugins().document_preview(root, path, raw)
-            if previous.notes:
-                return None
-            names.update(documents.Index(previous.facts, ()).titles)
-        return names
-    except (ports.VcsError, ports.PluginError, OSError, ValueError):
-        return None
+    return {title for facts in prior.values() for title in documents.Index(facts, ()).titles}
 
 
 def wiki_affected(root, graph, selected, base, notes):
@@ -152,9 +135,16 @@ def link(root: Path, graph: Graph, inventory: list[str] | None = None, *, is_doc
     return issues
 
 
-def _edited_units(root, facts, scope, base, hints, returns, candidates, changes):
+def _edited_units(root, facts, scope, base, hints, returns, candidates, changes, reviews, limits):
     """Rank only. Keep file-level evidence on missing history, deletion or large changes."""
     pages = {f["file"] for f in facts if f["kind"] == "doc.file" and f["file"] in scope}
+    manuals = {name for name in pages if navigation.public_manual(name)}
+
+    def incomplete():
+        if manuals:
+            limits.add("reference_unverified")
+        return set()
+
     # Include already bound endpoints even for languages outside symbol search.
     pages.update(f["detail"]["target"] for f in facts
                  if f["kind"] in ("doc.candidate", "doc.relation", "doc.mention")
@@ -164,18 +154,19 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes)
     if len(pages | code) <= 32 and sum(map(len, pages | code)) <= 4096:
         pages.update(code)
     if not pages or len(pages) > 32 or sum(map(len, pages)) > 4096 or base.startswith("-"):
-        return set()
+        return incomplete()
     try:
         patch = ports.vcs().run(root, "-c", "core.quotePath=false", "--literal-pathspecs", "diff",
                                 "--relative", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
                                 "--diff-filter=M", "--full-index", "--dst-prefix=b/", "-U0", base, "--", *sorted(pages))
     except (ports.VcsError, OSError):
-        return set()
+        return incomplete()
     lines = set()
+    references, hunks = set(), {}
     page = None
     in_hunk = False
     if len(patch) > 2_000_000:
-        return set()
+        return incomplete()
     env_sources, removed_read = {}, False
     previous = old_id = ""
     number = 0
@@ -194,14 +185,19 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes)
             changes.flush()
             first, size = int(start), int(count or 1)
             number = first
+            if page in manuals:
+                old, _, deleted = row.split(" ", 3)[1][1:].partition(",")
+                hunks.setdefault(page, []).append((int(old), int(deleted or 1), first, size))
             if len(lines) + size > 8192:
                 hints.clear()
                 returns.clear()
                 candidates.clear()
                 changes.sources.clear()
-                return set()
+                return incomplete()
             lines.update((page, n) for n in range(first, first + size))
             in_hunk = True
+        elif in_hunk and page in manuals and reference_review.relevant(row):
+            references.add(page)
         elif in_hunk and page in code and row.startswith(("+", "-")):
             if row.startswith("+"):
                 changes.add(page, number, row[1:])
@@ -220,6 +216,7 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes)
                 navigation.return_change(previous[1:], row[1:], returns)
         previous = row
     changes.flush()
+    reviews.extend(reference_review.review(root, base, facts, references, hunks, limits))
     if removed_read:
         for path, oid in env_sources.items():
             candidates.setdefault(path, (oid, False))
@@ -284,9 +281,9 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         dirty = scope & lookup[5] if lookup and len(lookup) > 5 else scope
         hints, returns, candidates = {}, {}, {}
         changes = behavior.Changes()
-        edited = (_edited_units(root, facts, dirty & graph.files, doc_base, hints, returns, candidates, changes)
-                  if ordinary and dirty and doc_base else set())
-        limits = set()
+        reviews, limits = [], set()
+        edited = (_edited_units(root, facts, dirty & graph.files, doc_base, hints, returns, candidates, changes,
+                                reviews, limits) if ordinary and dirty and doc_base else set())
         paths_changed = navigation.code_paths(dirty, limits) if ordinary else ()
         extras = {}
         metadata = (project_metadata.changes(root, doc_base, limits, extras)
@@ -302,7 +299,7 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         if ordinary and dirty:
             site, listed, unlisted = site_for(dirty, limits)
         if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file, leads=leads,
-                                        edited=edited, mentions=mentions, evidence=evidence,
+                                        edited=edited, mentions=mentions, evidence=evidence, reviews=reviews,
                                         gaps=navigation.navigation_gaps(facts, edited), unlisted=unlisted,
                                         options=option_lists.additions(root, doc_base, dirty, facts, limits)
                                         if ordinary else (),

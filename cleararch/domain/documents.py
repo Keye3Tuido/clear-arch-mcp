@@ -32,6 +32,25 @@ def _path(src: str, text: str) -> str | None:
     return "/".join(parts) or "."
 
 
+def resource_identity(source, detail):
+    """Compare page-local access to a resource, independent of label and reference style."""
+    role, raw = detail["role"], detail["raw"]
+    if role in ("destination", "unresolved") or not raw:
+        return None
+    embedded = role in ("asset", "embed")
+    if re.match(r"^[a-zA-Z][\w+.-]*:|^//", raw):
+        return ("embed" if embedded else "external", raw, "")
+    literal = raw.partition("#")[0].partition("?")[0]
+    if not literal:
+        return None
+    path = _path(source, literal)
+    if not path:
+        return None
+    if not embedded and posixpath.splitext(path)[1].lower() in ("", ".md", ".markdown", ".mdown", ".mkd"):
+        return None
+    return ("embed" if embedded else "file", path, raw[len(literal):])
+
+
 def _parents(paths):
     directories = {"."}
     for name in paths:

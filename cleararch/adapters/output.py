@@ -101,6 +101,8 @@ def _architecture(data: dict) -> list[str]:
                     lines.append("Some new interfaces or changed docstrings could not be checked for documentation locations.")
                 if "behavior_budget" in limits:
                     lines.append("Partial comparison of changed comments and manual paragraphs. Check remaining scope.")
+                if "reference_unverified" in limits:
+                    lines.append("Resource comparison incomplete. Check removed links and attachments in the diff.")
                 if "site_navigation_unverified" in limits:
                     lines.append("Site navigation could not be verified. Check the active navigation manually.")
                 if "withdrawn_budget" in limits:
@@ -137,7 +139,11 @@ def _architecture(data: dict) -> list[str]:
                         marker += f" [local index {row['index_file']}:{row['index_start']}-{row['index_end']}]"
                     if "site_line" in row:
                         marker += f" [site entry {row['site_line']}, group {row['site_group']}]"
-                    if row["action"] == "review_option_list":
+                    if row["action"] == "review_removed_references":
+                        marker += f" [compare Git base lines {', '.join(map(str, row['base_lines']))}]"
+                        if extra := row.get("additional_base_lines"):
+                            marker += f" [{extra} more lines in diff]"
+                    elif row["action"] == "review_option_list":
                         marker += f" [check defaults for {', '.join(row['missing_keys'])}]"
                         for field in ("peer_lines", "asset_lines", "example_lines"):
                             if field in row:

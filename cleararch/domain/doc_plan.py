@@ -18,7 +18,7 @@ def is_archive(name):
 
 
 def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edited=(), mentions=(),
-                evidence=(), resources=(), gaps=(), unlisted=(), options=()):
+                evidence=(), resources=(), gaps=(), unlisted=(), options=(), reviews=()):
     """Direct evidence for an ordinary change. Never promote spelling matches to edges."""
     terms = {word.strip("`").casefold() for word in query.split()[:8]
              if 2 <= len(word) <= 100 and word.strip("`").replace(".", "_").isidentifier()}
@@ -94,6 +94,10 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                 if k in data:
                     row[k] = data[k]
             bucket.append(row)
+    for row in reviews:
+        seen.add((row["file"], row["line"], row["action"], None, None, None))
+        priority += 1
+        buckets["edited_risk"].append(row)
     for row in options:
         seen.add((row["file"], row["line"], row["action"], row["target"], None, None))
         priority += 1

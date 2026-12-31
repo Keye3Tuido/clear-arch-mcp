@@ -86,6 +86,8 @@ INSTRUCTIONS = (
     "Read site_navigation.pages for the current topic's peers before adding a page. Check index_file "
     "for directory navigation. For review_site_navigation "
     "check the suggested group and any intentional exclusions before listing a new page. "
+    "For review_removed_references use base_lines in the Git base to verify intentional changes or moves. "
+    "When additional_base_lines is present, inspect the full diff. Restore accidental losses without adding provenance links. "
     "For review_option_list compare missing_keys with peer_lines and check related figures, examples "
     "and the active theme before editing. Preserve links and attachments. "
     "Use example_context to inspect nearby links, examples and output. Verify which behavior they illustrate. "

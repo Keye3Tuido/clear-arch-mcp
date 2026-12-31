@@ -219,9 +219,10 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
             if row.startswith("-") and removed_one and 1 < size <= 128 and len(row) <= 1025 and "@return" in row:
                 old_return = row[1:]
             if row.startswith("+"):
-                if (single and previous.startswith("-")) or (inserted and number == first):
+                if (single and previous.startswith("-")) or (inserted and row[1:].strip(" *\t")):
                     return_contracts.property_change(property_rows, page, number, previous[1:] if single else "",
-                                                     row[1:], limits)
+                                                     row[1:], limits, first + size - number)
+                    inserted = False
                 if single and previous.startswith("-"):
                     replacements.source_address(page, number, previous[1:], row[1:], limits)
                     return_contracts.observe(contracts, page, number, previous[1:], row[1:], limits)

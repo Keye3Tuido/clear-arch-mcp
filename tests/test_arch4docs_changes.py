@@ -736,6 +736,28 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_property_prose_tracks_partial_lists_and_ignores_examples(self):
+        lead = "调用者可以在批量提交任务时指定失败后的处理策略。"
+        source = "/**\n * " + lead + "\n */\nexport function submit(): void;\n"
+        body = "## submit()\n\n" + lead + "\n"
+        self.write("api.d.ts", source)
+        self.write("guide.md", body)
+        self.commit()
+        first, second = "取消排队中的任务。", "等待运行中的任务。"
+        block = "\n *\n * 可选策略：\n * - " + first + "\n * - " + second
+        self.write("api.d.ts", source.replace(lead, lead + block + "\n * @example\n * 忽略示例中的句子。"))
+        data, summary = reports.context(self.root, ())
+        self.assertIn("source lines 5, 6", summary)
+        self.assertNotIn(second, summary)
+        partial = body + "\n- " + first + "\n"
+        self.write("guide.md", partial + "- `other` - 参数说明。" + second)
+        rows = [r for r in self.view()["maintenance"]["items"] if r.get("match") == "property_prose"]
+        self.assertEqual([r["compare_lines"] for r in rows], [[6]])
+        self.write("guide.md", partial + "- " + second)
+        self.assertNotIn("property_prose", str(self.view()))
+        self.write("api.d.ts", source.replace(lead, lead + block * 5))
+        self.assertIn("property_prose_budget", self.view()["discovery_limits"])
+
     def test_release_notes_point_to_the_pending_section_without_requiring_edits(self):
         path = "CHANGELOG.md"
         body = "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- Prior change\n\n## 1.0\n\n- Old entry\n"

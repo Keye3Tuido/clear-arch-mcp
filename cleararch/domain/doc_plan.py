@@ -315,6 +315,8 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                         row.update(edited_name=option[2], status="candidate")
                         if option[3]:
                             row["manual_revision_line"] = option[3]
+                        if option[4]:
+                            row["compare_lines"] = list(option[4])
                     elif origin == "count_scope":
                         row.update(edited_name=option[2], limit_line=option[3], status="candidate")
                     elif origin == "public_option":

@@ -106,14 +106,14 @@ def _member(lines, line, after, kind):
                 return
     for i in range(line, min(line + 48, len(lines) - 1)):
         if lines[i].strip() == "*/":
-            if kind == "function_options":
+            if kind == "function_options" or (kind == "property_prose" and lines[i + 1].lstrip().startswith("export ")):
                 match = re.match(r"\s*export\s+(?:default\s+)?(?:async\s+)?function\s+([a-zA-Z]\w{1,63})\s*[(<]",
                                  lines[i + 1][:512])
-                return match[1] if match else None
+                return (match[1], i + 2) if match else None
             pattern = _DECL if kind == "return_contract" else _PROPERTY
             match = pattern.match(lines[i + 1][:512])
             if match and match[1] not in {"if", "for", "while", "switch", "catch", "constructor"}:
-                return match[1]
+                return match[1], i + 2
             return
         if any(s in lines[i] for s in ("/*", "*/", "@private", "@internal")):
             return
@@ -122,23 +122,57 @@ def _member(lines, line, after, kind):
 def _sentences(text):
     # Compare visible labels only. Link destinations have their own change checks.
     text = re.sub(r"(?<!!)\[([^\]\n]{1,128})\]\([^()\n]{1,512}\)", r"\1", text)
-    text = " ".join(s.lstrip(" \t*>") for s in text.splitlines()).replace("`", "").strip()
+    text = " ".join(s.lstrip(" \t*>").removeprefix("- ") for s in text.splitlines()).replace("`", "").strip()
     return [" ".join(s.split()) for s in re.split(r"(?<=[.!?])\s+|(?<=[。！？])", text)
             if s and s.endswith((".", "?", "!", "。", "？", "！"))]
 
 
-def property_change(rows, path, line, before, after, limits):
+def property_change(rows, path, line, before, after, limits, size):
     if (not path.endswith(".d.ts") or path.endswith((".test-d.ts", ".spec-d.ts"))
-            or max(len(before), len(after)) > 1024 or len(after) < 24
+            or max(len(before), len(after)) > 1024
             or after.lstrip(" *\t").startswith(("@", "/", "```", "~~~")) or _NOTE.fullmatch(after)):
         return
+    intro = not before and size > 1 and after.rstrip().endswith((":", "："))
+    if not intro and len(after.strip(" *\t")) < (8 if after.rstrip().endswith(("。", "？", "！")) else 24):
+        return
     old, new = _sentences(before), _sentences(after)
-    if not new or before and (not old or set(old) == set(new)):
+    if not new and not intro:
+        return
+    if before and (not old or set(old) == set(new)):
         return
     if len(rows) >= 24:
         limits.add("property_prose_budget")
         return
-    rows.append((path, line, before, after))
+    rows.append((path, line, before, after, size))
+
+
+def _previous_sentences(lines, line):
+    # The nearest paragraph may be represented as a table or a type in the manual.
+    for text in reversed(lines[max(0, line - 9):line - 1]):
+        if any(s in text for s in ("/*", "*/", "```", "~~~")) or text.lstrip(" *\t").startswith("@"):
+            break
+        if len(text) <= 1024:
+            yield from _sentences(text)
+
+
+def _inserted_sentences(lines, line, size, limits):
+    result = {}
+    if size > 16:
+        limits.add("property_prose_budget")
+        return result
+    remaining = 4096
+    for at, text in enumerate(lines[line - 1:line - 1 + size], line):
+        remaining -= len(text)
+        if remaining < 0 or len(text) > 1024:
+            limits.add("property_prose_budget")
+            return {}
+        if any(s in text for s in ("/*", "*/", "```", "~~~")) or text.lstrip(" *\t").startswith("@"):
+            break
+        for sentence in _sentences(text):
+            # A reading suggestion alone does not describe behavior.
+            if not sentence.casefold().startswith(("see also ", "另见", "参见")):
+                result.setdefault(sentence, at)
+    return result
 
 
 def property_locations(rows, facts, read, files, public, limits):
@@ -146,7 +180,7 @@ def property_locations(rows, facts, read, files, public, limits):
     if not rows:
         return {}
     wanted = {}
-    for path, line, before, after in rows:
+    for path, line, before, after, size in rows:
         if path not in files:
             if len(files) >= 4:
                 limits.add("property_prose_budget")
@@ -156,18 +190,21 @@ def property_locations(rows, facts, read, files, public, limits):
         if not lines:
             limits.add("property_prose_unverified")
             continue
-        name = _member(lines, line, after, "property_prose")
-        if not name:
+        member = _member(lines, line, after, "property_prose")
+        if not member:
             continue
+        name, declaration = member
         old, new = _sentences(before), _sentences(after)
         missing = [s for s in old if s not in new]
-        if not before:
-            previous = next((s for s in reversed(lines[max(0, line - 4):line - 1]) if s.strip(" *\t")), "")
-            old = _sentences(previous[:1024])
+        if before:
+            added = {s: line for s in new if s not in old}
+        else:
+            old = list(_previous_sentences(lines, line))
+            added = _inserted_sentences(lines, line, size, limits)
         anchors = [s for s in (missing or old) if len(s) >= 32 or len(s) >= 16 and s.endswith(("。", "？", "！"))]
-        added = set(new) - set(old)
         if anchors and (missing or added):
-            wanted.setdefault(name, []).append((path, line, name, anchors, added, bool(missing)))
+            wanted.setdefault(name, {}).setdefault((path, declaration), []).append(
+                (path, line, anchors, added, bool(missing)))
     if not wanted:
         return {}
     headings, items, ignored = {}, {}, set()
@@ -188,28 +225,29 @@ def property_locations(rows, facts, read, files, public, limits):
         if f["kind"] != "doc.unit" or d["type"] not in ("paragraph", "warning", "quote", "item"):
             continue
         section = page, d["section"]
-        item = d["type"] == "item"
-        names = items.get((page, at), ()) if item else (headings.get(section),)
-        for name in sorted(names):
+        names = [(headings.get(section), 0)]
+        if d["type"] == "item":
+            names.extend((name, at) for name in sorted(items.get((page, at), ())) if name != headings.get(section))
+        for name, item in names:
             if not name or section in ignored or not public(page):
                 continue
             prefix = _prefix(page)
-            candidates = [r for r in wanted[name] if not prefix or r[0].startswith(prefix + "/")]
+            candidates = [rows for (path, _), rows in wanted[name].items()
+                          if not prefix or path.startswith(prefix + "/")]
             if len(candidates) != 1:
                 continue
             if not remaining:
                 limits.add("property_prose_budget")
                 return locations
             remaining -= 1
-            key = (section, name, at if item else 0)
+            key = (section, name, item)
             locations.setdefault(page, {}).setdefault(key, (candidates[0], []))[1].append((at, d["end"]))
     return locations
 
 
 def property_evidence(page, lines, locations, edits, limits):
     candidates, occurrences = [], {}
-    for (_, name, item), (row, spans) in locations.items():
-        path, line, _, anchors, added, replaced = row
+    for (_, name, item), (rows, spans) in locations.items():
         matches, revisions = {}, []
         for start, end in spans:
             if end - start > 16:
@@ -221,21 +259,27 @@ def property_evidence(page, lines, locations, edits, limits):
                 continue
             if item and not raw.lstrip(" \t-*+").startswith("`" + name + "`"):
                 continue
+            if not item and re.match(r"^\s*[-*+]\s+`[a-zA-Z]\w*`\s+[-–—]\s+", raw):
+                if not raw.lstrip(" \t-*+").startswith("`" + name + "`"):
+                    continue
             revisions.extend(i for i in range(start, end + 1) if (page, i) in edits and lines[i - 1].strip())
             if raw.lstrip().startswith("> [!") and "\n" in raw:
                 start += 1
                 raw = raw.partition("\n")[2]
             for sentence in _sentences(raw):
                 matches.setdefault(sentence, start)
-        anchor = next((s for s in anchors if s in matches), None)
-        if anchor:
-            key = name, anchor
+        for path, line, anchors, added, replaced in rows:
+            anchor = next((s for s in anchors if s in matches), None)
+            if not anchor:
+                continue
+            key = path, line, anchor
             occurrences[key] = occurrences.get(key, 0) + 1
-            if replaced or not added.issubset(matches):
+            missing = tuple(sorted({n for s, n in added.items() if s not in matches}))
+            if replaced or missing:
                 at = matches[anchor]
                 # Adding a paragraph can also give the former last line its first newline.
                 revision = next((i for i in reversed(revisions) if at <= i <= at + (0 if replaced else 2)), None)
-                candidates.append((at, (path, line, name, revision), key, replaced))
+                candidates.append((at, (path, line, name, revision, missing), key, replaced))
     for at, info, key, replaced in candidates:
         # A repeated lead-in cannot identify which overload received a new condition.
         if replaced or occurrences[key] == 1:
@@ -257,7 +301,8 @@ def bind(rows, facts, read, public, limits, requirements, reviews, files):
                 limits.add(kind + "_budget")
                 continue
             files[path] = read(path).decode("utf-8-sig", "replace").splitlines()
-        member = _member(files[path], line, after, kind)
+        binding = _member(files[path], line, after, kind)
+        member = binding[0] if binding else None
         if kind == "function_options":
             if member:
                 functions.setdefault(member, []).append((path, line, key))

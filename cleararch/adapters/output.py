@@ -285,6 +285,8 @@ def _architecture(data: dict) -> list[str]:
                         marker += f" [check whether {row['edited_name']} also needs these existing methods]"
                     elif row.get("match") == "property_prose":
                         marker += " [compare the shared wording with the changed declaration, including exceptions]"
+                        if row.get("compare_lines"):
+                            marker += f" [check wording at source lines {', '.join(map(str, row['compare_lines']))}]"
                         if row.get("manual_revision_line"):
                             marker += f" [manual edited at line {row['manual_revision_line']}, verify coverage]"
                     elif row.get("match") == "property_note":

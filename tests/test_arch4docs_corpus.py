@@ -896,6 +896,33 @@ class HistoricalChanges(Documents):
         self.assertEqual((row["file"], row["line"], row["detail"]["target"], row["detail"]["target_line"]),
                          ("reference.md", 5, "readme.md", 45))
 
+    def test_p_map_property_prose_tracks_lists_functions_and_multiple_edits(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "p-map"
+        if not repo.is_dir():
+            self.skipTest("requires p-map under ARCH4DOCS_HISTORY")
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        def hits():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [(r["line"], r["target_line"], r.get("compare_lines")) for r in
+                    docs.get("maintenance", {}).get("items", []) if r.get("match") == "property_prose"]
+
+        for rev, expected in (
+            ("cada71d3fd121d84be7d1d387e476dd50d82ff39", [(94, 55, [55]), (96, 61, [61]), (101, 65, [65])]),
+            ("d9cd930fe93c2b2d39314fe7b73cf3a89460b51c", [(191, 7, [7, 8, 9, 10, 11, 13])]),
+            ("1051ec70aa1b0f5e7cafe15c85311729386370c6", [(161, 191, [191])]),
+        ):
+            with self.subTest(rev=rev):
+                for path in ("index.d.ts", "readme.md"):
+                    self.write(path, read(rev + "^", path))
+                self.commit()
+                self.write("index.d.ts", read(rev, "index.d.ts"))
+                self.assertEqual(hits(), expected)
+                self.write("readme.md", read(rev, "readme.md"))
+                self.assertFalse(hits())
+
     def test_hatch_release_notes_follow_imported_test_command(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "hatch"
         if not repo.is_dir():

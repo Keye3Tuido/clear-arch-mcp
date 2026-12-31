@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 分别表示发布入口、文件变化与段内变化 Reason: 可选入口不代表用户可见行为发生改变。历史区修改和待发布区新增分别验证，现有提示不能证明本次已完整覆盖。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 每份日志保留一个待发布范围 Reason: 一级或二级显式标题必须唯一，遇到同级或更高标题结束，最多返回四处。中英文、重复、同名和纯测试反例通过。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 按变更范围、章节归属和交付展示分工 Reason: 核心层确认源码和变更行，领域层按组件及章节边界选择位置，适配层展示可选入口，不改维护清单的优先级。
-- **DEP-07** [evidence matches] (2027-01-01, agent): 待发布区复用文档索引与现有导入关系 Reason: 只访问标题、文档行数、变更位置和生产入口直接导入的目标，没有新增文件读取或仓库依赖。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 分开记录声明起点、未匹配行和手册编辑行 Reason: 部分修订只保留缺少的原句行号，措辞不同仍需复核，不能由字面差异推断错误。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 用文件和声明行区分同名变更 Reason: 同一属性的三处变化独立定位，同名多声明无法消歧时跳过，示例和超限反例通过。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 按文件变更、语句定位和展示划分职责 Reason: 核心层关联注释与正文，领域层保留待比较的行号，输出层按已有候选提示呈现。
+- **DEP-07** [evidence matches] (2027-01-01, agent): 复用已有声明与正文读取入口 Reason: 没有新增依赖。声明检查共享四文件限额。p-map 实测额外读取声明和手册共 40224 字节。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 缓存仅增加有界的不可变旧声明位置 Reason: 保留单项替换策略，不存储源码、文档正文或语法树。超额或核验失败时不发布快照。并发调用仍可能降低命中率。

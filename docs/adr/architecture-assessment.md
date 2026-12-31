@@ -93,9 +93,9 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-01** [evidence matches] (2026-12-31, agent): 链接仅触发各手册复核 Reason: 仅将解析成功的源码链接与相邻示例加入维护清单，未新增依赖边或运行代码。
-- **CMP-01** [evidence matches] (2026-12-31, agent): 共享示例和终端输出范围识别 Reason: 链接与符号命中均复用已有的围栏解析、页摘要核对和读取预算，不新增扫描器。
-- **CLS-03** [evidence matches] (2026-12-31, agent): 按文档资源和复核动作命名接口 Reason: resource_identity 和 review_removed_references 只表示资源身份与复核动作。Git 命令仅通过现有版本控制端口调用。
-- **DEP-07** [evidence matches] (2026-12-31, agent): 沿用解析事实和坐标 Reason: 领域层只比较资源身份，旧版解析通过现有端口完成。
+- **CLS-03** [evidence matches] (2026-12-31, agent): 保持内部运行环境接口通用 Reason: Node.js 和 Python 是输入数据，具体格式识别限定在清单和语义提取模块。
+- **CLS-01** [evidence matches] (2026-12-31, agent): 按环境和旧下限匹配同一项目 Reason: 复合范围单列核验缺口，无法直接推导整主版本，不改写支持周期和历史记录。
+- **CMP-01** [evidence matches] (2026-12-31, agent): 共享一次项目清单对照 Reason: 模块格式和运行环境从同一清单读取。联合变更实测 manifest_pair 一次，两项证据均可见。
+- **DEP-07** [evidence matches] (2026-12-31, agent): 运行环境约束复用现有文档事实和清单读取端口 Reason: 文档插件提取环境、项目和最低版本，核心只核对清单前后差异，领域清单沿用 runtime。
 - **CLS-04** [evidence matches] (2026-12-31, agent): 沿用单份摘要缓存 Reason: 仅缓存至多 16 个消失的字面量键名，旧对象或工作树内容变化均失效，未缓存环境值或语法树。
 - **CMP-06** [evidence matches] (2026-12-31, agent): 保留打包副本和局部操作标签 Reason: 规则文档和包内资源比对一致，MCP 多处重复的输入标签属于各自操作。新增范围说明与协议和用户手册一致。

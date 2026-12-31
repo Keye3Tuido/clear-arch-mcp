@@ -101,16 +101,34 @@ def _entry(obj):
     return exports
 
 
-def module_change(root, base, limits):
-    """A removed require condition warrants review, even if runtime interop still works."""
+def _node_range(package):
+    engines = package.get("engines")
+    return engines.get("node") if isinstance(engines, dict) else None
+
+
+def _node_floor(value):
+    match = re.fullmatch(r">=\s*([1-9][0-9]{0,2})(?:\.0(?:\.0)?)?", value.strip()) if isinstance(value, str) else None
+    return match[1] if match else None
+
+
+def package_changes(root, base, limits, floors):
+    """Read one manifest pair for both runtime requirements and module entry changes."""
     pair = manifest_pair(root, base, "package.json", _package, limits)
     if not pair:
         return None
     old, new = pair
     name = new.get("name")
     if (not isinstance(name, str) or name != old.get("name")
-            or not re.fullmatch(r"(?:@[a-z0-9][a-z0-9._-]{0,63}/)?[a-z0-9][a-z0-9._-]{0,127}", name)
-            or old.get("type", "commonjs") != "commonjs" or new.get("type") != "module"):
+            or not re.fullmatch(r"(?:@[a-z0-9][a-z0-9._-]{0,63}/)?[a-z0-9][a-z0-9._-]{0,127}", name)):
+        return None
+    prior, current = _node_range(old), _node_range(new)
+    if prior != current:
+        before, after = _node_floor(prior), _node_floor(current)
+        if not before or not after:
+            limits.add("manifest_node_range")
+        elif before != after:
+            floors["Node.js", before] = name
+    if old.get("type", "commonjs") != "commonjs" or new.get("type") != "module":
         return None
     before, after = _entry(old), _entry(new)
     if not isinstance(before, dict) or not before.get("require"):
@@ -137,7 +155,7 @@ def changes(root, base, limits, extras):
     floors = {}
     before, after = (_FLOOR.fullmatch(str(p.get("requires-python", ""))) for p in (old, new))
     if before and after and before[1] != after[1]:
-        floors[before[1]] = name.casefold()
+        floors["Python", before[1]] = name.casefold()
     if not tomllib:
         limits.add("manifest_dependencies_unavailable")
         return floors, set()

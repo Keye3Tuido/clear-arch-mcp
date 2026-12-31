@@ -90,6 +90,8 @@ INSTRUCTIONS = (
     "When additional_base_lines is present, inspect the full diff. Restore accidental losses without adding provenance links. "
     "For review_option_list compare missing_keys with peer_lines and check related figures, examples "
     "and the active theme before editing. Preserve links and attachments. "
+    "For runtime check the current manifest and all translations. For manifest_node_range inspect the full "
+    "engines.node range before revising compatibility statements. "
     "For linked_example verify every manual linked to the changed source, including translated output. "
     "Use example_context to inspect nearby links, examples and output. Verify which behavior they illustrate. "
     "If matches are absent or historical, try the existing operation alone. "

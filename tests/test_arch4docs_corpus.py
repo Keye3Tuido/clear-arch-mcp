@@ -791,6 +791,26 @@ class CommanderHistory(Documents):
         return subprocess.check_output(["git", "-C", os.environ["ARCH4DOCS_COMMANDER"],
                                         "-c", "core.autocrlf=false", *args])
 
+    def test_node_floor_in_both_manuals_preserves_compatibility_notes(self):
+        revision = "a0ca1bd4722b8459c7d6bab426c283c63c39bb68"
+        expected = {"Readme.md": 1139, "Readme_zh-CN.md": 1062}
+        for name in (*expected, "package.json"):
+            self.write(name, self.git("show", revision + "^:" + name))
+        self.commit()
+        self.write("package.json", self.git("show", revision + ":package.json"))
+        for report in (service.context(self.root), self.check(scope="changed")):
+            rows = report["architecture"]["documents"]["maintenance"]["items"]
+            self.assertCountEqual([(r["file"], r["line"]) for r in rows if r.get("match") == "runtime"],
+                                  list(expected.items()))
+        for name, line in expected.items():
+            page = self.root / name
+            lines = page.read_bytes().splitlines(keepends=True)
+            lines[line - 1] = lines[line - 1].replace(b"v16", b"v18")
+            page.write_bytes(b"".join(lines))
+            self.assertEqual(page.read_bytes(), self.git("show", revision + ":" + name))
+        work = service.context(self.root)["architecture"]["documents"].get("maintenance", {})
+        self.assertFalse(any(r.get("match") == "runtime" for r in work.get("items", ())))
+
     def test_script_link_follows_all_manuals_and_transcripts(self):
         for rev, count in (("86a2bae59114d723fc36bb2bbf44b922a5f586be", 2),
                            ("2c51b5ad31652375c9732450c79eff3a2c1a8aea", 2),

@@ -22,6 +22,32 @@ _RUNTIME = re.compile(
     r"(?P<version>\d{1,2}\.\d{1,3})(?:\+|[ \t]*或以上)(?:[ \t]*版本)?[。.]?", re.I)
 
 
+_NODE_ENGINE = r"Node(?:\.js)?"
+_NODE_PROJECT = r"(?P<project>(?:@[\w.-]{1,64}/)?[\w.-]{1,128})"
+_NODE_VERSION = r"v?(?P<version>[1-9][0-9]{0,2})"
+_NODE_DIRECT = r"(?:" + _NODE_PROJECT + r"\s+)?(?:(?:requires?|needs?)\s+|(?:需要|要求)\s*)" + _NODE_ENGINE + r"\s+"
+_NODE_REQUIREMENTS = (
+    re.compile(_NODE_DIRECT + r"(?:>=|at least|至少)\s*" + _NODE_VERSION + r"[。.]?", re.I),
+    re.compile(_NODE_DIRECT + _NODE_VERSION + r"(?:\+|\s*(?:或以上版本|or later))[。.]?", re.I),
+    re.compile(r"(?:The )?current version of " + _NODE_PROJECT
+               + r" is (?:fully )?supported on (?:Long Term Support|LTS) versions of " + _NODE_ENGINE
+               + r", and requires at least (?:" + _NODE_ENGINE + r" )?" + _NODE_VERSION + r"\.?", re.I),
+    re.compile(r"当前版本的\s*" + _NODE_PROJECT + r"\s*在\s*LTS\s*版本的\s*Node\.js\s*上(?:完全)?支持。"
+               r"(?:并且)?至少需要\s*" + _NODE_VERSION + r"。?", re.I),
+)
+
+
+def _node_requirement(body):
+    if len(body) > 512 or "node" not in body.lower():
+        return None
+    first, _, note = body.partition("\n")
+    if note and not re.fullmatch(r"\([^()\n]*\)|（[^（）\n]*）", note):
+        return None
+    for pattern in _NODE_REQUIREMENTS:
+        if match := pattern.fullmatch(first):
+            return [match["version"], (match["project"] or "").casefold()]
+
+
 def _prose(body, kind, detail):
     if kind == "mixed" or (kind in {"quote", "step", "warning"} and detail is not None):
         return detail
@@ -153,9 +179,12 @@ def _facts(path, digest, content):
         if dependency_list and kind == "item" and (package := re.match(
                 r" {0,3}[-*+]\s+\x60([a-zA-Z0-9][a-zA-Z0-9._-]{0,63})\x60(?=\s|$|[:：])", body)):
             unit["package"] = re.sub(r"[-_.]+", "-", package[1].lower())
-        if (kind == "paragraph" and history_level is None and (not scopes or not scopes[-1][0])
-                and (runtime := _RUNTIME.fullmatch(body))):
-            unit["runtime"] = [runtime["version"], (runtime["project"] or "").casefold()]
+        if kind == "paragraph" and history_level is None and (not scopes or not scopes[-1][0]):
+            if runtime := _RUNTIME.fullmatch(body):
+                unit["runtime"] = [runtime["version"], (runtime["project"] or "").casefold()]
+            elif node := _node_requirement(body):
+                unit["runtime"] = node
+                unit["runtime_name"] = "Node.js"
         if kind == "heading" and (history_level is not None or example):
             unit["section_role"] = "history" if history_level is not None else "example"
         unit["section"] = stack[-1][1] if stack else ""

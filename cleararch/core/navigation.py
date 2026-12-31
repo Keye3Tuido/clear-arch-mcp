@@ -374,9 +374,11 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             yield name, line, d["package"], "removed_dependency"
         if runtime and f["kind"] == "doc.unit" and "runtime" in d and not _private(Path(name)):
             floor, project = d["runtime"]
-            if floor in runtime and (project == runtime[floor] or not project and (
+            engine = d.get("runtime_name", "Python")
+            owner = runtime.get((engine, floor))
+            if owner and not doc_plan.is_archive(name) and (project == owner or not project and (
                     "/" not in name or name.startswith(("docs/", "doc/")))):
-                yield name, line, "Python " + floor + "+", "runtime"
+                yield name, line, f"{engine} {floor}+", "runtime"
         if f["kind"] == "doc.unit" and (subject := d.get("option_subject")):
             if (subject in hints or subject in predicates) and not _private(Path(name)):
                 yield name, line, subject if subject in hints else "is_" + subject, "option_behavior"

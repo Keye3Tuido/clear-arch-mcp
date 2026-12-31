@@ -1221,6 +1221,37 @@ class OrdinaryMaintenance(Knowledge):
         historical = self.check(scope="changed", base="HEAD~1")["architecture"]["documents"]
         self.assertEqual(historical["maintenance"]["items"], [row])
 
+    def test_node_floor_uses_project_and_runtime_with_no_guess_for_ranges(self):
+        old = '{"name":"@team/demo","engines":{"node":">= 16.0.0"}}'
+        self.write("package.json", old)
+        self.write("pyproject.toml", '[project]\nname="demo"\nrequires-python=">=3.9"\n')
+        self.write("README.md", "@team/demo requires Node.js 16+.\n\nRequires Node >=16.\n\n"
+                                "Other requires Node.js 16+.\n\nRequires Node.js 16.1+.\n\n"
+                                "Requires Node.js 160+.\n\nRequires Node.js 16+ if enabled.\n\n"
+                                "Demo requires Python 3.9+.\n\n# History\n\nRequires Node.js 16+.\n")
+        self.write("docs/说明.md", "需要 Node.js 16 或以上版本。\n\n# 示例\n\n需要 Node.js 16+。\n")
+        for filename in ("tools/README.md", "secrets.md", "CHANGELOG.md"):
+            self.write(filename, "Requires Node.js 16+.\n")
+        self.commit()
+        new = old.replace("16.0.0", "18")
+        for irrelevant in (new.replace("demo", "other"), old.replace("16.0.0", "16")):
+            self.write("package.json", irrelevant)
+            self.assertNotIn("maintenance", self.view())
+        for value in ("^16 || >=18", ">=18.1.0", ">=18 <22", ">=018"):
+            self.write("package.json", old.replace(">= 16.0.0", value))
+            report = self.view()
+            self.assertIn("manifest_node_range", report["discovery_limits"])
+            self.assertNotIn("maintenance", report)
+        self.write("package.json", new)
+        self.write("pyproject.toml", '[project]\nname="demo"\nrequires-python=">=3.10"\n')
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            rows = docs["maintenance"]["items"]
+            self.assertCountEqual([(r["file"], r["line"], r["edited_name"]) for r in rows],
+                                  [("README.md", 1, "Node.js 16+"), ("README.md", 3, "Node.js 16+"),
+                                   ("README.md", 13, "Python 3.9+"), ("docs/说明.md", 1, "Node.js 16+")])
+        self.assertNotIn("maintenance", self.view("tools/README.md"))
+        self.assertFalse(self.graph()[0].deps)
+
     def test_runtime_change_only_reviews_current_project_requirements(self):
         manifest = '[project]\nname = "demo"\nrequires-python = ">=3.9"\n'
         self.write("pyproject.toml", manifest)

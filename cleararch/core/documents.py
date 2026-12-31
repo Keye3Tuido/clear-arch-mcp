@@ -288,7 +288,7 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         extras = {}
         metadata = (project_metadata.changes(root, doc_base, limits, extras)
                     if ordinary and "pyproject.toml" in dirty else ({}, set()))
-        module = (project_metadata.module_change(root, doc_base, limits)
+        module = (project_metadata.package_changes(root, doc_base, limits, metadata[0])
                   if ordinary and "package.json" in dirty else None)
         growth = additions.compare(root, doc_base, candidates, limits)
         evidence = navigation.option_evidence(root, facts, hints, returns, limits, paths_changed, metadata, growth,

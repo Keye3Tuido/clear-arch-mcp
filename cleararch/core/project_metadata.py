@@ -1,4 +1,5 @@
 """Bounded evidence from tracked project declarations. Never run packaging code."""
+import json
 from pathlib import Path
 import re
 
@@ -57,29 +58,79 @@ def _extras(old, new, name):
     return {f"{name}[{k}]": k not in before for k in after}
 
 
-def changes(root, base, limits, extras):
-    """Compare public requirements and collect optional group names without storing their values."""
-    empty = {}, set()
+def _pair(root, base, path, parse, limits):
     if not base or base.startswith("-"):
-        return empty
+        return None
     try:
         run = ports.vcs().run
-        entry = run(root, "ls-tree", "-lz", base, "--", _FILE)
+        entry = run(root, "ls-tree", "-lz", base, "--", path)
         if not entry:
-            return empty
+            return None
         mode, kind, oid, size = entry.partition("\t")[0].split()
         if kind != "blob" or mode == "120000" or int(size) > _LIMIT:
             limits.add("manifest_unverified")
-            return empty
-        raw = ports.storage().source(root, Path(_FILE), _LIMIT)
+            return None
+        raw = ports.storage().source(root, Path(path), _LIMIT)
         if not raw:
             limits.add("manifest_unverified")
-            return empty
-        old = _project(run(root, "cat-file", "blob", oid))
-        new = _project(raw.decode("utf-8-sig"))
+            return None
+        return parse(run(root, "cat-file", "blob", oid)), parse(raw.decode("utf-8-sig"))
     except (ports.VcsError, OSError, ValueError, RecursionError):
         limits.add("manifest_unverified")
+        return None
+
+
+def _unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate manifest key")
+    return obj
+
+
+def _package(text):
+    obj = json.loads(text, object_pairs_hook=_unique)
+    if not isinstance(obj, dict):
+        raise ValueError("expected package object")
+    return obj
+
+
+def _entry(obj):
+    exports = obj.get("exports")
+    if isinstance(exports, dict):
+        return exports.get(".", exports)
+    return exports
+
+
+def module_change(root, base, limits):
+    """A removed require condition warrants review, even if runtime interop still works."""
+    pair = _pair(root, base, "package.json", _package, limits)
+    if not pair:
+        return None
+    old, new = pair
+    name = new.get("name")
+    if (not isinstance(name, str) or name != old.get("name")
+            or not re.fullmatch(r"(?:@[a-z0-9][a-z0-9._-]{0,63}/)?[a-z0-9][a-z0-9._-]{0,127}", name)
+            or old.get("type", "commonjs") != "commonjs" or new.get("type") != "module"):
+        return None
+    before, after = _entry(old), _entry(new)
+    if not isinstance(before, dict) or not before.get("require"):
+        return None
+    if isinstance(after, dict):
+        if after.keys() - {"types", "import", "default"}:
+            return None
+        after = after.get("default")
+    if isinstance(after, str) and after.startswith("./") and after.endswith((".js", ".mjs")):
+        return name
+    return None
+
+
+def changes(root, base, limits, extras):
+    """Compare public requirements and collect optional group names without storing their values."""
+    empty = {}, set()
+    pair = _pair(root, base, _FILE, _project, limits)
+    if not pair:
         return empty
+    old, new = pair
     name = new.get("name")
     if not isinstance(name, str) or not _NAME.fullmatch(name) or name != old.get("name"):
         return empty

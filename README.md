@@ -165,4 +165,4 @@ python -m unittest discover -s tests -t .
 | [Evidoc 6cf98b9](https://github.com/handong66/Evidoc/blob/6cf98b9899f02f0a83631d0cd4cfade2b2eade33/packages/core/src/detectors.ts) | 用仓库事实核对文档中的路径。源码改动后，按完整路径定位引用它的说明。 | [MIT](https://github.com/handong66/Evidoc/blob/6cf98b9899f02f0a83631d0cd4cfade2b2eade33/LICENSE) |
 | [Driftlock 7b26589](https://github.com/KairosSignal/driftlock-agent-docs/blob/7b26589164e0cdc487f9208e5cf47da9da6a63c3/driftlock_next/impact.py) | 区分影响证据与检查覆盖范围。示例扫描达到上限时，明确提示还有内容未经核验。 | [MIT](https://github.com/KairosSignal/driftlock-agent-docs/blob/7b26589164e0cdc487f9208e5cf47da9da6a63c3/LICENSE) |
 
-[历史回放和语料测试](tests/test_arch4docs_corpus.py) 从本地 Git 仓库读取 HTTPX、MkDocs 和《ECMAScript 6 入门》的指定版本。测试所用的完整文档和附件不随 ClearArch 分发。
+[历史回放和语料测试](tests/test_arch4docs_corpus.py) 从本地 Git 仓库读取 HTTPX、MkDocs、《ECMAScript 6 入门》和 [Commander.js](https://github.com/tj/commander.js/tree/6d7d1143f1a681dae2116f216cf255212a6208f8)（[MIT](https://github.com/tj/commander.js/blob/6d7d1143f1a681dae2116f216cf255212a6208f8/LICENSE)）的指定版本。测试所用的完整文档和附件不随 ClearArch 分发。

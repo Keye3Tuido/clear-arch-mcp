@@ -305,7 +305,13 @@ def return_change(before, after, returns):
         returns[name] = old[4] if name not in returns else None
 
 
-def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth, extras):
+_REQUIRE = re.compile(
+    r"""^\s*(?:const|let|var)\s+(?:[a-zA-Z_$][\w$]*|\{[^{};]{1,256}\})\s*=\s*"""
+    r"""require\(\s*(['"])([^'"]{1,193})\1\s*\)\s*;?\s*(?://.*)?$"""
+)
+
+
+def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth, extras, module):
     """Search only public, hash-verified examples. No examples are executed or cached."""
     neighbors, groups, configs, changes = growth
     prose, ignored = set(), set()
@@ -321,7 +327,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             evidence, eligible = config_growth.locations(facts, public, configs)
             yield from evidence
     runtime, removed = metadata
-    if not hints and not paths and not runtime and not removed and not eligible and not prose:
+    if not hints and not paths and not runtime and not removed and not eligible and not prose and not module:
         return
     files_by_name = {}
     examples = defaultdict(list)
@@ -344,7 +350,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             if (subject in hints or subject in predicates) and not _private(Path(name)):
                 yield name, line, subject if subject in hints else "is_" + subject, "option_behavior"
         if f["kind"] == "doc.file":
-            if (patterns or eligible or name in prose) and not _private(Path(name)):
+            if (patterns or module or eligible or name in prose) and not _private(Path(name)):
                 files_by_name[name] = d["hash"]
         elif f["kind"] == "doc.unit" and d["type"] == "paragraph":
             if returns:
@@ -353,7 +359,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                 paragraphs[name].append((line, d["end"]))
         elif f["kind"] == "doc.unit" and d["type"] == "literal":
             parent = eligible.get((name, d["section"]))
-            if patterns or parent:
+            if patterns or module or parent:
                 prior = last_paragraph[1] if last_paragraph and last_paragraph[0] == name else 0
                 examples[name].append((line, d["end"], prior, parent))
         elif f["kind"] == "doc.unit" and d["type"] == "heading":
@@ -408,6 +414,8 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                 if "(" not in statement and _RETURN_VALUE.findall(statement) == [old]:
                     yield name, prior, call[1], "return_value"
             for at in range(start, end):
+                if module and (m := _REQUIRE.fullmatch(lines[at])) and m[2] == module:
+                    yield name, at + 1, module, "module_format"
                 for term, role in _example_matches(lines[at], hints, patterns):
                     yield name, at + 1, term, role
 

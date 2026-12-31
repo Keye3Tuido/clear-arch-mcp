@@ -633,6 +633,39 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_changed_module_entry_requires_same_package_and_removed_condition(self):
+        old = '{"name":"@demo/pkg","exports":{".":{"require":"./main.cjs","import":"./main.mjs"}}}'
+        new = '{"name":"@demo/pkg","type":"module","exports":{".":{"default":"./main.js"}}}'
+        example = 'const { run } = require("@demo/pkg");\n'
+        self.write("package.json", old)
+        self.write("guide.md", example + "\n```js\n" + example + example.replace("pkg", "pkg/sub")
+                   + "// " + example + "```\n")
+        self.write("secrets.md", "```js\n" + example + "```\n")
+        self.commit()
+        for unrelated in (new.replace("pkg", "other"), new.replace("default", "require"),
+                          new.replace("main.js", "main.cjs"), new.replace("module", "commonjs")):
+            self.write("package.json", unrelated)
+            self.assertFalse(self.view().get("maintenance"))
+        self.write("package.json", new.replace('"type"', '"type":"commonjs","type"'))
+        self.assertIn("manifest_unverified", self.view()["discovery_limits"])
+        self.write("package.json", new)
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            row, = docs["maintenance"]["items"]
+            self.assertEqual((row["file"], row["line"], row["match"]), ("guide.md", 4, "module_format"))
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_history_evidence_remains_pageable_after_current_manual(self):
+        self.write("api.py", "def run(timeout: int = 2): pass\n")
+        self.write("CHANGELOG.md", "```python\n" + "run(timeout=2)\n" * 14 + "```\n")
+        self.write("manual.md", "```python\nrun(timeout=2)\n```\n")
+        self.commit()
+        self.write("api.py", "def run(timeout: int = 3): pass\n")
+        work = self.view()["maintenance"]
+        self.assertEqual((work["priority_total"], work["total"]), (1, 15))
+        self.assertEqual(work["items"][0]["file"], "manual.md")
+        rows = work["items"] + self.view(offset=12)["maintenance"]["items"]
+        self.assertEqual({r["line"] for r in rows if r["file"] == "CHANGELOG.md"}, set(range(2, 16)))
+
     def test_withdrawn_sentence_requires_a_public_docstring_and_current_prose(self):
         sentence = "Use `Parcel` only when `Route` has an assigned destination."
         other = "Use `Track` only when `Route` has an assigned destination."

@@ -124,6 +124,8 @@ def _architecture(data: dict) -> list[str]:
                     marker = " [touches edit]" if row.get("touches_edit") else ""
                     if row["action"] == "review_addition":
                         marker += f" [possible section for {row['edited_name']} via {row['match']}, verify before adding]"
+                    elif row.get("match") == "module_format":
+                        marker += f" [changed module entry: {row['edited_name']}, check CommonJS compatibility]"
                     elif row.get("match") == "removed_dependency":
                         marker += f" [removed direct dependency: {row['edited_name']}, review nested entries]"
                     elif row.get("match") == "runtime":

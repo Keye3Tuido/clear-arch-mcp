@@ -22,7 +22,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | DEP-10 | auto | pass | no framework base classes or annotations inside |
 | DEP-11 | semantic | review | 0 type or platform switches found in inner layers |
 | CMP-01 | semantic | review | 22 files with many types or methods in scope |
-| CMP-02 | measure | warn | 93 of 118 frequently co-changing file pairs cross component boundaries (7 direct, 15 indirect, 71... |
+| CMP-02 | measure | warn | 93 of 119 frequently co-changing file pairs cross component boundaries (7 direct, 14 indirect, 72... |
 | CMP-03 | measure | info | no interface has 8 or more methods |
 | CMP-04 | measure | info | release metadata: CHANGELOG.md, pyproject.toml |
 | CMP-05 | measure | info | 13 components; changes often span components: consider grouping by change (CCP) |
@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 3 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 4 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -67,7 +67,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 - **DEP-03** `{"inner_abstractions":28,"inner_abstractions_implemented_outside":0,"outward_dependencies":0}`
 - **DEP-06** `{"cross_component_dependencies_from_inner_layers":26,"on_concrete_only":0}`
-- **CMP-02** `{"co_changing_pairs":118,"cross_pairs_with_direct_dependency":7,"cross_pairs_with_indirect_dependency":15,"cross_pairs_without_path":71,"pairs_across_components":93,"pairs_within_components":25,"window_days":90}`
+- **CMP-02** `{"co_changing_pairs":119,"cross_pairs_with_direct_dependency":7,"cross_pairs_with_indirect_dependency":14,"cross_pairs_without_path":72,"pairs_across_components":93,"pairs_within_components":26,"window_days":90}`
 - **CMP-03** `{"interfaces":30,"max_methods":7,"wide_interfaces":0}`
 - **CMP-04** `{"change_log":true,"found":["CHANGELOG.md","pyproject.toml"],"version_file":true}`
 - **CMP-05** See full assessment for detailed metrics.
@@ -93,11 +93,11 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
+- **CLS-03** [evidence matches] (2026-12-31, agent): 维持语言无关的候选协议 Reason: 既有 checks 和 extract 是插件约定。模块切换通过已有 match 字段提供依据，不向内层接口添加 JavaScript 解析器。
+- **CLS-01** [evidence matches] (2026-12-31, agent): 优先提供当前手册的用法 Reason: 保留历史记录候选并后移，不降低断链和语义关系的处理优先级。模块变更只提示核实兼容性。
+- **CMP-01** [evidence matches] (2026-12-31, agent): 共享受限的清单读取逻辑 Reason: Python 和 JavaScript 清单共用 Git 对象核验与单文件上限，格式与字段比较分别实现。
+- **DEP-07** [evidence matches] (2026-12-31, agent): 仅传递核对后的公开包名 Reason: 清单解析保留在 project_metadata，文档定位接收可选名称。没有向领域层引入 JSON 对象或项目实体。
 - **CLS-04** [evidence matches] (2026-12-31, agent): 限制单份快照的句子摘要 Reason: 沿用按 Git 对象和工作树摘要校验的单份不可变结果，每次最多保留 16 条摘要及名称，手册位置重新计算。
-- **CLS-01** [evidence matches] (2026-12-31, agent): 保留已有接口检查的读取优先级 Reason: 源码对照、文档定位和差异触发各自扩展，混合大批次优先检查新增公开接口，未覆盖部分显式提示。
-- **CMP-01** [evidence matches] (2026-12-31, agent): 隔离完整句子识别 Reason: withdrawn 负责公开说明的句子摘要和页面筛选。源码及文档读取继续共用原有预算和摘要校验。
-- **DEP-07** [evidence matches] (2026-12-31, agent): 复用现有候选输出 Reason: 本次在内部比较散列与公开声明名，沿用 possible_use 和既有事实字典，不从实体层暴露 AST 或添加跨层实体参数。
-- **CLS-03** [evidence matches] (2026-12-31, agent): 沿用公开协议字段 Reason: checks、extract 来自现有插件协议，新增的配置线索属于文档复核行为，没有向内层接口暴露解析器类型。
 - **CMP-06** [evidence matches] (2026-12-31, agent): 保留安装包与仓库各自的规则文本 Reason: 规则同时供离线安装和源码阅读使用，文档适配器使用指南统一在 arch4docs.md。
 - **TST-02** [historical] (2026-12-31, agent): 保留纯函数与项目测试两层验证。 Reason: 集合运算直接调用比较函数，ExemptionScope 使用隔离项目核对原文坐标及增量失效。
 - **BND-02** [historical] (2026-12-31, agent): 输出层只格式化结果。 Reason: 输出仅展示作用域状态、总数和行号，数值判断留在领域层。

@@ -12,6 +12,11 @@ _BROKEN = {"missing-file", "missing-anchor", "missing-definition", "unverified-a
            "ambiguous-anchor", "ambiguous"}
 
 
+def _archive(name):
+    stem = posixpath.splitext(posixpath.basename(name))[0].casefold().replace("_", "-")
+    return stem in {"history", "changelog", "changes", "release-notes", "更新日志", "变更记录"}
+
+
 def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edited=(), mentions=(),
                 evidence=(), resources=()):
     """Direct evidence for an ordinary change. Never promote spelling matches to edges."""
@@ -20,8 +25,8 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
     if not focus and not terms:
         return None
     buckets = {k: [] for k in ("repair_reference", "recheck_relation", "resolve_conflict", "disambiguate",
-                               "direct", "review_resource", "review_addition", "related_name", "heading", "option", "constraint",
-                               "compare", "sync", "possible_use", "review_proposition", "other_mentions")}
+                               "module_format", "direct", "review_resource", "review_addition", "related_name", "heading", "option", "constraint",
+                               "compare", "sync", "possible_use", "review_proposition", "other_mentions", "archive")}
     priority = 0
     seen = set()
     for f in facts:
@@ -67,10 +72,13 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
         seen.add(identity)
         direct = (name, line) in edited or (target, data.get("target_line")) in edited
         urgent = action in {"repair_reference", "recheck_relation", "resolve_conflict", "disambiguate"}
-        priority += urgent or direct or changed_name or action == "review_resource"
+        archived = action == "possible_use" and not terms and name not in focus and _archive(name)
+        priority += not archived and (urgent or direct or changed_name or action == "review_resource")
         bucket = buckets[action]
         if not urgent and (direct or changed_name):
             bucket = buckets["direct" if direct else "related_name"]
+        if archived:
+            bucket = buckets["archive"]
         if len(bucket) < offset + _PAGE:
             row = {"file": name, "line": line, "action": action}
             if direct:
@@ -112,7 +120,11 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
             if (name, option) in inline_seen:
                 group = "other_mentions"
             inline_seen.add((name, option))
-        priority += group != "other_mentions"
+        if origin == "module_format":
+            group = origin
+        if not addition and name not in focus and _archive(name):
+            group = "archive"
+        priority += group not in ("other_mentions", "archive")
         bucket = buckets[group]
         if len(bucket) < offset + _PAGE:
             bucket.append({"file": name, "line": line, "action": action,
@@ -120,7 +132,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
     if seen:
         rows = [r for group in buckets.values() for r in group]
         result = {"total": len(seen), "items": rows[offset:offset + _PAGE]}
-        if priority and any(buckets[k] for k in ("direct", "review_resource", "review_addition", "related_name", "heading", "option")):
+        if priority and any(buckets[k] for k in ("module_format", "direct", "review_resource", "review_addition", "related_name", "heading", "option")):
             result["priority_total"] = priority
             result["offset"] = offset
         return result

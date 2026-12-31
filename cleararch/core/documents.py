@@ -256,8 +256,11 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         extras = {}
         metadata = (project_metadata.changes(root, doc_base, limits, extras)
                     if ordinary and "pyproject.toml" in dirty else ({}, set()))
+        module = (project_metadata.module_change(root, doc_base, limits)
+                  if ordinary and "package.json" in dirty else None)
         growth = additions.compare(root, doc_base, candidates, limits)
-        evidence = navigation.option_evidence(root, facts, hints, returns, limits, paths_changed, metadata, growth, extras)
+        evidence = navigation.option_evidence(root, facts, hints, returns, limits, paths_changed, metadata, growth,
+                                              extras, module)
         mentions = navigation.edited_mentions(facts, edited) if edited else set()
         leads = navigation.proposition_leads(facts, scope, edited) if ordinary else ()
         if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file, leads=leads,

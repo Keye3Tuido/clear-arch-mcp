@@ -509,3 +509,94 @@ class HistoricalChanges(Documents):
         self.assertEqual(path.read_bytes(), expected)
         work = service.context(self.root)["architecture"]["documents"].get("maintenance", {})
         self.assertFalse(any(r.get("match") == "origin" for r in work.get("items", ())))
+
+
+@unittest.skipUnless(os.getenv("ARCH4DOCS_COMMANDER"), "requires local Commander.js history")
+class CommanderHistory(Documents):
+    # First six joint lib/*.js and Readme.md changes with at most 32 manual
+    # lines added plus removed, starting from 6d7d114. Keep misses in the panel.
+    revisions = (
+        "f4bd4700021c7f0258834c803f354f06241518be",
+        "63eed4aa05435575d515311bb5efaf6d88b6be84",
+        "c324ea3d70e00d8cff6d14edde4366af1ed3b7c3",
+        "f6302de32c773e9f0d3bb71e257d308885af3603",
+        "8263b7f098983fac7545fe7f0c61be2d90b2b53a",
+        "49423a288b6561190461bf91231a18085e60dad4",
+    )
+
+    @staticmethod
+    def git(*args):
+        return subprocess.check_output(["git", "-C", os.environ["ARCH4DOCS_COMMANDER"],
+                                        "-c", "core.autocrlf=false", *args])
+
+    def restore(self, revision, manual=False):
+        paths = ["lib", "index.js", "package.json"]
+        if manual:
+            paths.extend(n for n in self.git("ls-tree", "-r", "--name-only", revision).decode().splitlines()
+                         if n.endswith(".md"))
+        data = self.git("archive", "--format=zip", revision, "--", *paths)
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            for path in archive.namelist():
+                self.assertFalse(Path(path).is_absolute() or ".." in Path(path).parts)
+                if not path.endswith("/"):
+                    self.write(path, archive.read(path))
+
+    def test_manual_panel(self):
+        for rev in self.revisions:
+            with self.subTest(revision=rev):
+                case = CommanderHistory()
+                case.setUp()
+                self.addCleanup(case.doCleanups)
+                case.restore(rev + "^", manual=True)
+                case.commit()
+                case.restore(rev)
+                path = case.root / "Readme.md"
+                before = path.read_bytes()
+                work = service.context(case.root)["architecture"]["documents"].get("maintenance", {})
+                rows = work.get("items", [])
+                self.assertEqual(path.read_bytes(), before)
+                lines = {r["line"] for r in rows if r["file"] == "Readme.md"}
+                diff = self.git("diff", "-U0", rev + "^", rev, "--", "Readme.md").decode()
+                spans = [(int(n), int(size or 1)) for n, size in re.findall(r"^@@ -(\d+)(?:,(\d+))? ", diff, re.M)]
+                hits = sum(bool(lines.intersection(range(n, n + size))) for n, size in spans)
+                print(rev[:7], "first page", len(rows), "old hunks", hits, "/", sum(s > 0 for _, s in spans),
+                      "insertions", sum(s == 0 for _, s in spans))
+                if rev == self.revisions[0]:
+                    self.assertEqual(lines, {79, 106, 154, 161, 1060})
+                    self.assertEqual(hits, 4)
+                    case.review_imports(before, rev)
+                if rev == self.revisions[-1]:
+                    case.review_repeated_parse(before, rev)
+
+    def review_repeated_parse(self, before, rev):
+        # An agent supplied the operation and repetition constraint. Do not
+        # count this second search as a default first-page discovery.
+        terms = [["parse"], ["multiple", "again"]]
+
+        def occurrences():
+            return service.context(self.root, doc_terms=terms)["architecture"]["documents"]["occurrences"]
+
+        row, = occurrences()
+        self.assertEqual((row["file"], row["line"]), ("Readme.md", 962))
+        lines = before.splitlines(keepends=True)
+        start = row["line"] - 1
+        self.assertFalse(lines[start + 1].strip())
+        del lines[start:start + 2]
+        path = self.write(row["file"], b"".join(lines))
+        self.assertEqual(path.read_bytes(), self.git("show", rev + ":Readme.md"))
+        self.assertFalse(occurrences())
+
+    def review_imports(self, before, rev):
+        # Simulate four reviewed edits. Keep the deliberate CommonJS example.
+        lines = before.splitlines(keepends=True)
+        for n in (79, 106, 154, 1060):
+            lines[n - 1] = re.sub(rb"const (\{ \w+ \}) = require\(([^)]+)\);", rb"import \1 from \2;", lines[n - 1])
+        del lines[152]
+        updated = self.write("Readme.md", b"".join(lines)).read_bytes()
+        expected = self.git("show", rev + ":Readme.md").splitlines(keepends=True)
+        # Two unrelated copy edits are outside this import-only exercise.
+        expected[149], expected[556] = before.splitlines(True)[149], before.splitlines(True)[557]
+        self.assertEqual(updated, b"".join(expected))
+        work = service.context(self.root, ["package.json"])["architecture"]["documents"]["maintenance"]
+        self.assertEqual([r["line"] for r in work["items"] if r.get("match") == "module_format"
+                          and r["file"] == "Readme.md"], [160])

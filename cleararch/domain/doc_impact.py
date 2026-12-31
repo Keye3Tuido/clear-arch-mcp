@@ -65,6 +65,8 @@ def _incoming(facts, deps, routes):
         if not (dst := d.get("target")):
             continue
         role, status = d.get("role", "mention"), d["status"]
+        if role == "scope":
+            continue
         certain = role in ("uses", "embed") and status in ("resolved", "confirmed")
         add(src, line, dst, d.get("target_line"), role, status, certain)
         if role in {"sync", "conflict", "equivalent", "compare", "duplicate"}:

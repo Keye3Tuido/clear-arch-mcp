@@ -512,6 +512,26 @@ class Semantics(Documents):
                                                     "sync", replaces=v["relations"][0]["key"])])
         self.assertEqual([e["role"] for e in self.view()["relations"]], ["sync"])
 
+    def test_merged_scope_assignments_fail_open_and_can_be_resolved(self):
+        self.write("a.md", "# A\n\ntimeout defaults to 3\n")
+        self.write("b.md", "# B\n\ntimeout defaults to 4\n")
+        v = self.view()
+        rows = [decision(unit(v, p, 3), unit(v, p, 1), "scope", partition="service") for p in ("a.md", "b.md")]
+        for row in rows:
+            row["doc_relations"][0]["subject"] = "timeout (default)"
+        entry = service.record_decisions(self.root, rows)["recorded"]
+        self.assertFalse(self.view().get("candidates"))
+        # Simulate importing another independently issued judgement in the same journal.
+        competing = {**entry["doc_relations"][0], "key": "f" * 64, "partition": "platform"}
+        history.append(self.root / ".cleararch/decisions.jsonl", [{**entry, "doc_relations": [competing]}])
+        merged = self.view()
+        self.assertEqual([r["status"] for r in merged["relations"] if r["file"] == "a.md"], ["stale", "stale"])
+        self.assertEqual(len(merged["candidates"]), 1)
+        service.record_decisions(self.root, [{"rule": "CMP-06", "decision": "Withdraw the platform assumption.",
+                                              "reason": "Only service boundaries apply.",
+                                              "retire_doc_relations": [competing["key"]]}])
+        self.assertFalse(self.view().get("candidates"))
+
     def test_candidate_values_units_qualifiers_and_intentional_repetition(self):
         self.write("one.md", "timeout defaults to 5 ms\n\nRepeat this statement.\n")
         self.write("two.md", "timeout defaults to 5 s\n\nRepeat this statement.\n")
@@ -666,4 +686,25 @@ class Semantics(Documents):
                 self.assertEqual((await call("arch_organize", path="draft.md"))["status"], "unchanged")
                 final = await call("arch_check", scope="files", files=["draft.md"])
                 self.assertEqual(final["files_checked"], 1)
+                paths = ["north.md", "south.md"]
+                for value, path in enumerate(paths, 1):
+                    self.write(path, f"# {path}\n\n## Network\n\ntimeout defaults to {value} s\n\nquota: 3\n")
+                docs = (await call("arch_context", paths=paths))["architecture"]["documents"]
+                assignments = []
+                for path in paths:
+                    claim = next(u for u in docs["units"] if u["file"] == path and u["line"] == 5)
+                    assignments.append({"kind": "scope", "partition": "separate deployments",
+                                        "subject": "timeout (default)", "target": unit(docs, path, 1),
+                                        "source": {"file": path, "line": 5, "context": "field",
+                                                   "hash": claim["field_hash"]}})
+                review = {"rule": "CMP-06", "decision": "Each deployment has its own timeout.",
+                          "reason": "Each region sets its time limit independently of quotas and other regions.",
+                          "doc_relations": assignments}
+                self.assertTrue((await call("arch_record_decision", decisions=[review]))["written"])
+                north = self.root / paths[0]
+                north.write_bytes(north.read_bytes().replace(b"quota: 3", b"quota: 4"))
+                docs = (await call("arch_context", paths=paths))["architecture"]["documents"]
+                self.assertEqual([r["status"] for r in docs["relations"]], ["confirmed", "confirmed"])
+                self.assertEqual([r["subject"] for r in docs["candidates"]], ["quota (definition)"])
+                self.assertFalse((await call("arch_record_decision", decisions=[review]))["written"])
         asyncio.run(exercise())

@@ -4,12 +4,21 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from cleararch.domain.knowledge import KINDS, validate_relation
+from cleararch.domain.doc_comparison import ScopeIndex
+from cleararch.domain.knowledge import KINDS, partition_name, validate_relation
 
 from . import history, ports
 from .graph import Dep, Graph
 
 JOURNAL = Path(".cleararch") / "decisions.jsonl"
+
+
+def _position(src, line, dst, at, subject, role):
+    # A scope is a membership, separate from any judgement about the same
+    # two endpoints. Each claim can have at most one assignment per subject.
+    if role == "scope":
+        return src, line, "@scope", 0, subject
+    return src, line, dst, at, subject
 
 
 def changed_endpoints(root, tree, base, graph):
@@ -45,9 +54,13 @@ class Endpoints:
         self.root = root
         self.files = graph.files
         self.units = {}
+        self.fields = {}
         self.locations = {}
         self.code = {}
         self.previous = {}
+        self.scopes = {}
+        self.scope_index = None
+        self.facts = graph.facts
         self.stale = set()
         self.at = {}
         self.moved = None
@@ -59,16 +72,21 @@ class Endpoints:
                 self.units[fact["file"]] = {}
             if fact["kind"] == "doc.relation":
                 d = fact["detail"]
-                position = (fact["file"], fact["line"], d["target"], d["target_line"], d["subject"])
+                position = _position(fact["file"], fact["line"], d["target"], d["target_line"], d["subject"], d["role"])
                 self.previous[d["key"]] = position
                 self.at[position] = d["key"]
+                if d["role"] == "scope":
+                    self.scopes[d["key"]] = (d["partition"], d["target"], d["target_line"])
                 if d["status"] == "stale":
                     self.stale.add(d["key"])
             if fact["kind"] == "doc.unit":
                 name, line = fact["file"], fact["line"]
                 digest = fact["detail"]["hash"]
                 self.units.setdefault(name, {})[line] = digest
-                self.locations.setdefault((name, digest), []).append(line)
+                self.locations.setdefault((name, "section", digest), []).append(line)
+                if local := fact["detail"].get("field_hash"):
+                    self.fields[name, line] = local
+                    self.locations.setdefault((name, "field", local), []).append(line)
         self.unavailable.difference_update(self.units)
 
     def code_digest(self, name: str) -> tuple[str, int]:
@@ -85,20 +103,22 @@ class Endpoints:
         if not isinstance(point, dict):
             return None
         name, line, digest = point.get("file"), point.get("line"), point.get("hash")
+        context = point.get("context", "section")
         if (not isinstance(name, str) or name not in self.files or type(line) is not int or line < 1
-                or not isinstance(digest, str) or not digest):
+                or not isinstance(digest, str) or not digest or context not in ("section", "field")):
             return None
         if name in self.units:
-            if self.units[name].get(line) != digest:
-                matches = self.locations.get((name, digest), ())
+            actual = self.fields.get((name, line)) if context == "field" else self.units[name].get(line)
+            if actual != digest:
+                matches = self.locations.get((name, context, digest), ())
                 if not relocate or len(matches) != 1:
                     return None
                 line = matches[0]
         else:
             actual, lines = self.code_digest(name)
-            if digest != actual or line > lines:
+            if digest != actual or line > lines or context != "section":
                 return None
-        return {"file": name, "line": line, "hash": digest}
+        return {"file": name, "line": line, "hash": digest, **({"context": "field"} if context == "field" else {})}
 
     def possible_move(self, point):
         """An identical unit found under another path needs fresh authority from a reader."""
@@ -106,12 +126,19 @@ class Endpoints:
             return None
         if self.moved is None:
             self.moved = {}
-            for (name, digest), lines in self.locations.items():
-                if digest in self.moved or len(lines) != 1:
-                    self.moved[digest] = None
+            for (name, context, digest), lines in self.locations.items():
+                if (context, digest) in self.moved or len(lines) != 1:
+                    self.moved[context, digest] = None
                 else:
-                    self.moved[digest] = {"file": name, "line": lines[0], "hash": digest}
-        return self.moved.get(point["hash"])
+                    self.moved[context, digest] = {"file": name, "line": lines[0], "hash": digest}
+                    if context == "field":
+                        self.moved[context, digest]["context"] = context
+        return self.moved.get((point.get("context", "section"), point["hash"]))
+
+    def scope_label(self, src, dst, subject):
+        if self.scope_index is None:
+            self.scope_index = ScopeIndex(self.facts)
+        return self.scope_index.label(src, dst, subject)
 
     def prepare(self, request):
         if (not isinstance(request, dict) or not isinstance(request.get("kind"), str)
@@ -125,7 +152,11 @@ class Endpoints:
             raise ValueError("stale or unavailable document evidence; refresh arch_context and review again")
         if src == dst or not ({src["file"], dst["file"]} & self.units.keys()):
             raise ValueError("a relation needs two distinct endpoints including at least one document unit")
-        position = (src["file"], src["line"], dst["file"], dst["line"], subject.strip())
+        subject = subject.strip()
+        partition = partition_name(request)
+        if partition and not self.scope_label(src, dst, subject):
+            raise ValueError("a scope needs a unique value for this subject and a named heading as target")
+        position = _position(src["file"], src["line"], dst["file"], dst["line"], subject, request["kind"])
         existing = self.at.get(position)
         key = request.get("replaces") or existing
         if key:
@@ -133,10 +164,14 @@ class Endpoints:
                 raise ValueError("replaces must name a previous relation about the same subject")
             if existing and existing != key:
                 raise ValueError("the new endpoints already have a judgement for this subject")
+            if bool(partition) != (key in self.scopes):
+                raise ValueError("a scope cannot replace another kind of relation")
+            if partition and not request.get("replaces") and self.scopes[key] != (partition, dst["file"], dst["line"]):
+                raise ValueError("provide replaces with the previous key to change a scope")
         else:
             key = hashlib.sha256(repr((position, src["hash"], dst["hash"])).encode()).hexdigest()
-        return {"source": src, "target": dst, "kind": request["kind"], "subject": subject.strip(),
-                "key": key}
+        return {"source": src, "target": dst, "kind": request["kind"], "subject": subject,
+                "key": key, **({"partition": partition} if partition else {})}
 
     def bind(self, entries, requests):
         """Validate the complete batch against one snapshot before appending any entry."""
@@ -145,12 +180,12 @@ class Endpoints:
             current = [self.prepare(r) for r in new]
             for r in current:
                 src, dst = r["source"], r["target"]
-                position = src["file"], src["line"], dst["file"], dst["line"], r["subject"]
+                position = _position(src["file"], src["line"], dst["file"], dst["line"], r["subject"], r["kind"])
                 if position in positions:
                     raise ValueError("give one conclusion per document relation in a batch")
                 positions.add(position)
-            if any(not isinstance(key, str) or key not in self.stale for key in retired):
-                raise ValueError("only a known stale document relation can be retired")
+            if any(not isinstance(key, str) or key not in self.stale and key not in self.scopes for key in retired):
+                raise ValueError("only a known stale document relation or scope can be retired")
             for key in [*(r["key"] for r in current), *retired]:
                 if key in keys:
                     raise ValueError("give one conclusion per document relation in a batch")
@@ -172,6 +207,7 @@ def restore(root: Path, graph: Graph) -> None:
         if not relations:
             return
         endpoints = Endpoints(root, graph)
+        memberships = {}
         existing = {(d.src, d.line, d.dst) for d in graph.deps}
         # Rebuilt indexes read newest first, while appends arrive in chronological order.
         # A stable tie-breaker keeps paged results independent of the cache state.
@@ -186,8 +222,23 @@ def restore(root: Path, graph: Graph) -> None:
             src, dst = src or item["source"], dst or item["target"]
             data = {"key": item["key"], "role": item["kind"], "subject": item["subject"], "target": dst["file"],
                     "target_line": dst["line"], "status": "confirmed" if current else "stale", **moves}
+            if item["kind"] == "scope":
+                data["partition"] = item["partition"]
+                if current and (label := endpoints.scope_label(src, dst, item["subject"])):
+                    data["scope_label"] = label
+                    # Concurrent journal entries can disagree after a merge. Neither
+                    # may hide comparisons until a reader resolves the ambiguity.
+                    position = (src["file"], src["line"], item["subject"])
+                    if position in memberships:
+                        memberships[position]["status"] = data["status"] = "stale"
+                    memberships[position] = data
+                else:
+                    data["status"] = "stale"
             if src["file"] not in endpoints.files:
                 data["source_unavailable"] = True
+            for side, point in (("source", src), ("target", dst)):
+                if point.get("context") == "field":
+                    data[side + "_context"] = "field"
             data.update({k: item[k] for k in ("decision", "reason", "date") if item.get(k)})
             graph.facts.append({"kind": "doc.relation", "file": src["file"], "line": src["line"], "detail": data})
             edge = (src["file"], src["line"], dst["file"])

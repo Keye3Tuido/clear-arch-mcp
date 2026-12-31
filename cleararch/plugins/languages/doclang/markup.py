@@ -40,6 +40,24 @@ def label_key(s):
     return " ".join(s.split()).casefold()
 
 
+# Only a reader can decide that sibling values vary independently. This grammar
+# limits which parts of the context that decision can allow to change.
+_FIELD = re.compile(
+    r"([^\W\d][\w.-]{0,63}?)[ \t]*(?:[:：=]|(?:的)?默认(?:值)?(?:为|是|[:：])?|"
+    r"defaults? to\b|为|保留)[ \t]*([-+]?[0-9]{1,24}(?:\.[0-9]{1,12})?)"
+    r"[ \t]*(?:%|ms|s|min|h|bytes?|days?|毫秒|秒|分钟|小时|天|次|字节)?[.。]?[ \t]*", re.I)
+_GUARD = re.compile(
+    r"version|deadline|before|after|since|until|except|unless|effective|date|phase|"
+    r"^(?:if|when|only|v\d)|版本|截至|生效|截止|适用|有效期|仅|若|则|条件|例外|除|步骤|阶段|不|未|非", re.I)
+
+
+def scalar_field(text):
+    """Return a label and the exact text on both sides of the replaceable number."""
+    if len(text) <= 192 and (m := _FIELD.fullmatch(text)) and not _GUARD.search(m[1]):
+        return label_key(m[1]), (text[:m.start(2)], text[m.end(2):])
+    return None
+
+
 def slug(s):
     """Preserve non-Latin letters. Explicit anchors take precedence at lookup."""
     title = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", s)

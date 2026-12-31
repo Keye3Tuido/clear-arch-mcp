@@ -31,6 +31,8 @@ def _scopes(lines, parts, refs):
     not invalidate this section. Blank line shifts alone keep semantic evidence usable.
     """
     local = {-1: hashlib.sha256()}
+    fields = {-1: {}}
+    titles = {-1: ""}
     section = -1
     last, ordinal, parsed = {}, {}, {}
     for start, end, kind, detail in parts:
@@ -39,6 +41,15 @@ def _scopes(lines, parts, refs):
             local[section] = hashlib.sha256()
             last.clear()
         body = "\n".join(lines[start:end])
+        if kind == "heading":
+            titles[section] = body
+            fields[section] = {} if not re.search(r"[\[<`{]", body) else None
+        elif (group := fields[section]) is not None:
+            field = markup.scalar_field(body) if kind == "paragraph" and end == start + 1 else None
+            if field and field[0] not in group:
+                group[field[0]] = field[1]
+            else:
+                fields[section] = None
         # Identical statements may describe different cases. A line number can later
         # belong to the wrong occurrence. Only duplicate units need a discriminator.
         key = kind, body
@@ -57,7 +68,9 @@ def _scopes(lines, parts, refs):
             for pos, link in parsed[start]:
                 if link["syntax"] == "reference" and link["role"] != "unresolved":
                     digest.update(f"ref:{pos}\0{link['raw']}\0".encode())
-    return {n: h.hexdigest()[:24] for n, h in local.items()}, ordinal, parsed
+    shapes = {n: hashlib.sha256(repr((titles[n], list(group.values()))).encode()).hexdigest()[:24]
+              for n, group in fields.items() if group and len(group) >= 2}
+    return {n: h.hexdigest()[:24] for n, h in local.items()}, ordinal, parsed, shapes
 
 
 def _facts(path, digest, content):
@@ -68,12 +81,14 @@ def _facts(path, digest, content):
     for _, _, kind, detail in parts:
         if kind == "destination":
             refs.setdefault(detail[0], detail[1])
-    contexts, ordinal, parsed = _scopes(lines, parts, refs)
+    contexts, ordinal, parsed, shapes = _scopes(lines, parts, refs)
+    section = -1
     for start, end, kind, detail in parts:
         body = "\n".join(lines[start:end])
         fingerprint = hashlib.sha256(body.encode()).hexdigest()[:24]
         unit = {"end": end, "type": kind, "content": fingerprint}
         if kind == "heading":
+            section = start
             level, title = detail
             explicit = re.search(r"\s*\{#([^}]+)\}\s*$", title)
             if explicit:
@@ -97,6 +112,12 @@ def _facts(path, digest, content):
         if start in ordinal:
             identity += f":occurrence:{ordinal[start]}"
         unit["hash"] = hashlib.sha256(identity.encode()).hexdigest()[:24]
+        if kind == "paragraph" and section in shapes:
+            # Preserve the preamble, ancestors, heading, labels, units, order,
+            # and this whole field. Only the other numeric slots may vary.
+            shared = (contexts[-1], stack[:-1], stack[-1][:2]) if stack else ()
+            field = repr(("field-v1", shared, shapes[section], fingerprint))
+            unit["field_hash"] = hashlib.sha256(field.encode()).hexdigest()[:24]
         yield {"file": path, "line": start + 1, "kind": "doc.unit", "detail": unit}
         if kind in _INERT:
             continue

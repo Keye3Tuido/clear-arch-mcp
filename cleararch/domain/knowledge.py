@@ -5,12 +5,24 @@ from collections import Counter, defaultdict
 import re
 
 from .changes import intersects
+from .doc_comparison import candidates as candidates
 from .doc_impact import impacts, section_at
 from .documents import key
 
 # Whole-project counts, local samples. Every endpoint can also be addressed by path and :line.
 _LIMIT = 12
-KINDS = frozenset({"uses", "reference", "equivalent", "sync", "conflict", "independent"})
+KINDS = frozenset({"uses", "reference", "equivalent", "sync", "conflict", "independent", "scope"})
+
+
+def partition_name(item):
+    partition = item.get("partition", "")
+    if item.get("kind") == "scope":
+        if not isinstance(partition, str) or not 1 <= len(partition.strip()) <= 80 or not partition.isprintable():
+            raise ValueError("scope needs a named partition of mutually exclusive groups (1–80 characters)")
+        return partition.strip()
+    if partition != "":
+        raise ValueError("only a scope can specify a partition")
+    return ""
 
 
 def validate_relation(item):
@@ -18,82 +30,16 @@ def validate_relation(item):
             or not isinstance(item.get("key"), str) or not re.fullmatch("[0-9a-f]{64}", item["key"])
             or not isinstance(item.get("subject"), str) or not 1 <= len(item["subject"].strip()) <= 160):
         raise ValueError("invalid document relation")
+    partition_name(item)
     for side in ("source", "target"):
         p = item.get(side)
         if (not isinstance(p, dict) or not isinstance(p.get("file"), str) or not p["file"]
                 or p["file"].startswith("/") or ".." in p["file"].split("/")
                 or type(p.get("line")) is not int or p["line"] < 1 or not isinstance(p.get("hash"), str)
+                or p.get("context", "section") not in ("section", "field")
+                or (p.get("context") == "field" and len(p["hash"]) != 24)
                 or not re.fullmatch(r"(?:[0-9a-f]{24}|[0-9a-f]{64})", p["hash"])):
             raise ValueError(f"invalid document relation {side}")
-
-
-def _differences(groups, subject, reviewed):
-    """Expose an unreviewed contrast for each claim without enumerating all pairs."""
-    if len(groups) < 2:
-        return
-    covered = set()
-    for value, occurrences in groups.items():
-        for point, line in occurrences:
-            if point in covered:
-                continue
-            # Skip the whole same-value bucket. A previous pairwise decision
-            # does not answer whether a third use applies in the same context.
-            match = next(((p, n, v) for v, rows in groups.items() if v != value
-                          for p, n in rows if p != point and (frozenset((point, p)), subject) not in reviewed), None)
-            if not match:
-                continue
-            (dst, at, old), (src, start, current) = sorted((match, (point, line, value)))
-            covered.update((src, dst))
-            yield {"file": src[0], "line": src[1], "kind": "doc.candidate", "detail": {
-                "target": dst[0], "target_line": dst[1], "role": "compare", "subject": subject,
-                "status": "candidate", "document_value": current, "value_line": start,
-                "target_value": old, "target_value_line": at}}
-
-
-def candidates(facts, declarations=()):
-    """Group evidence by subject before selecting representative comparisons."""
-    copies, claims = {}, defaultdict(lambda: defaultdict(list))
-    reviewed = set()
-    code = defaultdict(list)
-    for f in declarations:
-        d = f["detail"]
-        if isinstance(d.get("name"), str) and d.get("aspect") in ("default", "definition"):
-            code[d["name"], d["aspect"]].append(f)
-    for f in facts:
-        if f["kind"] == "doc.relation" and f["detail"]["status"] == "confirmed":
-            d = f["detail"]
-            pair = frozenset(((f["file"], f["line"]), (d["target"], d["target_line"])))
-            reviewed.add((pair, d["subject"]))
-    unit = None
-    for f in facts:
-        d = f["detail"]
-        if f["kind"] == "doc.unit":
-            unit = (f["file"], f["line"])
-            if d["type"] != "paragraph":
-                continue
-            point = unit
-            other = copies.setdefault(d["content"], point)
-            subject = "identical paragraph"
-            if point != other and (frozenset((point, other)), subject) not in reviewed:
-                yield {"file": point[0], "line": point[1], "kind": "doc.candidate", "detail": {
-                    "target": other[0], "target_line": other[1], "role": "duplicate",
-                    "subject": subject, "status": "candidate"}}
-        elif (f["kind"] == "doc.definition" and unit and d.get("value") and not d.get("qualified")):
-            label = (d["name"], d["aspect"])
-            point = unit
-            claims[label][d["value"]].append((point, f["line"]))
-            # A dynamic value prevents comparison but still counts as a declaration.
-            if len(code.get(label, ())) == 1 and isinstance(code[label][0]["detail"].get("value"), str):
-                decl = code[label][0]
-                declared = (decl["file"], decl["line"])
-                subject = f'{d["name"]} ({d["aspect"]})'
-                if (frozenset((point, declared)), subject) not in reviewed:
-                    yield {"file": point[0], "line": point[1], "kind": "doc.candidate", "detail": {
-                        "target": declared[0], "target_line": declared[1], "role": "compare",
-                        "subject": subject, "status": "candidate", "document_value": d["value"],
-                        "value_line": f["line"], "code_value": decl["detail"]["value"]}}
-    for (name, aspect), groups in claims.items():
-        yield from _differences(groups, f"{name} ({aspect})", reviewed)
 
 
 def _brief(data):
@@ -140,7 +86,10 @@ def describe(facts, focus, query="", *, context=False, deps=(), offset=0):
         if kind in ("file", "anchor"):
             continue
         target = data.get("target")
+        scope_hit = kind == "candidate" and any(
+            p["file"] in focus and (not line or p["line"] == line) for p in data.get("stale_scopes", ()))
         relevant = (not focus or name in focus or target in focus or touches(data.get("candidates"))
+                    or scope_hit
                     or kind == "relation" and any(data.get(k, {}).get("file") in focus
                                                   for k in ("source_candidate", "target_candidate")))
         if line:
@@ -150,7 +99,7 @@ def describe(facts, focus, query="", *, context=False, deps=(), offset=0):
             move_hit = kind == "relation" and any(
                 point["file"] in focus and point["line"] == line
                 for k in ("source_candidate", "target_candidate") if (point := data.get(k)))
-            relevant &= (source_hit and (not focus or name in focus)) or target_hit or move_hit
+            relevant &= (source_hit and (not focus or name in focus)) or target_hit or move_hit or scope_hit
         elif terms:
             text = key(" ".join([name, *(data.get(k, "") for k in ("title", "name", "raw", "subject", "target"))]))
             relevant &= any(w in text for w in terms)

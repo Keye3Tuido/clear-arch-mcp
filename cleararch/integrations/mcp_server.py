@@ -224,14 +224,20 @@ class DocumentEndpoint(BaseModel):
     file: str
     line: int = Field(ge=1)
     hash: str = Field(description="Unit hash from arch_context, or the code file hash for a source line.")
+    context: Literal["section", "field"] = Field("section", description=(
+        "Use field only with the unit's field_hash in hash after verifying that other numeric fields "
+        "vary independently. Keep section and the ordinary hash for shared premises or uncertainty."))
 
 
 class DocumentRelation(BaseModel):
     source: DocumentEndpoint
     target: DocumentEndpoint
     subject: str = Field(max_length=160, description="The precise fact, question and scope being compared.")
-    kind: Literal["uses", "reference", "equivalent", "sync", "conflict", "independent"] = Field(
+    kind: Literal["uses", "reference", "equivalent", "sync", "conflict", "independent", "scope"] = Field(
         description="Only uses adds a dependency edge.")
+    partition: str = Field("", max_length=80, description=(
+        "For scope only. Name a mutually exclusive partition for this exact subject. Use the claim as source "
+        "and its canonical group heading as target. Read the contract first. Never infer scope from a name."))
     replaces: str = Field("", description="Previous relation key when rechecking the same subject after a move or edit.")
 
 
@@ -242,7 +248,7 @@ class DecisionIn(BaseModel):
     doc_relations: list[DocumentRelation] = Field(default_factory=list, max_length=64,
         description="Optional verified relations, with reason. Rechecked when their source or target changes.")
     retire_doc_relations: list[str] = Field(default_factory=list, max_length=64,
-        description="Stale relation keys reviewed as obsolete, with reason. History is retained.")
+        description="Obsolete stale relations or withdrawn scope assignments, with reason. History is retained.")
     review_token: str = Field("", description=(
         "Optional for CMP-02/DEC-03 only. After verifying every reported item and testing the fix, "
         "supply the exact review_token from arch_check and a supporting reason. Never for unresolved risks."))
@@ -425,6 +431,9 @@ def build() -> MCPServer:
             "units, conditions, instructions, links, attachments and unknown syntax. Keep sequences intact. "
             "Compare claims per fact and version. A code default, a specification and an example may differ "
             "deliberately. Use arch_record_decision with doc_relations for verified relationships. "
+            "Default to section evidence. Use context=field with field_hash only for independent numeric fields. "
+            "Use scope only for a documented partition of mutually exclusive groups for one exact subject. "
+            "Headings alone cannot establish independence. Keep unverified claims open. "
             "Follow impact.review and unit_impact.review after changes. Recheck each broken step against "
             "the source before treating downstream consumers as dependencies. "
             "Separate requested edits from protected material. If it is unclear what may be lost, show the "

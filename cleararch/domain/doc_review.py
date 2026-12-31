@@ -84,8 +84,9 @@ def _leads(ctx):
         d, path, line = f["detail"], f["file"], f["line"]
         target = d.get("target")
         moves = [d[k]["file"] for k in ("source_candidate", "target_candidate") if k in d] if kind == "doc.relation" else []
+        anchors = [p["file"] for p in d["stale_scopes"]] if d.get("stale_scopes") else ()
         if (selected is not None and path not in selected and target not in selected
-                and not touches(d.get("candidates")) and not touches(moves)):
+                and not touches(d.get("candidates")) and not touches(moves) and not touches(anchors)):
             continue
         label = f"{path}:{line}"
         if kind == "doc.unit" and d.get("level") == 1:
@@ -99,7 +100,7 @@ def _leads(ctx):
             leads["CLS-03"].append((f"{label} {d['name']}", files))
         if not target:
             continue
-        pair = [path, target]
+        pair = [path, target, *anchors]
         label += f" -> {target}:{d.get('target_line', 1)}"
         if kind == "doc.link" and d["role"] == "embed" and target in ctx.docs and not d.get("fragment"):
             leads["CMP-03"].append((label, pair))
@@ -109,6 +110,8 @@ def _leads(ctx):
         if kind == "doc.relation":
             if d["status"] == "stale":
                 hint = " possible move: " + ", ".join(moves) if moves else ""
+                if d["role"] == "scope":
+                    hint += " scope: " + d["partition"]
                 leads["BND-05"].append((f"{label} {d['subject']}{hint}", pair + moves))
             elif d["role"] == "sync":
                 leads["DEC-04"].append((f"{label} {d['subject']}", pair))

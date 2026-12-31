@@ -1,16 +1,21 @@
 """Changes should reveal review work without manufacturing architecture dependencies."""
+from itertools import combinations, product
+
 from cleararch.adapters import reports
 from cleararch.core import service
+from cleararch.domain import knowledge
 from tests.test_core import git
 from tests.test_doclang import Documents
 from tests.test_doclang_semantics import decision, unit
 
 
-class ReviewRoutes(Documents):
+class Knowledge(Documents):
     def view(self, *paths, query="", offset=0):
         data, _ = reports.context(self.root, paths, query=query, doc_offset=offset)
         return data["architecture"]["documents"]
 
+
+class ReviewRoutes(Knowledge):
     def chain(self):
         self.write("plan.md", "# Export\n\nThree exports per day.\n")
         self.write("how.md", "# Instructions\n\nThe fourth export fails.\n")
@@ -150,3 +155,213 @@ class ReviewRoutes(Documents):
         self.assertEqual(impact["dependencies"], 2)
         self.assertEqual((impact["review"]["files"], impact["review"]["additional"]), (1, 0))
         self.assertEqual([x["file"] for x in impact["review"]["examples"]], ["how.md"])
+
+
+def field(view, path, line):
+    row = next(u for u in view["units"] if (u["file"], u["line"]) == (path, line))
+    return {"file": path, "line": line, "hash": row["field_hash"], "context": "field"}
+
+
+class FieldEvidence(Knowledge):
+    body = "# 业务规则\n\n套餐限额为 3 次。\n\n账单保留 90 天。\n"
+
+    def test_neighbours_require_explicit_consent_and_their_own_evidence(self):
+        self.write("policy.md", self.body)
+        self.write("export.md", "套餐达到额度后停止导出。")
+        self.write("billing.md", "超过保留期限的账单需要归档。")
+        self.write("both.md", "账单历史与套餐配额共同决定可以导出的记录。")
+        v = self.view()
+        scoped = decision(unit(v, "billing.md", 1), field(v, "policy.md", 5))
+        service.record_decisions(self.root, [scoped,
+            decision(unit(v, "export.md", 1), field(v, "policy.md", 3)),
+            decision(unit(v, "both.md", 1), unit(v, "policy.md", 5))])
+        self.write("policy.md", self.body.replace("3 次", "5 次"))
+        rows = {r["file"]: r for r in self.view()["relations"]}
+        self.assertEqual({p: r["status"] for p, r in rows.items()},
+                         {"export.md": "stale", "billing.md": "confirmed", "both.md": "stale"})
+        self.assertEqual(rows["billing.md"]["target_context"], "field")
+        self.assertFalse(service.record_decisions(self.root, [scoped])["written"])
+        self.assertEqual([(e.src, e.dst) for e in self.graph()[0].deps], [("billing.md", "policy.md")])
+        self.write("policy.md", self.body.replace("90 天", "30 天"))
+        self.assertEqual(next(r for r in self.view()["relations"] if r["file"] == "billing.md")["status"], "stale")
+
+    def test_field_witness_still_binds_qualifiers_structure_and_order(self):
+        body = "---\nversion: 2\n---\n# Plan\n\nOnly for staff.\n\n## Settings\n\nlimit: 3\n\ntimeout: 5 s\n"
+        self.write("plan.md", body)
+        self.write("memo.md", "Requests can time out.")
+        v = self.view()
+        claim = field(v, "plan.md", 12)
+        service.record_decisions(self.root, [decision(claim, unit(v, "memo.md", 1))])
+        self.write("plan.md", body.replace("limit: 3", "limit: 7\n"))
+        row = self.view()["relations"][0]
+        self.assertEqual((row["line"], row["status"], row["source_context"]), (13, "confirmed", "field"))
+        for old, new in [("2", "1"), ("staff", "admins"), ("Settings", "Requests"), ("limit:", "quota:"),
+                         ("3", "3 s"), ("3", "3 unless local"), ("3", "3\n\nProvisional."),
+                         ("limit: 3\n\ntimeout: 5 s", "timeout: 5 s\n\nlimit: 3")]:
+            with self.subTest(new=new):
+                self.write("plan.md", body.replace(old, new))
+                self.assertEqual(self.view()["relations"][0]["status"], "stale")
+
+    def test_unknown_context_sequence_table_and_repeated_keys_stay_whole(self):
+        for i, other in enumerate(["Only in v2.", "version: 1", "deadline: 10 days", "若启用则限额为 3 次。",
+                                   "quota: 3", "QUOTA: 3", "1. Set hours to 3.", "> limit: 3", "{{ a }}",
+                                   "limit: 4\nmore", "limit: 4 in v1", "limit: 4\n\n[ref]: other.md",
+                                   "limit: 4\n\n<!-- not binding -->", "name | value\n---|---\na | 4"]):
+            self.write(f"case{i}.md", f"# Settings\n\n{other}\n\nquota: 2\n")
+        self.assertFalse(any(f["detail"].get("field_hash") for f in self.graph()[0].facts))
+
+    def test_mode_and_digest_must_match_on_both_code_and_document_inputs(self):
+        self.write("a.md", "a: 1\n\nb: 2\n")
+        self.write("m.md", "See the quota.")
+        self.write("lib.py", "A = 1\n")
+        v = self.view("a.md", "m.md", "lib.py")
+        src = unit(v, "m.md", 1)
+        code = {"file": "lib.py", "line": 1, "hash": v["code"][0]["hash"]}
+        local = field(v, "a.md", 3)
+        for endpoint in ({**code, "context": "field"}, {**local, "context": "section"},
+                         {**unit(v, "a.md", 3), "context": "field"}, {**local, "context": "unknown"}):
+            with self.assertRaises(service.ServiceError):
+                service.record_decisions(self.root, [decision(src, local), decision(src, endpoint)])
+        self.assertNotIn("relations", self.view())
+
+
+class ScopeEvidence(Knowledge):
+    def setup_scopes(self):
+        self.write("a.md", "# Alpha\n\ntimeout defaults to 3 s\n")
+        self.write("b.md", "# Beta\n\ntimeout defaults to 4 s\n")
+        self.write("c.md", "# Deployment\n\ntimeout defaults to 5 s\n")
+        v = self.view()
+        return [self.scope(v, "a", "a"), self.scope(v, "b", "b"), self.scope(v, "c", "a")]
+
+    def scope(self, v, claim, heading, partition="service"):
+        row = decision(unit(v, claim + ".md", 3), unit(v, heading + ".md", 1),
+                       "scope", partition=partition)
+        row.update(decision="The timeout is specific to one service.",
+                   reason="The service contract makes these services mutually exclusive for this setting.")
+        row["doc_relations"][0]["subject"] = "timeout (default)"
+        return row
+
+    def pairs(self):
+        return {tuple(sorted((f["file"], f["detail"]["target"]))) for f in self.graph()[0].facts
+                if f["kind"] == "doc.candidate" and f["detail"]["role"] == "compare"}
+
+    def test_scope_requires_evidence_preserves_unassigned_claims_and_respects_same_scope(self):
+        rows = self.setup_scopes()
+        self.assertTrue(service.record_decisions(self.root, rows[:2])["written"])
+        self.assertFalse(service.record_decisions(self.root, rows[:2])["written"])
+        self.assertEqual(self.pairs(), {("a.md", "c.md"), ("b.md", "c.md")})
+        service.record_decisions(self.root, rows[2:])
+        self.assertEqual(self.pairs(), {("a.md", "c.md")})
+        self.assertFalse(self.graph()[0].deps)
+        self.assertEqual(self.view("b.md")["impact"]["edges"], 0)
+        self.assertEqual({r["scope_label"] for r in self.view()["relations"]}, {"Alpha", "Beta"})
+        self.write("d.md", "# Gamma\n\ntimeout defaults to 7 s\n")
+        self.assertTrue(any("d.md" in edge for edge in self.pairs()))
+        self.write("b.md", "# Beta\n\ntimeout defaults to 9 s\n")
+        self.assertTrue(any("b.md" in edge for edge in self.pairs()))
+        self.assertIn("BND-05", self.check(scope="files", files=["b.md"])["self_review"])
+
+    def test_changed_scope_anchor_reopens_its_own_external_claim_in_incremental_check(self):
+        self.setup_scopes()
+        self.write("catalog.md", "# Alpha\n\n# Beta\n")
+        v = self.view()
+        rows = [self.scope(v, f, "catalog") for f in "abc"]
+        rows[1]["doc_relations"][0]["target"] = unit(v, "catalog.md", 3)
+        service.record_decisions(self.root, rows)
+        self.assertEqual(self.pairs(), {("a.md", "c.md")})
+        self.write("catalog.md", "# Alpha\n\n# Retired service\n")
+        result = self.check(scope="files", files=["catalog.md"])
+        self.assertTrue({"CMP-06", "BND-05"}.issubset(result["self_review"]))
+        self.assertTrue(any("b.md" in edge for edge in self.pairs()))
+        self.assertIn("b.md", result["standard"]["assessment"]["evidence_files"]["CMP-06"])
+        self.assertTrue(any("b.md" in (r["file"], r["target"]) for r in self.view("catalog.md")["candidates"]))
+        self.assertNotIn("candidates", self.view("catalog.md", query=":1"))
+        self.assertTrue(self.view("catalog.md", query=":3")["candidates"])
+
+    def test_multiple_axes_or_identical_headings_do_not_prove_disjointness(self):
+        rows = self.setup_scopes()
+        rows[1]["doc_relations"][0]["partition"] = "platform"
+        service.record_decisions(self.root, rows[:2])
+        self.assertIn(("a.md", "b.md"), self.pairs())
+        self.write("b.md", "# Alpha\n\ntimeout defaults to 4 s\n")
+        v = self.view()
+        item = self.scope(v, "b", "b")
+        item["doc_relations"][0]["replaces"] = next(r["key"] for r in v["relations"] if r["file"] == "b.md")
+        service.record_decisions(self.root, [item])
+        self.assertIn(("a.md", "b.md"), self.pairs())
+
+    def test_scope_does_not_overwrite_other_relations_or_hide_code_comparisons(self):
+        self.write("a.md", "# Alpha\n\nfetch.timeout defaults to 3\n")
+        self.write("b.md", "# Beta\n\nfetch.timeout defaults to 4\n")
+        self.write("io.py", "def fetch(timeout=3): pass\n")
+        v = self.view()
+        a = self.scope(v, "a", "a")
+        b = self.scope(v, "b", "b")
+        for row in (a, b):
+            row["doc_relations"][0]["subject"] = "fetch.timeout (default)"
+        ref = decision(unit(v, "a.md", 3), unit(v, "a.md", 1), "reference")
+        ref["doc_relations"][0]["subject"] = "fetch.timeout (default)"
+        service.record_decisions(self.root, [a, ref, b])
+        self.assertEqual(self.pairs(), {("a.md", "io.py"), ("b.md", "io.py")})
+        v = self.view()
+        self.assertEqual(len(v["relations"]), 3)
+        key = next(r["key"] for r in v["relations"] if r["role"] == "scope")
+        service.record_decisions(self.root, [{"rule": "CMP-06", "decision": "Compare both again.",
+                                              "reason": "The partition is disputed.", "retire_doc_relations": [key]}])
+        self.assertIn(("a.md", "b.md"), self.pairs())
+        self.assertEqual(len(self.view()["relations"]), 2)
+
+    def test_ambiguous_or_unsubstantiated_scope_rejects_the_whole_batch(self):
+        rows = self.setup_scopes()
+        v = self.view()
+        self.write("doc.md", "# Alpha\n\nFor normal users.\n")
+        self.write("lib.py", "LIMIT = 1\n")
+        w = self.view("doc.md", "lib.py")
+        code = {"file": "lib.py", "line": 1, "hash": w["code"][0]["hash"]}
+        for changes in ({"partition": ""}, {"partition": " "}, {"partition": "a" * 81},
+                        {"kind": "independent"}, {"subject": "timeout"}, {"target": unit(v, "a.md", 3)},
+                        {"target": code}, {"source": unit(w, "doc.md", 3)}, {"source": code}):
+            with self.subTest(changes=changes), self.assertRaises(service.ServiceError):
+                item = {**rows[1], "doc_relations": [{**rows[1]["doc_relations"][0], **changes}]}
+                service.record_decisions(self.root, [rows[0], item])
+        with self.assertRaisesRegex(service.ServiceError, "one conclusion"):
+            service.record_decisions(self.root, [rows[0], self.scope(v, "a", "b")])
+        self.assertNotIn("relations", self.view())
+        r = service.record_decisions(self.root, rows[:1])["recorded"]["doc_relations"][0]
+        move = self.scope(v, "a", "b")
+        with self.assertRaisesRegex(service.ServiceError, "replaces"):
+            service.record_decisions(self.root, [move])
+        move["doc_relations"][0]["replaces"] = r["key"]
+        service.record_decisions(self.root, [move])
+        self.assertEqual(self.view()["relations"][0]["scope_label"], "Beta")
+
+    def test_scope_and_pair_decisions_cover_every_unresolved_claim(self):
+        # A slow exhaustive oracle is practical here. Production selects a bounded
+        # set of representatives instead of listing every pair.
+        names = ("a.md", "b.md", "c.md")
+        pairs = list(combinations(range(3), 2))
+        subject = "timeout (default)"
+        for values, groups in product(product("123", repeat=3), product(("", "A", "B"), repeat=3)):
+            facts = []
+            for i, name in enumerate(names):
+                facts.append({"file": name, "line": 1, "kind": "doc.unit", "detail": {"type": "table"}})
+                facts.append({"file": name, "line": 1, "kind": "doc.definition", "detail": {
+                    "name": "timeout", "aspect": "default", "value": values[i]}})
+                if groups[i]:
+                    facts.append({"file": name, "line": 1, "kind": "doc.relation", "detail": {
+                        "role": "scope", "partition": "service", "scope_label": groups[i], "subject": subject,
+                        "status": "confirmed", "target": "scope.md", "target_line": i + 1}})
+            for answers in product((False, True), repeat=3):
+                decided, remaining = [], set()
+                for (a, b), answered in zip(pairs, answers):
+                    if answered:
+                        decided.append({"file": names[a], "line": 1, "kind": "doc.relation", "detail": {
+                            "role": "independent", "subject": subject, "status": "confirmed",
+                            "target": names[b], "target_line": 1}})
+                    elif values[a] != values[b] and not (groups[a] and groups[b] and groups[a] != groups[b]):
+                        remaining.add(frozenset((names[a], names[b])))
+                leads = list(knowledge.candidates(facts + decided))
+                actual = {frozenset((f["file"], f["detail"]["target"])) for f in leads}
+                self.assertEqual(len(actual), len(leads))
+                self.assertTrue(actual <= remaining)
+                self.assertEqual(set().union(*actual), set().union(*remaining), (values, groups, answers))

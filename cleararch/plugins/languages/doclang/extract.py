@@ -85,6 +85,7 @@ def _facts(path, digest, content):
     contexts, ordinal, parsed, shapes = _scopes(lines, parts, refs)
     heading_path = []
     scopes = []
+    lead = None
     pending_limits = {} if claims.EXEMPT_CUE.search(content) else None
     section = -1
     for start, end, kind, detail in parts:
@@ -117,10 +118,12 @@ def _facts(path, digest, content):
                 scopes.pop()
             stack.append((level, anchor, contexts[start]))
             heading_path.append((level, fingerprint, anchor))
-            example, parent = scopes[-1] if scopes else (None, None)
+            example, parent, conditions = scopes[-1] if scopes else (None, None, ())
             if re.fullmatch(r"示例|例子|举例|假设|examples?|sample", title.strip(), re.I):
                 example = start + 1
-            scopes.append((example, claims.heading_actor(title, lines[start], start + 1, parent)))
+            if condition := claims.premise(lines[start], start + 1, title):
+                conditions = (*conditions, condition)
+            scopes.append((example, claims.heading_actor(title, lines[start], start + 1, parent), conditions))
             unit.update(title=title[:256], level=level)
         unit["section"] = stack[-1][1] if stack else ""
         # A moved paragraph may still belong to the same section. The same words
@@ -135,6 +138,7 @@ def _facts(path, digest, content):
             shared = (contexts[-1], stack[:-1], stack[-1][:2]) if stack else ()
             field = repr(("field-v1", shared, shapes[section], fingerprint))
             unit["field_hash"] = hashlib.sha256(field.encode()).hexdigest()[:24]
+        previous, lead = lead, None
         if kind not in _INERT and kind != "destination":
             prose = _prose(body, kind, detail)
             visible, links, spans = (parsed[start] if start in parsed else markup.inline_facts(body, prose, refs))
@@ -143,9 +147,17 @@ def _facts(path, digest, content):
             elif kind == "paragraph":
                 if quantity := claims.quantity(body):
                     unit["quantity"] = quantity
-                example, actor = scopes[-1] if scopes else (None, None)
-                if propositions := claims.propositions(body, example, actor):
+                example, actor, conditions = scopes[-1] if scopes else (None, None, ())
+                intro = claims.premise(lines[start], start + 1) if not example else None
+                offset = len(lines[start]) + 1 if intro else 0
+                if intro and end == start + 1:
+                    lead = intro
+                elif propositions := claims.propositions(body, example, actor, offset):
                     unit["propositions"] = propositions
+                    if candidate := intro or previous:
+                        lead = claims.attach_lead(propositions, body, offset, candidate)
+                    if conditions and not example:
+                        unit["premises"] = conditions
                     if heading_path:
                         unit["heading_scope"] = hashlib.sha256(repr(heading_path).encode()).hexdigest()[:24]
         if pending_limits is not None:

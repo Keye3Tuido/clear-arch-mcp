@@ -631,6 +631,66 @@ class StatementRoles(Knowledge):
             self.assertEqual(pair["constraint"]["relation"], expected, bound)
 
 
+class ConditionScope(Knowledge):
+    rule = "企业用户每天最多导出10份报表。"
+
+    def review(self, line, file="a.md"):
+        return self.view(file, query=f":{line}")["proposition_review"]
+
+    def test_lead_blocks_false_equivalence_in_both_directions_until_removed(self):
+        self.write("b.md", self.rule)
+        hashes = set()
+        for lead in ("完成实名认证后", "仅当已付费", "除非已过期"):
+            self.write("a.md", lead + "：\n\n" + self.rule)
+            for file, line in (("a.md", 3), ("b.md", 1)):
+                pair, = self.review(line, file)["items"]
+                self.assertEqual(pair["constraint"]["relation"], "unknown")
+                self.assertEqual(pair["constraint"]["reason"], "condition_scope")
+                self.assertIn("condition_scope", pair["differences"])
+            row, = self.review(3)["selected"]
+            hashes.add(row["hash"])
+            self.assertEqual(row["condition_candidates"], [
+                {"source": "lead", "line": 1, "span": [0, len(lead)], "text": lead}])
+            self.assertNotIn("condition", row["evidence"])
+        self.assertEqual(len(hashes), 3)
+        self.write("a.md", self.rule)
+        self.assertEqual(self.review(1)["items"][0]["constraint"]["relation"], "equivalent")
+
+    def test_nested_conditions_keep_sources_and_inline_condition_separate(self):
+        self.write("a.md", "# 完成认证后 {#plan}\n\n## 如果已付费\n\n限额生效时：\n\n若正常登录，" +
+                   self.rule + "\n\n" + self.rule + "\n\n# 其他\n\n" + self.rule)
+        for line in (7, 9):
+            row, = self.review(line)["selected"]
+            self.assertEqual([(c["line"], c["text"]) for c in row["condition_candidates"]],
+                             [(1, "完成认证后"), (3, "如果已付费"), (5, "限额生效时")])
+        self.assertEqual(self.review(7)["selected"][0]["evidence"]["condition"], "正常登录")
+        self.assertNotIn("condition_candidates", self.review(13)["selected"][0])
+
+    def test_lead_stops_at_context_boundaries(self):
+        for barrier in ("# 新章", "说明。", "例如，" + self.rule, "> 引文", "未解析。" + self.rule):
+            self.write("a.md", "完成认证后：\n\n" + self.rule + "\n\n" + barrier + "\n\n" + self.rule)
+            self.assertIn("condition_candidates", self.review(3)["selected"][0])
+            self.assertNotIn("condition_candidates", self.review(7)["selected"][0])
+        for lead in ("当前：", "若干说明：", "完成认证后？", "限额：", "Examples:", "# 请求超时", "网络延时："):
+            self.write("a.md", lead + "\n\n" + self.rule)
+            self.assertNotIn("condition_candidates", self.review(3)["selected"][0])
+
+    def test_unparsed_sentence_and_example_interrupt_same_paragraph(self):
+        for gap in ("另有说明。", "例如，" + self.rule):
+            self.write("a.md", "完成认证后：\n\n" + self.rule + gap + self.rule)
+            rows = self.review(3)["selected"]
+            self.assertIn("condition_candidates", rows[0])
+            self.assertNotIn("condition_candidates", rows[-1])
+
+    def test_wrapped_english_lead_preserves_offsets(self):
+        body = "Only if verified:\nMembers must borrow at most five books daily."
+        self.write("a.md", body)
+        row, = self.review(2)["selected"]
+        self.assertEqual(row["condition_candidates"][0]["text"], "Only if verified")
+        self.assertEqual(row["sentence_line"], 2)
+        self.assertEqual(row["evidence"], {k: body[a:b] for k, (a, b) in row["fields"].items()})
+
+
 class HeadingActors(Knowledge):
     rule = "每天最多导出 10 份报表。"
 

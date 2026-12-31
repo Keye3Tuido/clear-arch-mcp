@@ -89,6 +89,8 @@ INSTRUCTIONS = (
     "Check limit_scope and possible_exemption in the same file before changing a limit. Candidates are unresolved. "
     "For consecutive exemptions, inspect the entire run from the first pointer. Only eight positions are shown. "
     "An actor_candidate comes from a heading. Verify the audience before applying the rule. "
+    "Verify condition_candidates from headings and introductory lines alongside inline conditions. "
+    "Preserve each premise until its scope and logical direction are clear. "
     "Record verified doc_relations. If authority or loss is genuinely ambiguous, keep disputed content "
     "and ask only about the unresolved choice. Leave unrelated files alone. "
     "By default, track `arch.yml` and `.cleararch/` in Git, including archives, unless project policy says otherwise. Exclude `.cleararch/arch.lock`. "

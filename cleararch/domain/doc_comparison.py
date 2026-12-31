@@ -62,6 +62,8 @@ def compare_constraints(source, other):
         return unknown("role")
     if source.get("possible_exemption") or other.get("possible_exemption"):
         return unknown("exception_scope")
+    if source.get("condition_candidates") or other.get("condition_candidates"):
+        return unknown("condition_scope")
     if source.get("actor_candidate") or other.get("actor_candidate"):
         return unknown("actor_scope")
     role, kind = source.get("role"), source["kind"]

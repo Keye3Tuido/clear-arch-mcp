@@ -180,6 +180,34 @@ _AUDIENCE = re.compile(
     r"(?:users|members|customers|administrators|admins|guests|readers|students|teachers|employees)", re.I)
 
 
+_PREMISE = re.compile(
+    r"(?:(?:" + _TRIGGER + r"|仅当|只有|只要|除非|假如)[\w -]{2,72}"
+    r"|[\u4e00-\u9fffA-Za-z0-9]{3,72}(?:之后|以后|后|之前|(?<![超延计耗定])时)"
+    r"|(?:only if|if|when|unless|after|before|provided that) [\w' -]{2,72})", re.I)
+
+
+def premise(raw, line, title=None):
+    """A location is a review hint, not a proof of the condition's logical direction."""
+    label = (raw if title is None else title).strip()
+    if title is None and not label.endswith((":", "：")):
+        return None
+    label = label.rstrip(":：").rstrip()
+    if _PREMISE.fullmatch(label) and (a := raw.find(label)) >= 0:
+        return ["lead" if title is None else "heading", line, a, a + len(label)]
+    return None
+
+
+def attach_lead(parts, body, cursor, lead):
+    """Do not carry a lead past examples, gaps or a truncated paragraph."""
+    for part in parts:
+        a, b = part["span"]
+        if part.get("role") == "example" or body[cursor:a].strip(" \t\n.!。！;；"):
+            return None
+        part["lead"] = lead
+        cursor = b
+    return None if body[cursor:].strip(" \t\n.!。！;；") else lead
+
+
 def heading_actor(title, raw, line, parent):
     """Only transparent subheadings inherit. An unknown title may introduce another audience."""
     label = title.strip()
@@ -239,15 +267,15 @@ def _clause(sentence, start, example, heading):
     return item
 
 
-def propositions(body, example_line=None, heading=None):
+def propositions(body, example_line=None, heading=None, start=0):
     """Keep offsets into the LF-normalized unit, never a second copy of its text."""
     if len(body) > 4096 or not (example_line or EXEMPT_CUE.search(body) or re.search(
             r"默认|每|滚动|过去|最近|如果|只要|只有|若|除非|当|必须|不得|禁止|允许|不能|不应|可以|只能|"
             r"当前|保证|承诺|例如|假设|比如|示例|"
             r"\b(?:default|if|when|unless|may|must|should|can|cannot|currently|guaranteed|example|suppose)\b", body, re.I)):
         return []
-    result, start = [], 0
-    for stop in _BREAK.finditer(body):
+    result = []
+    for stop in _BREAK.finditer(body, start):
         clause = body[start:stop.start()]
         pos = start + len(clause) - len(clause.lstrip())
         start = stop.end()

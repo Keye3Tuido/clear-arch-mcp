@@ -29,10 +29,12 @@ def grouped_findings(findings):
             yield {**rows[0], "message": f"{name} ({len(rows)} files) needs one layer review"}
 
 
-def _actor_hint(claim):
+def _context_hints(claim):
+    for condition in claim.get("condition_candidates", ()):
+        yield (f"Possible condition {condition['text']!r} from {condition['source']} "
+               f"at {claim['file']}:{condition['line']}.")
     if actor := claim.get("actor_candidate"):
-        return f"Possible actor {actor['text']!r} from heading at {claim['file']}:{actor['line']}."
-    return None
+        yield f"Possible actor {actor['text']!r} from heading at {claim['file']}:{actor['line']}."
 
 
 def _exemption_hint(claim):
@@ -135,8 +137,7 @@ def _architecture(data: dict) -> list[str]:
                     lines.append(f"{claim['file']}:{claim['sentence_line']} [{claim['ordinal']}] {claim['kind']} "
                                  + f"role={claim['role']} " + measure
                                  + " ".join(f"{k}={v!r}" for k, v in claim["evidence"].items()))
-                    if hint := _actor_hint(claim):
-                        lines.append(hint)
+                    lines.extend(_context_hints(claim))
                     if scope := claim.get("limit_scope"):
                         targets = ", ".join(str(t["sentence_line"]) for t in scope["targets"])
                         lines.append(f"Limit scope {scope['status']}: {scope['count']} candidates. "
@@ -155,8 +156,7 @@ def _architecture(data: dict) -> list[str]:
                                  f"role={other['role']} "
                                  f"[{other['ordinal']}]: " + (", ".join(item_row["differences"]) or
                                                              "no detected field differences; verify scope"))
-                    if hint := _actor_hint(other):
-                        lines.append(hint)
+                    lines.extend(_context_hints(other))
                     if hint := _exemption_hint(other):
                         lines.append(hint)
             if (review := docs.get("quantity_review")) and review["count"]:

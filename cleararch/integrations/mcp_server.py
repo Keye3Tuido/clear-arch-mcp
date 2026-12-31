@@ -93,6 +93,8 @@ INSTRUCTIONS = (
     "Preserve local history, links and attachments. Check redirects and repair relative links when moving a page. "
     "An external destination alone does not prove that old content was migrated. For review_site_navigation "
     "check the suggested group and any intentional exclusions before listing a new page. "
+    "For review_removed_terms compare base_lines with the rewritten paragraph. Preserve unrelated facts and "
+    "conditions. Verify removals or moves before restoring omitted items. "
     "For review_removed_references use base_lines in the Git base to verify intentional changes or moves. "
     "When additional_base_lines is present, inspect the full diff. Restore accidental losses without adding provenance links. "
     "For review_deprecation check compatibility, version, examples and contents in each applicable guide. "

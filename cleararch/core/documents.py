@@ -208,7 +208,7 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
             if reference_review.relevant(row):
                 references.add(page)
             if row.startswith("+") and previous.startswith("-") and single:
-                replacements.add(page, first, previous[1:], row[1:], limits)
+                replacements.add(page, first, previous[1:], row[1:], limits, hunks[page][-1][0])
         elif in_hunk and page in code and row.startswith(("+", "-")):
             if row.startswith("+"):
                 if single and previous.startswith("-"):
@@ -238,7 +238,7 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
     changes.contracts = return_contracts.bind(contracts, facts,
                                               lambda p: ports.storage().source(root, Path(p), 262144),
                                               navigation.public_manual, limits)
-    replacements.bind(facts)
+    replacements.bind(facts, reviews)
     reviews.extend(reference_review.review(root, base, facts, references, hunks, limits, replacements))
     if removed_read:
         for path, oid in env_sources.items():

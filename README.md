@@ -189,6 +189,8 @@ Commander.js 的 [选项存储方式变更](https://github.com/tj/commander.js/c
 
 [Ky 和 Uvicorn 的独立评测](docs/arch4docs.md#ky-和-uvicorn-的独立评测) 使用回调、重试、协议和运行时选择等真实变更，核对维护范围、信息保全及无需修改文档时的误报。
 
+[Uvicorn HTTP 自动选择变更](https://github.com/encode/uvicorn/commit/e1315645035c36af2a8d682ac9f8494aff57cfac) 的父版本用于构造局部改写丢失事件循环名称的场景。将 `ARCH4DOCS_HISTORY` 指向包含 `uvicorn` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_uvicorn_parallel_implementations_survive_http_update`。漏改来自评测中的候选修订。
+
 | 来源 | 版本 | 该版本的上游许可 |
 | --- | --- | --- |
 | [Ky](https://github.com/sindresorhus/ky/tree/1feef4d0774c3704a5bf1e36f3c9f4e10367b72a) | 1feef4d | [MIT](https://github.com/sindresorhus/ky/blob/1feef4d0774c3704a5bf1e36f3c9f4e10367b72a/license) |

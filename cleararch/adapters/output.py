@@ -145,7 +145,9 @@ def _architecture(data: dict) -> list[str]:
                         marker += f" [local index {row['index_file']}:{row['index_start']}-{row['index_end']}]"
                     if "site_line" in row:
                         marker += f" [site entry {row['site_line']}, group {row['site_group']}]"
-                    if row["action"] == "review_removed_references":
+                    if row["action"] == "review_removed_terms":
+                        marker += f" [check {row['removed_count']} omitted list terms at Git base line {row['base_lines'][0]}]"
+                    elif row["action"] == "review_removed_references":
                         marker += f" [compare Git base lines {', '.join(map(str, row['base_lines']))}]"
                         if extra := row.get("additional_base_lines"):
                             marker += f" [{extra} more lines in diff]"

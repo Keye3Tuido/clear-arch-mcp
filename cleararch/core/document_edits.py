@@ -4,6 +4,32 @@ import re
 
 
 _CODE = re.compile(r"(?<![\x60\\])\x60([^\x60\n]{1,160})\x60(?!\x60)")
+_JOIN = re.compile(r"\s*(?:,?\s+(?:and|or)|[,、，和及与或])\s*", re.I)
+_TERM = re.compile(r"(?:--?)?[a-zA-Z_][\w.-]{1,63}(?:\(\))?")
+
+
+def _lost_peers(old, new, current):
+    """Look for a dropped peer in a rewritten list, not a one-for-one rename."""
+    if old.count("\x60") < 4 or any(c in old for c in ("[", "]", "<", ">", "://", "\\", "\x60\x60")):
+        return 0
+    tokens = list(_CODE.finditer(old))
+    previous = {m[1] for m in tokens if _TERM.fullmatch(m[1])}
+    current = {name for name in current if _TERM.fullmatch(name)}
+    if not previous & current or len(previous) == len(current):
+        return 0
+    groups = []
+    end = None
+    for token in tokens:
+        if token[1] not in previous:
+            end = None
+            continue
+        if end is None or not _JOIN.fullmatch(old[end:token.start()]):
+            groups.append(set())
+        groups[-1].add(token[1])
+        end = token.end()
+    missing = {term for group in groups if group & current for term in group - current}
+    # A formatting-only edit can leave the same name as plain text.
+    return sum(not re.search(r"(?<![\w-])" + re.escape(term) + r"(?![\w-])", new) for term in missing)
 
 
 def _before(old, new, start, end):
@@ -71,24 +97,24 @@ class Replacements:
         if len(raw) <= 2048 and not any(a <= line <= b for a, b in self.excluded.get(name, ())):
             return self.addresses.get(_address_key(raw))
 
-    def add(self, page, line, old, new, limits):
+    def add(self, page, line, old, new, limits, base_line):
         if len(old) < 12 or not new.strip() or old.strip() == new.strip():
             return
         if len(self.pairs) >= 32 or max(len(old), len(new)) > 512:
             limits.add("document_edit_budget")
             return
-        self.pairs[page, line] = old, new
+        self.pairs[page, line] = old, new, base_line
 
-    def bind(self, facts):
+    def bind(self, facts, reviews):
         if not self.pairs and not self.addresses:
             return
         # Use the current parser's classification. A diff alone cannot distinguish
         # visible text from a comment, an archived example or a literal block.
-        mentions = set()
+        mentions = {}
         for f in facts:
             d = f["detail"]
             if f["kind"] == "doc.mention" and (f["file"], f["line"]) in self.pairs:
-                mentions.add((f["file"], f["line"], d["name"]))
+                mentions.setdefault((f["file"], f["line"]), set()).add(d["name"])
             if f["kind"] == "doc.unit" and d.get("section_role") == "history":
                 self.skipped.add((f["file"], d["section"]))
         for f in facts:
@@ -105,7 +131,12 @@ class Replacements:
                 continue
             if pos not in self.pairs or d["type"] != "paragraph":
                 continue
-            old, new = self.pairs[pos]
+            old, new, base = self.pairs[pos]
+            current = mentions.get(pos, set())
+            if d["end"] == pos[1] and not d.get("section_role") and current:
+                if lost := _lost_peers(old, new, current):
+                    reviews.append(dict(file=pos[0], line=pos[1], action="review_removed_terms",
+                                        base_lines=[base], removed_count=lost, touches_edit=True))
             raw = old.encode("utf-8", "surrogateescape")
             if d["end"] == pos[1] and len(raw.strip()) >= 32 and "runtime" not in d:
                 self.units[hashlib.sha256(raw).hexdigest()[:24]] = pos
@@ -118,7 +149,7 @@ class Replacements:
                         self.units[engine, owner, prior] = pos
             for match in _CODE.finditer(new):
                 prior = _before(old, new, *match.span(1))
-                if ((*pos, match[1]) in mentions and prior and 10 <= len(prior) <= 160 and "\x60" not in prior
+                if (match[1] in current and prior and 10 <= len(prior) <= 160 and "\x60" not in prior
                         and re.match(r"[\w.-]+ [\w-]", prior) and prior.split()[0] == match[1].split(" ")[0]):
                     self.commands[prior] = pos
         self.pairs.clear()

@@ -883,6 +883,34 @@ class OrdinaryMaintenance(Knowledge):
         self.write("guide.md", "Match system color settings.\n")
         self.assertEqual(self.view()["maintenance"]["items"][0]["match"], "behavior")
 
+    def test_removed_terms_identify_a_partial_rewrite_without_exposing_old_names(self):
+        before = ("# Transport\n\nThe worker uses `oldLoop` and `parserOne` implementations.\n\n"
+                  "默认使用 `firstMode`、`secondMode`、`thirdMode` 和 `fallbackMode`。\n")
+        after = ("# Transport\n\nThe worker uses automatic selection with `parserOne`, `parserTwo` or `parserThree`.\n\n"
+                 "默认使用 `firstMode` 和 `fallbackMode`。\n")
+        self.write("guide.md", before)
+        self.commit()
+        self.write("guide.md", "Intro\n\n" + after)
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            rows = [r for r in docs["maintenance"]["items"] if r["action"] == "review_removed_terms"]
+            self.assertEqual([(r["line"], r["base_lines"], r["removed_count"]) for r in rows],
+                             [(5, [3], 1), (7, [5], 2)])
+            self.assertNotIn("oldLoop", str(rows))
+            self.assertNotIn("secondMode", str(rows))
+        self.write("guide.md", after.replace("automatic", "`oldLoop` and automatic").replace("和", "、secondMode、thirdMode 和"))
+        self.assertNotIn("review_removed_terms", str(self.view().get("maintenance")))
+
+    def test_removed_terms_ignore_renames_reordering_and_hidden_material(self):
+        sentence = "Enable `rain` and `snow` in winter."
+        rows = [sentence, sentence, sentence, "[ref](https://example.org/`rain`and`snow`)",
+                "```\n" + sentence + "\n```", "## History\n\n" + sentence]
+        self.write("guide.md", "\n\n".join(rows))
+        self.commit()
+        rows[:3] = [sentence.replace("rain", "hail"), "Enable `snow` and `rain` in winter.",
+                    sentence.replace("`rain`", "rain")]
+        self.write("guide.md", "\n\n".join(rows[:3] + [t.replace("`rain`", "") for t in rows[3:]]))
+        self.assertNotIn("review_removed_terms", str(self.view().get("maintenance")))
+
     def test_removed_references_report_base_positions_without_disclosing_destinations(self):
         original = ("# Guide\n\n[Details](https://example.org/guide?private=old-value)\n"
                     "![Map](assets/map.png)\n[Download](files/manual.zip)\n\nKeep this.\n")

@@ -818,6 +818,26 @@ class HistoricalChanges(Documents):
         self.commit()
         return git
 
+    def test_uvicorn_parallel_implementations_survive_http_update(self):
+        if not (Path(os.environ["ARCH4DOCS_HISTORY"]) / "uvicorn").is_dir():
+            self.skipTest("requires uvicorn under ARCH4DOCS_HISTORY")
+        revision = "e1315645035c36af2a8d682ac9f8494aff57cfac"
+        git = self.restore_site("uvicorn", revision)
+        page = "docs/deployment/index.md"
+        original = (self.root / page).read_bytes()
+        pair = b"`uvloop` and `httptools`"
+        self.assertEqual(original.count(pair), 1)
+        choices = b"`zttp`, `httptools` or `h11`"
+        self.write(page, original.replace(pair, choices))
+        docs = service.context(self.root)["architecture"]["documents"]
+        hit, = [row for row in docs["maintenance"]["items"] if row["action"] == "review_removed_terms"]
+        self.assertEqual((hit["file"], hit["line"], hit["base_lines"]), (page, 102, [102]))
+        self.assertEqual(original, git("show", revision + "^:" + page))
+        self.write(page, original.replace(pair, b"`uvloop` and HTTP (" + choices + b")"))
+        docs = self.check(scope="changed")["architecture"]["documents"]
+        self.assertFalse(any(row["action"] == "review_removed_terms"
+                             for row in docs.get("maintenance", {}).get("items", [])))
+
     def test_starlette_external_navigation_preserves_archived_links(self):
         if not (Path(os.environ["ARCH4DOCS_HISTORY"]) / "starlette").is_dir():
             self.skipTest("requires starlette under ARCH4DOCS_HISTORY")

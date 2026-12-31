@@ -7,7 +7,9 @@ import subprocess
 import sys
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import Mock
 
+from cleararch import commands
 from cleararch.adapters import cli
 from cleararch.integrations import setup
 from tests.test_core import ARCH_YML, ProjectCase, git, write
@@ -23,6 +25,14 @@ def commit(root: Path, msg: str = "c") -> subprocess.CompletedProcess:
 
 
 class CliTest(ProjectCase):
+    def test_mcp_launch_is_injected_and_lazy(self):
+        launch = Mock(return_value=7)
+        handler = commands.IntegrationCommands(launch)
+        self.assertIsNone(handler.run(Mock(command="other", maintenance_handler=None), None))
+        launch.assert_not_called()
+        self.assertEqual(handler.run(Mock(command="mcp"), None), 7)
+        launch.assert_called_once_with()
+
     def run_cli(self, *argv: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         cwd = os.getcwd()

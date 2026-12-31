@@ -10,7 +10,13 @@ def configure() -> None:
                                 files=files, storage=storage)
 
 
+def _run_mcp() -> int:
+    # The SDK is optional. CLI startup must work without it.
+    from cleararch.integrations import mcp_server
+    return mcp_server.main()
+
+
 def configure_cli() -> None:
     """Plug the outer-layer commands into the CLI (imported lazily: only CLI runs need it)."""
     from cleararch import commands
-    commands.register()
+    commands.register(_run_mcp)

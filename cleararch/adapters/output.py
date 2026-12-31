@@ -110,6 +110,22 @@ def _architecture(data: dict) -> list[str]:
                     lines.append(f"Matching all {search['groups']} phrase groups within each unit. "
                                  f"{search['scanned']} files searched, {search['skipped']} skipped. "
                                  "Read each match to verify conditions and negation.")
+            if clauses := docs.get("proposition_review"):
+                lines.append("Proposition candidates only. Verify the surrounding scope and all exceptions.")
+                if clauses["limited"]:
+                    lines.append("Some evidence unavailable. Recheck the original files.")
+                for claim in clauses.get("selected", ()):
+                    measure = (f"{claim['operator']} {claim['value']} ({claim['period_kind']}) "
+                               if "operator" in claim else "")
+                    lines.append(f"{claim['file']}:{claim['sentence_line']} [{claim['ordinal']}] {claim['kind']} "
+                                 + measure + " ".join(f"{k}={v!r}" for k, v in claim["evidence"].items()))
+                    if claim["unparsed"]:
+                        lines.append("Read unparsed text in this unit before drawing conclusions.")
+                for item_row in clauses.get("items", ()):
+                    other = item_row["other"]
+                    lines.append(f"Compare [{item_row['source_ordinal']}] to {other['file']}:{other['sentence_line']} "
+                                 f"[{other['ordinal']}]: " + (", ".join(item_row["differences"]) or
+                                                             "no detected field differences; verify scope"))
             if (review := docs.get("quantity_review")) and review["count"]:
                 lines.append(f"{review['count']} possible parallels for {review['literal']} {review['measure']} "
                              f"({review['window']}). Check action, audience and exact time window.")

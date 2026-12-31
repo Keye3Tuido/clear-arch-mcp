@@ -185,6 +185,8 @@ def describe(root, graph, selected, lookup=None):
         if result.get("search", {}).get("more"):
             result["next_offset"] = offset + len(result["occurrences"])
     if paths and not groups:
+        if clauses := navigation.proposition_review(root, facts, focus, query, offset):
+            result["proposition_review"] = clauses
         if review := navigation.quantity_review(facts, focus, query, offset):
             result["quantity_review"] = review
             if review["more"] and not review["broad"]:

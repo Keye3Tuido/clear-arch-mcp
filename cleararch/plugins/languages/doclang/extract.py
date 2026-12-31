@@ -130,8 +130,11 @@ def _facts(path, digest, content):
             visible, links, spans = (parsed[start] if start in parsed else markup.inline_facts(body, prose, refs))
             if spans is None or spans:
                 unit["prose_spans"] = spans
-            elif kind == "paragraph" and (quantity := claims.quantity(body)):
-                unit["quantity"] = quantity
+            elif kind == "paragraph":
+                if quantity := claims.quantity(body):
+                    unit["quantity"] = quantity
+                if propositions := claims.propositions(body):
+                    unit["propositions"] = propositions
         yield {"file": path, "line": start + 1, "kind": "doc.unit", "detail": unit}
         if kind in _INERT:
             continue

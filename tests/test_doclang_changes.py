@@ -462,6 +462,100 @@ class Quantities(Knowledge):
         self.assertEqual([r["target"] for r in self.comparisons()], ["api.py", "api.py"])
 
 
+class Propositions(Knowledge):
+    def test_exact_evidence_and_independent_facets(self):
+        text = "免费用户每天最多导出三份报表，企业邀请用户除外。"
+        self.write("plan.md", "# 套餐\r\n\r\n" + text)
+        self.write("faq.md", "若通过审核，免费用户每个自然日至少导出5次报表。")
+        self.write("mobile.md", "免费用户滚动24小时最多导出3份报表。")
+        self.write("reset.md", "免费用户每天最多重置三次密码。")
+        self.write("admin.md", "管理员每天最多导出三份报表。")
+        self.write("secrets/private.md", text)
+        d = self.view("plan.md", query=":3")
+        p = d["proposition_review"]
+        claim, = p["selected"]
+        self.assertEqual(claim["hash"], unit(d, "plan.md", 3)["hash"])
+        self.assertEqual((claim["period_kind"], claim["value"], claim["operator"]), ("unspecified", "3", "le"))
+        self.assertEqual(claim["evidence"], {"actor": "免费用户", "period": "每天", "bound": "最多",
+                         "action": "导出", "literal": "三", "unit": "份", "object": "报表", "exception": "企业邀请用户"})
+        self.assertEqual({k: text[a:b] for k, (a, b) in claim["fields"].items()}, claim["evidence"])
+        changes = {x["other"]["file"]: set(x["differences"]) for x in p["items"]}
+        self.assertEqual(changes, {"faq.md": {"operator", "value", "unit", "period", "period_kind",
+                                                "trigger", "condition", "exception"},
+                                   "mobile.md": {"period_kind", "period", "exception"}})
+        self.assertNotIn("proposition_review", self.view("secrets/private.md", query=":1"))
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_remaining_context_and_multiple_statements_keep_distinct_addresses(self):
+        body = ("The default timeout for network inactivity is five seconds. Only for new clients.\n"
+                "The default timeout for network inactivity is 10 seconds.")
+        self.write("usage.md", body)
+        v = self.view("usage.md", query=":2")["proposition_review"]
+        self.assertEqual([(r["ordinal"], r["value"]) for r in v["selected"]], [(0, "5"), (1, "10")])
+        claim = v["selected"][1]
+        self.assertEqual((claim["line"], claim["sentence_line"]), (1, 2))
+        start, end = claim["fields"]["literal"]
+        self.assertEqual(body[start:end], "10")
+        a, b = claim["unparsed"][0]
+        self.assertIn("Only for new clients", body[a:b])
+        self.assertEqual(v["items"][0]["differences"], ["value"])
+        self.assertEqual(v["count"], 1)
+
+    def test_unknown_and_negative_forms_never_infer_a_limit(self):
+        texts = ["用户每天最多导出三份或十份报表。", "用户每天最多导出一百二十份报表。",
+                 "用户每天最多不能导出三份报表。", "成员每天最多导出3份报表？",
+                 "Users may not export at most five reports daily.", "Users may export at most 3 or 5 reports daily.",
+                 "`Users may export up to five reports daily.`", "~~~\n用户每天最多导出三份报表。\n~~~"]
+        body = "\n\n".join(texts)
+        file = self.write("notes.md", body)
+        self.assertFalse(any(f["detail"].get("propositions") for f in self.graph()[0].facts if f["kind"] == "doc.unit"))
+        self.assertEqual(file.read_bytes(), body.encode())
+
+    def test_ambiguous_prefixes_and_fragments_are_not_conditions(self):
+        for i, text in enumerate(("当前版本，默认启用日志。", "若干天后，服务恢复。",
+                                  "If enabled, clients may...", "Members who can read are welcome.")):
+            self.write(f"{i}.md", text)
+            self.assertNotIn("proposition_review", self.view(f"{i}.md", query=":1"))
+        self.write("en.md", "If registered, members may borrow up to two books daily.")
+        p = self.view("en.md", query=":1")["proposition_review"]["selected"][0]
+        self.assertEqual((p["evidence"]["condition"], p["operator"], p["value"]), ("registered", "le", "2"))
+
+    def test_condition_converse_and_modal_are_not_interchangeable(self):
+        self.write("a.md", "如果已登记，则允许进入，否则拒绝入馆。")
+        self.write("b.md", "只有已登记，才允许进入。")
+        self.write("c.md", "如果未登记，则允许进入。")
+        d = self.view("a.md", query=":1")["proposition_review"]
+        self.assertEqual(d["selected"][0]["evidence"]["otherwise"], "否则拒绝入馆")
+        self.assertEqual(d["count"], 1)
+        self.assertEqual(d["items"][0]["differences"], ["trigger", "consequence", "otherwise"])
+        self.write("d.md", "Staff must keep receipts.")
+        self.write("e.md", "Staff must not keep receipts.")
+        rel = self.view("d.md", query=":1")["proposition_review"]
+        self.assertEqual(rel["items"][0]["differences"], ["modal"])
+        self.assertEqual(rel["items"][0]["other"]["evidence"]["modal"], "must not")
+        self.assertNotIn("operator", rel["selected"][0])
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_review_paging_and_invalidation(self):
+        self.write("club.md", "Members may borrow up to three books daily, except guests.")
+        for i in range(14):
+            self.write(f"area{i:02}.md", "Members must borrow at least 4 books every 24 hours.")
+        def review(offset=0):
+            return self.view("club.md", query=":1", offset=offset)["proposition_review"]
+        first = review()
+        self.assertEqual((first["count"], first["next_offset"]), (14, 12))
+        self.assertEqual(len(review(12)["items"]), 2)
+        row = first["items"][0]
+        self.assertEqual(row["other"]["period_kind"], "interval")
+        self.assertIn("modal", row["differences"])
+        entry = decision(unit(self.view("club.md"), "club.md", 1),
+                         unit(self.view("area00.md"), "area00.md", 1), "independent", subject=first["subject"])
+        service.record_decisions(self.root, [entry])
+        self.assertEqual(review()["count"], 13)
+        self.write("area00.md", "Members must borrow at least 5 books every 24 hours.")
+        self.assertEqual(review()["count"], 14)
+
+
 class ProseQuantities(Knowledge):
     def test_common_number_does_not_extend_normal_pagination(self):
         self.write("seed.md", "每天可以申请三次。\n")

@@ -281,6 +281,97 @@ def _code_hits(lookup, text, source, identifiers, start):
             for term, (kind, line) in found.items()]
 
 
+def proposition_review(root, facts, focus, query, offset):
+    """Expand only the requested propositions and one page of same-topic evidence."""
+    if len(focus) != 1 or not (m := re.fullmatch(r":([1-9]\d{0,8})", query.strip())):
+        return None
+    path, line = next(iter(focus)), int(m[1])
+    if _private(Path(path)):
+        return None
+    seed = next((f for f in facts if f["file"] == path and f["kind"] == "doc.unit"
+                 and f["line"] <= line <= f["detail"]["end"]), None)
+    if not seed or not seed["detail"].get("propositions"):
+        return None
+    digests = {f["file"]: f["detail"]["hash"] for f in facts if f["kind"] == "doc.file"}
+    lines = {}
+
+    def expand(f, i, part):
+        file, n, unit = f["file"], f["line"], f["detail"]
+        if file not in lines:
+            raw = storage().source(root, Path(file), _FILE_LIMIT)
+            if not raw or hashlib.sha256(raw).hexdigest() != digests.get(file):
+                return None
+            lines[file] = raw.decode("utf-8-sig").splitlines()
+        body = "\n".join(lines[file][n - 1:unit["end"]])
+        if hashlib.sha256(body.encode()).hexdigest()[:24] != unit["content"]:
+            return None
+        # Unparsed context (a trailing exception, for example) must remain
+        # visible even when the recognized fields happen to agree.
+        cursor, residual = 0, []
+        for clause in unit["propositions"]:
+            a, b = clause["span"]
+            if body[cursor:a].strip(" \t\n.!。！;；"):
+                residual.append([cursor, a])
+            cursor = b
+        if body[cursor:].strip(" \t\n.!。！;；"):
+            residual.append([cursor, len(body)])
+        return {"file": file, "line": n, "hash": unit["hash"], "ordinal": i,
+                "sentence_line": n + body.count("\n", 0, part["span"][0]),
+                "section": unit["section"][:128], "span": part["span"], "fields": part["fields"],
+                "unparsed": residual,
+                "evidence": {k: body[a:b] for k, (a, b) in part["fields"].items()},
+                **{k: part[k] for k in ("kind", "operator", "value", "period_kind") if k in part}}
+
+    selected, topics = [], defaultdict(list)
+    for i, part in enumerate(seed["detail"]["propositions"]):
+        row = expand(seed, i, part)
+        if not row:
+            return {"limited": True, "reason": "Recheck source size and current bytes before interpreting."}
+        selected.append(row)
+        topics[part["topic"]].append(row)
+    subject = "proposition comparison"
+    reviewed = set()
+    if len(selected) == 1:
+        for f in facts:
+            if f["kind"] != "doc.relation":
+                continue
+            d = f["detail"]
+            if d["status"] == "confirmed" and d["role"] == "independent" and d["subject"] == subject:
+                a, b = (f["file"], f["line"]), (d["target"], d["target_line"])
+                if (path, seed["line"]) in (a, b):
+                    reviewed.add(b if a == (path, seed["line"]) else a)
+    items, count, limited = [], 0, False
+    for f in facts:
+        if f["kind"] != "doc.unit":
+            continue
+        parts = f["detail"].get("propositions", ())
+        if len(parts) == 1 and (f["file"], f["line"]) in reviewed:
+            continue
+        for i, part in enumerate(parts):
+            if part["topic"] not in topics or _private(Path(f["file"])):
+                continue
+            for source in topics[part["topic"]]:
+                if f is seed and i <= source["ordinal"]:
+                    continue
+                count += 1
+                if not offset < count <= offset + 12:
+                    continue
+                other = expand(f, i, part)
+                if not other:
+                    limited = True
+                    continue
+                diff = [k for k in ("operator", "value", "period_kind") if source.get(k) != other.get(k)]
+                diff += [k for k in ("period", "unit", "modal", "trigger", "condition", "exception",
+                                      "consequence", "otherwise")
+                         if source["evidence"].get(k) != other["evidence"].get(k)]
+                items.append({"source_ordinal": source["ordinal"], "other": other, "differences": diff})
+    result = {"selected": selected, "items": items, "count": count, "limited": limited, "subject": subject,
+              "status": "candidate", "more": count > offset + 12}
+    if result["more"]:
+        result["next_offset"] = offset + 12
+    return result
+
+
 def quantity_review(facts, focus, query, offset):
     """Find weak parallels on demand. These never enter the graph or the rule catalogue."""
     if len(focus) != 1 or not (m := re.fullmatch(r":([1-9]\d{0,8})", query.strip())):

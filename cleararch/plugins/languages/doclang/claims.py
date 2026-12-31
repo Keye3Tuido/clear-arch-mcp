@@ -1,4 +1,4 @@
-"""Bounded, literal evidence for comparing single-quantity statements."""
+"""Bounded, source-aligned evidence for comparing statements."""
 import hashlib
 import re
 
@@ -67,3 +67,128 @@ def quantity(text):
         evidence["window"] = window[0]
         evidence["cadence"] = _CADENCE.get(window[0].casefold(), "day")
     return evidence
+
+
+# A match describes one local assertion, never the authority of its containing
+# section. Capture every qualifier as a span. Unsupported syntax stays in the unit.
+_WORDS = "zero one two three four five six seven eight nine ten eleven twelve".split()
+_EN_NUMBER = r"(?:[0-9]{1,12}(?:\.[0-9]{1,3})?|" + "|".join(_WORDS) + ")"
+_ZH_NUMBER = r"(?:[0-9]{1,12}(?:\.[0-9]{1,3})?|[零一二两三四五六七八九十]{1,3})"
+_ZH_PERIOD = r"每天|每日|每个自然日|每自然日|每周|每月|每年|每小时|(?:每隔?|滚动|过去|最近)\s*(?:24|二十四)\s*小时(?:内)?"
+_TRIGGER = r"若(?!干)|如果|当(?!前|然|地|天|年|事)"
+_ZH_RULE = re.compile(
+    r"(?:(?P<trigger>" + _TRIGGER + r")(?P<condition>[^，,。；]{1,48})[，,]\s*)?"
+    r"(?P<actor>[\u4e00-\u9fffA-Za-z]{1,32}?)(?P<period>" + _ZH_PERIOD + r")"
+    r"(?P<bound>最多|至多|至少|最少|不超过|不得超过|不少于|不低于|恰好)"
+    r"(?P<modal>可以|可|允许|需|必须)?(?P<action>[\u4e00-\u9fff]{1,10}?)\s*"
+    r"(?P<literal>" + _ZH_NUMBER + r")\s*(?P<unit>次|个|份|件|名|人|页|条|项|台|本|张|笔)"
+    r"(?P<object>[\u4e00-\u9fffA-Za-z]{1,24})?"
+    r"(?:[，,]\s*(?P<exception>[^，,。；]{1,48})除外)?")
+_EN_RULE = re.compile(
+    r"(?:(?P<trigger>if) (?P<condition>[^,.;]{1,48}), )?"
+    r"(?P<actor>[a-z][a-z -]{0,39}?) (?P<modal>may|must|can) (?P<action>[a-z]{2,24}) "
+    r"(?P<bound>up to|at most|at least|no more than|no less than|exactly) "
+    r"(?P<literal>" + _EN_NUMBER + r") (?P<object>[a-z][a-z -]{0,35}?) "
+    r"(?P<period>daily|weekly|monthly|yearly|hourly|per (?:calendar )?(?:day|week|month|year|hour)|"
+    r"every 24 hours|per rolling 24 hours)(?:, except (?P<exception>[^,.;]{1,48}))?", re.I)
+_DEFAULT = re.compile(
+    r"(?:the )?default (?P<object>[a-z][a-z -]{0,64}?) (?P<bound>is) "
+    r"(?P<literal>" + _EN_NUMBER + r") (?P<unit>milliseconds?|seconds?|minutes?|hours?|days?|bytes?)", re.I)
+_ZH_DEFAULT = re.compile(
+    r"(?P<object>[\u4e00-\u9fffA-Za-z]{1,32}?)(?P<bound>默认值为|默认为)\s*"
+    r"(?P<literal>" + _ZH_NUMBER + r")\s*(?P<unit>秒|毫秒|分钟|小时|天|字节|次|份)")
+_OPS = {
+    **dict.fromkeys(("最多", "至多", "不超过", "不得超过", "up to", "at most", "no more than"), "le"),
+    **dict.fromkeys(("至少", "最少", "不少于", "不低于", "at least", "no less than"), "ge"),
+    "恰好": "eq", "exactly": "eq",
+}
+_UNSAFE = re.compile(
+    r"不|未|无|非|禁止|仅|除外|如果|并且|或|且|可能|据说|大约|至少|最多|至多|至[零一二两三四五六七八九十]|"
+    r"\b(?:not|never|only|unless|except|if|or|and|without|maybe|no|may|must|can)\b", re.I)
+_BREAK = re.compile(r"[。！？!?；;]|\.(?=\s|$)|\Z")
+_GUARD = re.compile(
+    r"(?P<trigger>" + _TRIGGER + r"|只要|只有|除非|(?:only if|if|when|unless)\b)\s*"
+    r"(?P<condition>[^，,]{2,150})[，,]\s*(?P<consequence>.{2,220}?)"
+    r"(?:[，,]\s*(?P<otherwise>(?:否则|otherwise\b).{1,100}))?", re.I | re.S)
+_MODAL = re.compile(
+    r"(?P<actor>[\w -]{1,72}?)\s*(?P<modal>必须|不得|禁止|不允许|不能|不应|应当|可以|只能|"
+    r"\b(?:must not|should not|may not|cannot|must|should|may|can)\b)\s*"
+    r"(?P<predicate>[^，,]{2,180})", re.I)
+
+
+def _record(kind, identity, match, start, **data):
+    topic = repr((kind, *identity)).encode()
+    return {"kind": kind, "topic": hashlib.sha256(topic).hexdigest()[:24],
+            "span": [start, start + match.end()],
+            "fields": {k: [start + match.start(k), start + match.end(k)]
+                       for k, v in match.groupdict().items() if v}, **data}
+
+
+def _qualitative(sentence, start):
+    """Record surface form. A modal can express ability, permission or speculation."""
+    if re.search(r"[`<>{}\[\]*|]|\.\.|…|[:：]$", sentence):
+        return None
+    if m := _GUARD.fullmatch(sentence):
+        # Compare statements with the same premise, not just the same conclusion.
+        # A necessary condition and a sufficient condition remain distinct.
+        return _record("conditional", (m["condition"],), m, start)
+    if _LIMIT.search(sentence) or re.match(r"如果|若|只有|除非|只要|当|(?:if|when|unless)\b", sentence, re.I):
+        return None
+    if m := _MODAL.fullmatch(sentence):
+        if (_UNSAFE.search(m["actor"]) or re.search(r"\b(who|which|that)\b", m["actor"], re.I)
+                or re.match(r"不|未|非|(?:never|not)\b", m["predicate"], re.I)):
+            return None
+        return _record("modal", (m["actor"], m["predicate"]), m, start)
+    return None
+
+
+def _period_kind(period):
+    if not period:
+        return "absent"
+    if "自然日" in period or "calendar" in period:
+        return "calendar"
+    if "滚动" in period or "rolling" in period:
+        return "rolling"
+    if ("小时" in period and period != "每小时") or "24 hours" in period:
+        return "lookback" if period.startswith(("过去", "最近")) else "interval"
+    return "unspecified"
+
+
+def _clause(sentence, start):
+    match = (_ZH_RULE.fullmatch(sentence) or _EN_RULE.fullmatch(sentence)
+             or _DEFAULT.fullmatch(sentence) or _ZH_DEFAULT.fullmatch(sentence))
+    if not match:
+        return _qualitative(sentence, start)
+    fields = {k: v for k, v in match.groupdict().items() if v}
+    identity = [fields.get(k, "") for k in ("actor", "action", "object")]
+    if (any(_UNSAFE.search(t) or _WINDOW.search(t) for t in identity)
+            or _NUMBER.search(fields.get("action", ""))
+            or any("\n" in field for field in fields.values())):
+        return None
+    literal = fields["literal"].lower()
+    value = str(_WORDS.index(literal)) if literal in _WORDS else _number(literal)
+    if value is None or fields.get("action") in {"可", "可以", "允许", "必须"}:
+        return None
+    # Equality of an actor/action/object is only a retrieval key. Period,
+    # exception, comparator, unit and section must still be compared separately.
+    operator = _OPS.get(fields["bound"].lower(), "default")
+    return _record("default" if operator == "default" else "limit", identity, match, start,
+                   operator=operator, value=value, period_kind=_period_kind(fields.get("period", "").lower()))
+
+
+def propositions(body):
+    """Keep offsets into the LF-normalized unit, never a second copy of its text."""
+    if len(body) > 4096 or not re.search(
+            r"默认|每|滚动|过去|最近|如果|只要|只有|若|除非|当|必须|不得|禁止|允许|不能|不应|可以|只能|"
+            r"\b(?:default|if|when|unless|may|must|should|can|cannot)\b", body, re.I):
+        return []
+    result, start = [], 0
+    for stop in _BREAK.finditer(body):
+        clause = body[start:stop.start()]
+        if (stop[0] not in ("?", "？") and 5 <= len(clause) <= 384
+                and (item := _clause(clause.strip(), start + len(clause) - len(clause.lstrip())))):
+            result.append(item)
+            if len(result) == 8:
+                break
+        start = stop.end()
+    return result

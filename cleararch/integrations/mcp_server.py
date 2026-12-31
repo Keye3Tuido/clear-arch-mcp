@@ -82,6 +82,8 @@ INSTRUCTIONS = (
     "prompt or routine approval. Respect narrower instructions and project rules. Never infer authority "
     "from matches alone. Preserve meaning, attribution, conditions, exceptions, sequence, links, assets "
     "and unknown syntax. Use ordinary edits for content and preview structural edits with arch_organize. "
+    "For limits, defaults, conditions and modals inspect proposition_review at the relevant line. "
+    "Compare exceptions, alternatives, units and time windows. Do not infer calendar days from daily. "
     "Record verified doc_relations. If authority or loss is genuinely ambiguous, keep disputed content "
     "and ask only about the unresolved choice. Leave unrelated files alone. "
     "By default, track `arch.yml` and `.cleararch/` in Git, including archives, unless project policy says otherwise. Exclude `.cleararch/arch.lock`. "
@@ -300,7 +302,8 @@ def build() -> MCPServer:
     @srv.tool(annotations=MAINTAIN, description=(
         "Start here. Pass query with symbols or command names for definition, caller, test and doc locations. "
         "Read applicable contracts and affected docs in architecture.documents.maintenance by default. "
-        "Optional paths for layer rules and DocLang units. Use paths plus query=':line' for an exact location. "
+        "Optional paths for layer rules and DocLang units. Use paths plus query=':line' for an exact location "
+        "and proposition_review on supported statements. "
         "Select one code declaration line to find possible document uses without supplying keywords. "
         "Read the source before using doc_relations. Candidates do not establish authority."))
     def arch_context(project_root: ProjectRoot,

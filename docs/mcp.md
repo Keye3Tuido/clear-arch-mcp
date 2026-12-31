@@ -55,6 +55,8 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 
 查询单份文档的具体行时，`unit_impact` 追踪相关单元和使用方，`impact` 保留整文件范围。将 `architecture.documents.next_offset` 作为 `doc_offset` 传回相同查询，可逐页获取文档结果。
 
+若该段包含可识别的限额、默认值、条件句或情态句，`architecture.documents.proposition_review` 提供原文字段、未解析范围和同主题候选。对照结果单独使用 `proposition_review.next_offset` 翻页。字段差异需要结合原文核实，见[按原句核对约束](doclang.md#按原句核对约束)。
+
 变更使依赖证据过期或明确的使用链接失效时，查看 `impact.review` 和 `unit_impact.review`。`additional` 给出有效依赖之外还需复核的文件数，`examples` 按离失效环节的步数展示路径。先核实失效位置，再沿路径检查下游。
 
 日常开发沿用普通查询和变更检查。针对当前路径的直接约束、待复核关系和标识符线索见 `architecture.documents.maintenance`，跨文件影响见 `impact`。`possible_use` 只用于定位原文，不能据此自动改写。Agent 默认一并维护已核实受影响的内容，遵守项目规则和用户限定范围。

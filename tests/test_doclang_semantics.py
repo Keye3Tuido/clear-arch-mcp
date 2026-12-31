@@ -850,6 +850,12 @@ class Semantics(Documents):
                 parallel, = docs["quantity_review"]["items"]
                 self.assertEqual((parallel["file"], parallel["window"]), ("terms.md", "every 24 hours"))
                 self.assertEqual(docs["totals"]["relation"], 3)
+                self.write("exports.md", "会员每天最多导出三份报表，访客除外。\n")
+                self.write("manual.md", "会员每个自然日最多导出5份报表。\n")
+                docs = (await call("arch_context", paths=["exports.md"], query=":1"))["architecture"]["documents"]
+                comparison, = docs["proposition_review"]["items"]
+                self.assertEqual(comparison["other"]["file"], "manual.md")
+                self.assertIn("exception", comparison["differences"])
                 self.write("fees.md", "# Billing\n\nMembers pay annually.\n")
                 self.write("join.md", "# Join\n\nMembers pay annually.\n")
                 options = dict(path="join.md", actions=["centralize"], start_line=3, canonical="fees.md")

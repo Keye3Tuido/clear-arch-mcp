@@ -48,6 +48,9 @@ def _brief(data):
     for k, v in data.items():
         if k == "prose_spans":
             continue
+        if k == "propositions":
+            row["proposition_count"] = len(v)
+            continue
         if isinstance(v, str) and len(v) > 256:
             row[k] = v[:255] + "…"
             row["truncated"] = True

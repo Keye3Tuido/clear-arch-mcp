@@ -149,6 +149,8 @@ def _facts(path, digest, content):
         if (kind == "paragraph" and history_level is None and (not scopes or not scopes[-1][0])
                 and (runtime := _RUNTIME.fullmatch(body))):
             unit["runtime"] = [runtime["version"], (runtime["project"] or "").casefold()]
+        if kind == "heading" and (history_level is not None or example):
+            unit["section_role"] = "history" if history_level is not None else "example"
         unit["section"] = stack[-1][1] if stack else ""
         # A moved paragraph may still belong to the same section. The same words
         # under a different heading are not sufficient to reuse a semantic decision.

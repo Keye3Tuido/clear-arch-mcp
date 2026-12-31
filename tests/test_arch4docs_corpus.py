@@ -186,6 +186,7 @@ class HistoricalChanges(Documents):
         start = time.perf_counter()
         work = service.context(self.root)["architecture"]["documents"].get("maintenance", {})
         elapsed = time.perf_counter() - start
+        self.first_page = work.get("items", ())
         points = {(r["file"], r["line"]) for r in work.get("items", ())}
         missed = [(p, n) for p, n, _ in witnesses if (p, n) not in points]
         print(revision[:7], "first page missed", missed, "priority", work.get("priority_total", 0),
@@ -223,6 +224,13 @@ class HistoricalChanges(Documents):
             ],
         }
         metadata = os.environ["ARCH4DOCS_PANEL"] != "source"
+        # (old insertion boundary, start of the relevant old section).
+        # Multiple insertions may belong to the same section.
+        anchors = {
+            "392dbe4": {121: 105}, "2a08edc": {676: 668}, "dc45916": {431: 430},
+            "a793da2": {845: 794}, "3e809b6": {297: 294, 331: 294},
+            "04cca3b": {376: 359, 399: 359, 416: 359}, "aef5599": {405: 357},
+        }
         totals = {}
         for project, samples in panel.items():
             repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / project
@@ -237,21 +245,29 @@ class HistoricalChanges(Documents):
                     "git", "-C", str(repo), "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
                     "--diff-filter=M", "-U0", rev + "^", rev, "--", "docs/*.md", ":(exclude)docs/about/release-notes.md"
                 ]).decode()
-                hits = edits = additions = 0
+                suggested = {(r["file"], r["line"]) for r in case.first_page if r["action"] == "review_addition"}
+                hits = edits = additions = located = 0
+                outside = set(suggested)
                 for block in patch.split("diff --git ")[1:]:
                     path = block.split(" b/", 1)[0][2:]
                     for start, size in re.findall(r"^@@ -(\d+)(?:,(\d+))? ", block, re.M):
                         if size == "0":
                             additions += 1
+                            heading = anchors[rev[:7]][int(start)]
+                            matches = {(file, n) for file, n in suggested if file == path and heading <= n <= int(start)}
+                            located += bool(matches)
+                            outside -= matches
                             continue
                         edits += 1
                         hits += any((path, n) in points for n in range(int(start), int(start) + int(size or 1)))
                 self.assertGreater(edits + additions, 0)
-                print(rev[:7], category, "old hunks", hits, "/", edits, "insertions", additions)
-                counts = totals.setdefault(category, [0, 0, 0, 0, 0])
-                for i, value in enumerate((1, hits > 0, hits, edits, additions)):
+                print(rev[:7], category, "old hunks", hits, "/", edits, "insertions", located, "/", additions,
+                      "outside insertion targets", sorted(outside))
+                counts = totals.setdefault(category, [0] * 7)
+                for i, value in enumerate((1, hits > 0, hits, edits, additions, located, len(outside))):
                     counts[i] += value
-        print("metadata", metadata, "cases, any hit, matched hunks, old hunks, insertion hunks", totals)
+        print("metadata", metadata, "cases, any old hit, matched hunks, old hunks, insertions, located, outside", totals)
+        self.assertEqual(sum(v[4] for v in totals.values()), 10)
         self.assertEqual(sum(v[0] for v in totals.values()), 16)
 
     @unittest.skipIf(sys.version_info < (3, 11), "dependency comparison uses standard TOML support")
@@ -284,6 +300,32 @@ class HistoricalChanges(Documents):
         self.assertNotIn("maintenance", docs)
         self.assertFalse(any(f["detail"].get("package") == "rfc3986" for f in self.graph()[0].facts
                              if f["kind"] == "doc.unit"))
+
+    def test_mkdocs_new_api_has_an_existing_neighbor(self):
+        rev = "dc45916aa1cc4b4d4796dd45656bd1ff60d4ce44"
+        path = "docs/dev-guide/plugins.md"
+        self.replay("mkdocs", rev, [(path, 430, "event_priority")])
+        rows = [r for r in self.first_page if r["action"] == "review_addition"]
+        self.assertEqual([(r["file"], r["line"], r["edited_name"]) for r in rows],
+                         [(path, 430, "mkdocs.plugins.CombinedEvent")])
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "mkdocs"
+        expected = subprocess.check_output(["git", "-C", str(repo), "show", rev + ":" + path])
+        original = (self.root / path).read_bytes().splitlines(keepends=True)
+        original[431:431] = expected.splitlines(keepends=True)[431:437]
+        self.assertEqual(self.write(path, b"".join(original)).read_bytes(), expected)
+        work = service.context(self.root, ["mkdocs/plugins.py"])["architecture"]["documents"]["maintenance"]
+        self.assertFalse(any(r["action"] == "review_addition" for r in work["items"]))
+
+    @unittest.skipIf(sys.version_info < (3, 11), "extra comparison uses standard TOML support")
+    def test_httpx_new_decoder_has_list_and_prose_anchors(self):
+        rev = "392dbe45f086d0877bd288c5d68abf860653b680"
+        self.replay("httpx", rev, [], metadata=True)
+        self.assertEqual({(r["file"], r["line"], r["match"]) for r in self.first_page
+                          if r["action"] == "review_addition"}, {
+            ("docs/index.md", 121, "optional_group"),
+            ("docs/quickstart.md", 101, "registry_peers"),
+            ("docs/quickstart.md", 365, "registry_peers"),
+        })
 
     def test_httpx_python_floor(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "httpx"

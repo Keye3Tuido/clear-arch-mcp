@@ -6,6 +6,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
+from . import additions
 from .ports import files, storage
 
 _SOURCE_SUFFIXES = frozenset("""
@@ -304,8 +305,11 @@ def return_change(before, after, returns):
         returns[name] = old[4] if name not in returns else None
 
 
-def option_evidence(root, facts, hints, returns, limits, paths, metadata):
+def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth, extras):
     """Search only public, hash-verified examples. No examples are executed or cached."""
+    if extras or any(growth):
+        public = {f["file"] for f in facts if f["kind"] == "doc.file" and not _private(Path(f["file"]))}
+        yield from additions.evidence(facts, public, *growth, extras)
     runtime, removed = metadata
     if not hints and not paths and not runtime and not removed:
         return

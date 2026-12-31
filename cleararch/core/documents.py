@@ -6,7 +6,7 @@ from pathlib import Path
 from cleararch.domain import doc_plan, documents, knowledge
 from cleararch.domain.model import Violation
 
-from . import doc_relations, navigation, ports, project_metadata
+from . import additions, doc_relations, navigation, ports, project_metadata
 from .graph import Dep, Graph
 
 
@@ -152,7 +152,7 @@ def link(root: Path, graph: Graph, inventory: list[str] | None = None, *, is_doc
     return issues
 
 
-def _edited_units(root, facts, scope, base, hints, returns):
+def _edited_units(root, facts, scope, base, hints, returns, candidates):
     """Rank only. Keep file-level evidence on missing history, deletion or large changes."""
     pages = {f["file"] for f in facts if f["kind"] == "doc.file" and f["file"] in scope}
     # Include already bound endpoints even for languages outside symbol search.
@@ -168,7 +168,7 @@ def _edited_units(root, facts, scope, base, hints, returns):
     try:
         patch = ports.vcs().run(root, "-c", "core.quotePath=false", "--literal-pathspecs", "diff",
                                 "--relative", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
-                                "--diff-filter=M", "--dst-prefix=b/", "-U0", base, "--", *sorted(pages))
+                                "--diff-filter=M", "--full-index", "--dst-prefix=b/", "-U0", base, "--", *sorted(pages))
     except (ports.VcsError, OSError):
         return set()
     lines = set()
@@ -176,11 +176,14 @@ def _edited_units(root, facts, scope, base, hints, returns):
     in_hunk = False
     if len(patch) > 2_000_000:
         return set()
-    previous = ""
+    previous = old_id = ""
     for row in patch.split("\n"):
         if row.startswith("diff --git "):
             page = None
+            old_id = ""
             in_hunk = False
+        elif page is None and row.startswith("index "):
+            old_id = row[6:].partition("..")[0]
         elif row.startswith("+++ b/") and page is None:
             page = row[6:].rstrip("\t")
         elif page in pages and row.startswith("@@ -"):
@@ -189,11 +192,14 @@ def _edited_units(root, facts, scope, base, hints, returns):
             if len(lines) + size > 8192:
                 hints.clear()
                 returns.clear()
+                candidates.clear()
                 return set()
             lines.update((page, n) for n in range(first, first + size))
             in_hunk = True
         elif in_hunk and page in code and row.startswith(("+", "-")):
             navigation.option_names(row[1:], hints, removed=row.startswith("-"))
+            if page.endswith(".py") and row.startswith("+") and additions.interesting(row[1:]):
+                candidates[page] = old_id
             if (row.startswith("+") and previous.startswith("-") and page.endswith((".py", ".pyi"))
                     and len(returns) < 64):
                 navigation.return_change(previous[1:], row[1:], returns)
@@ -239,14 +245,16 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
             cross_file = any(p in graph.files and p not in pages for p in focus)
         ordinary = scope and not query.strip()
         dirty = scope & lookup[5] if lookup and len(lookup) > 5 else scope
-        hints, returns = {}, {}
-        edited = (_edited_units(root, facts, dirty & graph.files, doc_base, hints, returns)
+        hints, returns, candidates = {}, {}, {}
+        edited = (_edited_units(root, facts, dirty & graph.files, doc_base, hints, returns, candidates)
                   if ordinary and dirty and doc_base else set())
         limits = set()
         paths_changed = navigation.code_paths(dirty, limits) if ordinary else ()
-        metadata = (project_metadata.changes(root, doc_base, limits)
+        extras = {}
+        metadata = (project_metadata.changes(root, doc_base, limits, extras)
                     if ordinary and "pyproject.toml" in dirty else ({}, set()))
-        evidence = navigation.option_evidence(root, facts, hints, returns, limits, paths_changed, metadata)
+        growth = additions.compare(root, doc_base, candidates, limits)
+        evidence = navigation.option_evidence(root, facts, hints, returns, limits, paths_changed, metadata, growth, extras)
         mentions = navigation.edited_mentions(facts, edited) if edited else set()
         leads = navigation.proposition_leads(facts, scope, edited) if ordinary else ()
         if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file, leads=leads,

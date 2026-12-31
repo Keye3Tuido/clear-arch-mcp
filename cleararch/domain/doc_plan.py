@@ -20,7 +20,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
     if not focus and not terms:
         return None
     buckets = {k: [] for k in ("repair_reference", "recheck_relation", "resolve_conflict", "disambiguate",
-                               "direct", "review_resource", "related_name", "heading", "option", "constraint",
+                               "direct", "review_resource", "review_addition", "related_name", "heading", "option", "constraint",
                                "compare", "sync", "possible_use", "review_proposition", "other_mentions")}
     priority = 0
     seen = set()
@@ -99,12 +99,14 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
     # Keep every example address. Repeated inline mentions in one file can follow the first.
     inline_seen = set()
     for name, line, option, origin in evidence:
-        identity = (name, line, "possible_use", None, None, option)
+        addition = origin in ("api_neighbor", "optional_group", "registry_peers")
+        action = "review_addition" if addition else "possible_use"
+        identity = (name, line, action, None, None, option)
         if identity in seen:
             continue
         seen.add(identity)
         primary = ("heading", "predicate", "return_value", "option_behavior", "runtime", "removed_dependency")
-        group = "heading" if origin in primary else "option"
+        group = action if addition else "heading" if origin in primary else "option"
         if origin == "inline":
             if (name, option) in inline_seen:
                 group = "other_mentions"
@@ -112,12 +114,12 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
         priority += group != "other_mentions"
         bucket = buckets[group]
         if len(bucket) < offset + _PAGE:
-            bucket.append({"file": name, "line": line, "action": "possible_use",
+            bucket.append({"file": name, "line": line, "action": action,
                            "edited_name": option, "match": origin})
     if seen:
         rows = [r for group in buckets.values() for r in group]
         result = {"total": len(seen), "items": rows[offset:offset + _PAGE]}
-        if priority and any(buckets[k] for k in ("direct", "review_resource", "related_name", "heading", "option")):
+        if priority and any(buckets[k] for k in ("direct", "review_resource", "review_addition", "related_name", "heading", "option")):
             result["priority_total"] = priority
             result["offset"] = offset
         return result

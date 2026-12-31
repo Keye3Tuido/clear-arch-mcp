@@ -633,6 +633,84 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_registry_cache_checks_both_versions_and_rebinds_docs(self):
+        table = 'MODES = {"plain": Plain, "quick": Quick%s}\n'
+        self.write("modes.py", table % "")
+        self.write("guide.md", "Use `plain` or `quick`.\n")
+        self.commit()
+        self.write("modes.py", table % ', "long": Long')
+
+        def labels():
+            rows = self.view("modes.py").get("maintenance", {}).get("items", ())
+            return [r["edited_name"] for r in rows if r["action"] == "review_addition"]
+
+        self.assertEqual(labels(), ["long"])
+        self.write("guide.md", "Use `plain` or `quick` or `long`.\n")
+        self.assertFalse(labels())
+        self.write("modes.py", table % ', "short": Short')
+        self.assertEqual(labels(), ["short"])
+        self.write("modes.py", table % ', "long": Long')
+        self.commit()
+        self.write("modes.py", table % ', "short": Short')
+        self.assertFalse(labels())
+
+    def test_optional_group_needs_two_distinct_list_entries_and_disappears_after_update(self):
+        if sys.version_info < (3, 11):
+            self.skipTest("extra comparison uses standard TOML support")
+        old = '[project]\nname="lib"\n[project.optional-dependencies]\na=["one"]\nb=["two"]\n'
+        self.write("pyproject.toml", old)
+        items = "# Dependencies\n\n- `one` with `lib[a]`\n- `two` with `lib[b]`\n"
+        self.write("guide.md", items)
+        self.write("other.md", items.replace("lib[", "other["))
+        self.write("single.md", items.replace("\n- `two`", " and `two`"))
+        self.write("config/guide.md", items)
+        self.commit()
+        self.write("pyproject.toml", old.replace('b=["two"]', 'c=["three"]'))
+        self.assertNotIn("maintenance", self.view())
+        self.write("pyproject.toml", old + 'c=["three"]\n')
+        row, = self.view()["maintenance"]["items"]
+        self.assertEqual((row["file"], row["line"], row["edited_name"]), ("guide.md", 4, "lib[c]"))
+        self.write("guide.md", items + "- `three` with `lib[c]`\n")
+        self.assertNotIn("maintenance", self.view("pyproject.toml"))
+
+    def test_addition_budget_is_visible_and_skips_protected_paths(self):
+        for i in range(5):
+            self.write(f"api{i}.py", "pass\n")
+        self.write("guide.md", "# Guide\n")
+        self.write("config/api.py", "pass\n")
+        self.commit()
+        self.write("config/api.py", "class Example: pass\n")
+        for i in range(4):
+            self.write(f"api{i}.py", "class Example: pass\n")
+        self.assertEqual(self.view()["discovery_limits"], ["private_source"])
+        self.write("api4.py", "class Example: pass\n")
+        data, text = reports.context(self.root, [])
+        self.assertIn("addition_budget", data["architecture"]["documents"]["discovery_limits"])
+        self.assertIn("Some new interfaces", text)
+
+    def test_additions_require_corresponding_api_or_multiple_registry_peers(self):
+        source = ('def schedule(): pass\n\nHANDLERS = {"json": Json, "text": Text}\n')
+        self.write("pkg/api.py", source)
+        self.write("guide.md", "# ::: pkg.api.schedule\n\n支持 `json` 和 `text`。\n\n只支持 `text`。\n")
+        self.write("wrong.md", "# ::: other.api.schedule\n\nUse `json` with `textual`.\n")
+        self.write("secrets.md", "# ::: pkg.api.schedule\n\nUse `json` and `text`.\n")
+        self.write("old.md", "# History\n\n## ::: pkg.api.schedule\n\nUse `json` and `text`.\n")
+        self.write("current.md", "Use `json` and `text` or `csv`.\n")
+        self.commit()
+        added = source.replace('Text}', 'Text, "csv": Csv}') + '\nclass Queue:\n    """Use schedule() to enqueue."""\n'
+        self.write("pkg/api.py", added)
+        for data in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            rows = [r for r in data["maintenance"]["items"] if r["action"] == "review_addition"]
+            self.assertEqual({(r["file"], r["line"], r["edited_name"]) for r in rows},
+                             {("guide.md", 1, "pkg.api.Queue"), ("guide.md", 3, "csv")})
+            self.assertTrue(all("target" not in r for r in rows))
+        self.assertFalse(self.graph()[0].deps)
+        self.write("guide.md", "# ::: pkg.api.schedule\n\n支持 `json`、`text`、`csv`。\n\n# ::: pkg.api.Queue\n")
+        self.assertFalse(any(r["action"] == "review_addition" for r in self.view().get("maintenance", {}).get("items", ())))
+        self.write("pkg/api.py", source + '\nclass Queue:\n    """Unrelated class."""\n')
+        self.write("guide.md", "# ::: pkg.api.schedule\n")
+        self.assertFalse(any(r["action"] == "review_addition" for r in self.view().get("maintenance", {}).get("items", ())))
+
     def test_dependency_removal_requires_a_current_public_list_and_matching_project(self):
         if sys.version_info < (3, 11):
             self.skipTest('dependency comparison uses standard TOML support')

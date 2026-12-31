@@ -1,0 +1,158 @@
+"""Locate places to review when a public interface grows. Never infer a dependency."""
+import ast
+import hashlib
+from pathlib import Path
+import re
+
+from . import ports
+
+
+# One bounded result. Never retain source text or parsed trees between requests.
+_LAST = None
+_TRIGGER = re.compile(r"""^class [A-Z]\w*[:(]|['"][a-zA-Z][\w-]{1,48}['"]\s*:\s*[A-Z]\w*""")
+_NAME = re.compile(r"[a-zA-Z]\w{1,63}")
+_ENTRY = re.compile(r"""[a-zA-Z][\w-]{1,48}""")
+_API = re.compile(r":::\s+([\w.]+)")
+
+
+def interesting(row):
+    return len(row) <= 2048 and _TRIGGER.search(row)
+
+
+def _index(source):
+    api, registries = {}, {}
+    for node in ast.parse(source).body:
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and _NAME.fullmatch(node.name):
+            api[node.name] = node
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+                and (name := node.targets[0].id).isupper() and not name.startswith("_")
+                and isinstance(node.value, ast.Dict) and 2 <= len(node.value.keys) <= 128):
+            keys = set()
+            for key, value in zip(node.value.keys, node.value.values):
+                if (not isinstance(key, ast.Constant) or not isinstance(key.value, str)
+                        or not _ENTRY.fullmatch(key.value) or not isinstance(value, ast.Name)
+                        or not value.id[0].isupper()):
+                    break
+                keys.add(key.value)
+            else:
+                registries[name] = keys
+    return api, registries
+
+
+def compare(root, base, candidates, limits):
+    """Read bounded source pairs only for changes with a declaration or registry cue."""
+    global _LAST
+    neighbors, groups = {}, []
+    if not candidates:
+        return neighbors, groups
+    if len(candidates) > 4:
+        limits.add("addition_budget")
+        return neighbors, groups
+    run = ports.vcs().run
+    remaining = 1024 * 1024
+    sources = {}
+    for path in sorted(candidates):
+        raw = ports.storage().source(root, Path(path), min(262144, remaining))
+        if not raw:
+            limits.add("addition_unverified")
+            continue
+        sources[path] = raw
+        remaining -= len(raw)
+    if not sources:
+        return neighbors, groups
+    key = (root, tuple((path, candidates[path], hashlib.sha256(raw).digest()) for path, raw in sources.items()))
+    cached = _LAST
+    if cached and cached[0] == key and len(sources) == len(candidates):
+        return dict(cached[1]), cached[2]
+    verified = set()
+    try:
+        listing = run(root, "--literal-pathspecs", "ls-tree", "-lz", base, "--", *sorted(candidates))
+        for item in filter(None, listing.split("\0")):
+            meta, path = item.split("\t", 1)
+            mode, kind, oid, size = meta.split()
+            if (path not in sources or mode == "120000" or kind != "blob"
+                    or oid != candidates[path] or int(size) > min(262144, remaining)):
+                limits.add("addition_unverified")
+                continue
+            remaining -= int(size)
+            raw = sources[path]
+            try:
+                old, prev = _index(run(root, "cat-file", "blob", oid))
+                new, current = _index(raw.decode("utf-8-sig"))
+            except (ValueError, SyntaxError, RecursionError):
+                limits.add("addition_unverified")
+                continue
+            verified.add(path)
+            module = path[:-3].removesuffix("/__init__").replace("/", ".")
+            prior = None
+            for name, node in new.items():
+                if name not in old and prior in old and isinstance(node, ast.ClassDef):
+                    # Adjacency alone says nothing about the responsibility of a new class.
+                    doc = (ast.get_docstring(node, clean=False) or "")[:4096]
+                    if re.search(r"(?<!\w)" + re.escape(prior) + r"\s*\(", doc):
+                        neighbors[module + "." + prior] = module + "." + name
+                prior = name
+            for name, keys in current.items():
+                known = prev.get(name, set())
+                if len(known) >= 2 and known < keys and len(keys - known) <= 4:
+                    groups.append((known, sorted(keys - known)))
+    except (ports.VcsError, OSError, ValueError):
+        limits.add("addition_unverified")
+    if len(neighbors) + len(groups) > 16:
+        limits.add("addition_budget")
+        return {}, []
+    if verified == candidates.keys():
+        # Publish one immutable snapshot. Concurrent queries can only evict it.
+        _LAST = key, tuple(neighbors.items()), tuple((frozenset(old), tuple(new)) for old, new in groups)
+    else:
+        limits.add("addition_unverified")
+    return neighbors, groups
+
+
+def evidence(facts, public, neighbors, groups, extras):
+    """Return an existing reading location, never a position to write blindly."""
+    mentions, headings, installs, ignored = {}, {}, {}, set()
+    terms_of_interest = set(extras)
+    for known, added in groups:
+        terms_of_interest.update(known, added)
+    for f in facts:
+        path, line, d = f["file"], f["line"], f["detail"]
+        if path not in public:
+            continue
+        if f["kind"] == "doc.mention" and d["name"] in terms_of_interest:
+            mentions.setdefault((path, line), set()).add(d["name"])
+        elif f["kind"] == "doc.unit" and d["type"] == "heading":
+            if d.get("section_role") in ("history", "example"):
+                ignored.add((path, d["section"]))
+            elif neighbors and (m := _API.fullmatch(d["title"])):
+                headings[path, m[1]] = line
+    for (path, title), line in headings.items():
+        if title in neighbors and (path, neighbors[title]) not in headings:
+            yield path, line, neighbors[title], "api_neighbor"
+    if not mentions:
+        return
+    for f in facts:
+        path, line, d = f["file"], f["line"], f["detail"]
+        if (path not in public or f["kind"] != "doc.unit" or (path, d["section"]) in ignored
+                or not (groups and d["type"] == "paragraph" or extras and "package" in d)):
+            continue
+        terms = set()
+        for n in range(line, d["end"] + 1):
+            terms.update(mentions.get((path, n), ()))
+        if "package" in d and extras:
+            section = installs.setdefault((path, d["section"]), {})
+            for term in terms:
+                if term in extras:
+                    section[term] = line
+        elif len(terms) >= 2:
+            for known, added in groups:
+                if len(known & terms) >= 2:
+                    for key in added:
+                        if key not in terms:
+                            yield path, line, key, "registry_peers"
+    for (path, _), section in installs.items():
+        earlier = {line for term, line in section.items() if not extras[term]}
+        if len(earlier) >= 2:
+            for term, added in extras.items():
+                if added and term not in section:
+                    yield path, max(earlier), term, "optional_group"

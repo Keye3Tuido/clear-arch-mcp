@@ -45,8 +45,20 @@ def _dependencies(project):
     return result
 
 
-def changes(root, base, limits):
-    """Return only old minimum versions and names removed from direct requirements."""
+def _extras(old, new, name):
+    before, after = (p.get("optional-dependencies", {}) for p in (old, new))
+    if not all(isinstance(d, dict) and len(d) <= 64 for d in (before, after)):
+        return {}
+    # A pure expansion is distinguishable from a rename or a migration.
+    if len(before) < 2 or not before.keys() < after.keys() or len(after) - len(before) > 4:
+        return {}
+    if not all(_NAME.fullmatch(k) and isinstance(v, list) and v for k, v in after.items()):
+        return {}
+    return {f"{name}[{k}]": k not in before for k in after}
+
+
+def changes(root, base, limits, extras):
+    """Compare public requirements and collect optional group names without storing their values."""
     empty = {}, set()
     if not base or base.startswith("-"):
         return empty
@@ -78,6 +90,7 @@ def changes(root, base, limits):
     if not tomllib:
         limits.add("manifest_dependencies_unavailable")
         return floors, set()
+    extras.update(_extras(old, new, name))
     prior, current = _dependencies(old), _dependencies(new)
     if prior is None or current is None:
         limits.add("manifest_dependencies_unavailable")

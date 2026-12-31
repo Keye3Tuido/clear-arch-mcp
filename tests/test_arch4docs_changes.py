@@ -1405,6 +1405,87 @@ class OrdinaryMaintenance(Knowledge):
         self.assertNotIn("review_deprecation", str(docs.get("maintenance")))
 
 
+    def test_command_option_checks_explicit_forwarding_and_rechecks_partial_edits(self):
+        base = ('class Build:\n    name = "build"\n    options = [\n'
+                '        option("fast"),\n        option("quiet"),\n    ]\n')
+        child = ('from build import Build\nclass Ship(Build):\n    name = "ship"\n'
+                 '    options = [f for f in Build.options if f.name != "legacy"]\n')
+        body = "\n\n### Options\n\n- `--fast`: Fast.\n- `--quiet`: Quiet.\n"
+        guide = "## build" + body + "\n## ship" + body + "\n## preview" + body
+        self.write("build.py", base)
+        self.write("ship.py", child)
+        for name in ("cli.md", "tests/guide.md", "CHANGELOG.md", "other/docs/cli.md"):
+            self.write(name, guide)
+        self.commit()
+        self.write("build.py", base.replace("    ]", '        option("alone"),\n    ]') +
+                   '    def handle(self):\n        if self.option("alone"):\n'
+                   '            if self.option("fast"):\n                return 1\n'
+                   '            if self.option("quiet"):\n                return 1\n'
+                   '            return 0\n        return 2\n')
+
+        def hits(docs):
+            return [row for row in docs.get("maintenance", {}).get("items", [])
+                    if row["action"] == "review_command_option"]
+
+        data, text = reports.context(self.root, ())
+        compact, summary = reports.for_mcp(reports.context, data, text, compact=True)
+        self.assertIn("ship --alone", summary)
+        self.assertIn("shared via ship.py:4", summary)
+        self.assertIn("bypassed by the return at line 14", summary)
+        for docs in (compact["architecture"]["documents"], self.check(scope="changed")["architecture"]["documents"]):
+            rows = hits(docs)
+            self.assertEqual([(v["file"], v["command"]) for v in rows], [("cli.md", "build"), ("cli.md", "ship")])
+            self.assertEqual(rows[1]["check_conflicts"], ["--fast", "--quiet"])
+            self.assertEqual(rows[1]["guard_lines"], [10, 12])
+        partial = guide.replace(body, body + "- `--alone`: Conflicts with `--fast`.\n", 1)
+        self.write("cli.md", partial)
+        rows = hits(self.view())
+        self.assertEqual([(v["command"], v["already_listed"]) for v in rows], [("ship", False), ("build", True)])
+        self.assertEqual(rows[1]["check_conflicts"], ["--quiet"])
+        self.write("ship.py", child.replace("legacy", "alone"))
+        self.assertEqual([v["command"] for v in hits(self.view())], ["build"])
+        self.write("ship.py", child.replace('if f.name != "legacy"', "if keep(f)"))
+        self.assertEqual([v["command"] for v in hits(self.view())], ["build"])
+        self.write("ship.py", child)
+        self.write("cli.md", guide.replace(body, body + "- `--alone`: Conflicts with `--fast` and `--quiet`.\n"))
+        self.assertFalse(hits(self.view()))
+
+    def test_command_option_accepts_a_short_alias_under_the_right_subcommand(self):
+        base = 'class Jobs:\n    name = "jobs list"\n    options = [option("all"), option("quiet"),\n    ]\n'
+        rows = "- `--all (-a)`: All.\n- `--quiet (-q)`: Quiet.\n"
+        new = "- `--format (-f)`: Set format.\n"
+        guide = "## jobs\n\n### jobs show\n\n" + rows + new + "\n### jobs list\n\n" + rows
+        self.write("jobs.py", base)
+        self.write("cli.md", guide)
+        self.commit()
+        self.write("jobs.py", base.replace("    ]", '        option("format", "f"),\n    ]'))
+        row, = [r for r in self.view()["maintenance"]["items"] if r["action"] == "review_command_option"]
+        self.assertEqual((row["command"], row["edited_name"]), ("jobs list", "--format"))
+        self.write("cli.md", guide + new)
+        self.assertNotIn("review_command_option", str(self.view()))
+
+    def test_command_option_limits_children_and_skips_ambiguous_sections(self):
+        base = 'class Base:\n    name = "run"\n    options = [option("one"), option("two"),\n    ]\n'
+        self.write("base.py", base)
+        items = "\n\n- `--one`: First.\n- `--two`: Second.\n\n"
+        guide = ("## run" + items) * 2
+        for i in range(5):
+            self.write(f"child{i}.py", f'from base import Base\nclass Child{i}(Base):\n'
+                       f'    name = "child{i}"\n    options = Base.options\n')
+            guide += f"## child{i}" + items
+        self.write("cli.md", guide)
+        self.commit()
+        self.write("base.py", base.replace("    ]", '        option("three"),\n    ]'))
+        docs = self.view()
+        self.assertIn("command_option_budget", docs["discovery_limits"])
+        self.assertEqual([row["command"] for row in docs["maintenance"]["items"]
+                          if row["action"] == "review_command_option"], [f"child{i}" for i in range(4)])
+        batch = "".join(f'        option("extra{k}"),\n' for k in range(20))
+        self.write("base.py", base.replace("    ]", batch + "    ]"))
+        docs = self.view()
+        self.assertIn("command_option_budget", docs["discovery_limits"])
+        self.assertNotIn("review_command_option", str(docs))
+
     def test_option_scope_uses_separate_test_files_without_exposing_values(self):
         base = '@click.command()\n@click.option("--size-min")\n@click.option("--size-max")\ndef run(): pass\n'
         page = "# Limits\n\n- `--size-min <int>`\n- `--size-max <int>`\n"

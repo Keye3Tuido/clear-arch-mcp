@@ -167,6 +167,8 @@ python -m unittest discover -s tests -t .
 
 ### Arch4Docs 的测试语料
 
+[共享命令选项复测](docs/arch4docs.md#共享命令选项复测) 使用 Poetry [142d70d](https://github.com/python-poetry/poetry/commit/142d70d104cbec65db28619e5468496158f3584b) 和父版本的命令定义、继承关系及命令手册（[MIT](https://github.com/python-poetry/poetry/blob/142d70d104cbec65db28619e5468496158f3584b/LICENSE)）。另用同一仓库的 11 次历史变更检查短别名、子命令与无文档改动的情况。只读取本地 Git 对象，不执行或分发上游文件。将 `ARCH4DOCS_HISTORY` 指向包含 `poetry` 仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_poetry_command_option_follows_filtered_sync_options`。
+
 [第八批首次修订评测](docs/arch4docs.md#第八批首次修订评测) 使用 [Execa 6f856d5](https://github.com/sindresorhus/execa/tree/6f856d55bd3ea8b3f240a7fc4502d2ac50697eec)（[MIT](https://github.com/sindresorhus/execa/blob/6f856d55bd3ea8b3f240a7fc4502d2ac50697eec/license)）与 [Poetry c313827](https://github.com/python-poetry/poetry/tree/c3138275d576db729d5d7f96726d1bab891450ab)（[MIT](https://github.com/python-poetry/poetry/blob/c3138275d576db729d5d7f96726d1bab891450ab/LICENSE)）的本地 Git 历史。各取五次代码和公开手册同改、一次仅需检查代码的对照，验证跨页行为条件和命令选项的覆盖。只在临时副本中读取与比对，不执行上游程序或分发上游文件。
 
 [独立发行说明片段复测](docs/arch4docs.md#独立发行说明片段复测) 使用 pipx [8107f75](https://github.com/pypa/pipx/commit/8107f7531cb01a41ed78090df7d0ef7d4320084d) 及父版本（[MIT](https://github.com/pypa/pipx/blob/8107f7531cb01a41ed78090df7d0ef7d4320084d/LICENSE)）。测试从本地 Git 读取配置、贡献指南、源码、测试及片段，核对安装和升级两种操作的测试位置。只解析文件，不运行或分发上游程序及资料。将 `ARCH4DOCS_HISTORY` 指向包含 `pipx` 的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_pipx_release_fragments_locate_both_commands_and_contributor_guide`。

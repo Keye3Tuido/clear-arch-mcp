@@ -229,8 +229,9 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
         seen.add((row["file"], row["line"], row["action"], row.get("target"), row.get("target_line"),
                   row.get("edited_name")))
         priority += 1
-        addition = row["action"] in ("review_deprecation", "review_option_scope", "review_function_options",
-                                     "review_callback_type", "review_behavior_limit", "review_policy_scope")
+        addition = row["action"] in ("review_deprecation", "review_option_scope", "review_command_option",
+                                     "review_function_options", "review_callback_type", "review_behavior_limit",
+                                     "review_policy_scope")
         buckets["review_addition" if addition else "edited_risk"].append(row)
     for row in options:
         seen.add((row["file"], row["line"], row["action"], row["target"], None, None))

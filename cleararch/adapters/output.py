@@ -115,6 +115,8 @@ def _architecture(data: dict) -> list[str]:
                     lines.append("Some return contracts could not be verified. Check declarations and overloads.")
                 if any(v.startswith("option_case_") for v in limits):
                     lines.append("Partial coverage of command option tests. Check other changed cases.")
+                if any(v.startswith("command_option_") for v in limits):
+                    lines.append("Partial coverage of shared command options. Check additional commands.")
                 if any(v.startswith("public_option_") for v in limits):
                     lines.append("Partial comparison of public options. Check other base classes, exports and examples.")
                 if any(v.startswith("constructor_") for v in limits):
@@ -248,6 +250,15 @@ def _architecture(data: dict) -> list[str]:
                                    f" and the exported interface at line {row['interface_line']}]")
                     elif row["action"] == "review_option_range":
                         marker += " [listed values exceed the declared type, verify both against the implementation]"
+                    elif row["action"] == "review_command_option":
+                        marker += f" [check {row['command']} {row['edited_name']} in the command's option list]"
+                        if "inheritance_file" in row:
+                            marker += f" [shared via {row['inheritance_file']}:{row['inheritance_line']}]"
+                        if "return_line" in row:
+                            marker += f" [check which options are bypassed by the return at line {row['return_line']}]"
+                        if "check_conflicts" in row:
+                            marker += (f" [verify conflicts with {', '.join(row['check_conflicts'])} "
+                                       f"at source lines {', '.join(map(str, row['guard_lines']))}]")
                     elif row["action"] == "review_option_scope":
                         cases = ", ".join(f"{c['file']}:{c['line']}" for c in row["test_cases"])
                         marker += f" [verify {row['edited_name']} across cases at {cases}]"

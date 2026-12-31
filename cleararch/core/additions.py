@@ -17,6 +17,7 @@ _API = re.compile(r":::\s+([\w.]+)")
 
 def interesting(row):
     return len(row) <= 2048 and (_TRIGGER.search(row) or config_growth.interesting(row)
+                                 or row.lstrip().startswith("option(")
                                  or row.lstrip().startswith("@") and ".option(" in row)
 
 
@@ -78,7 +79,7 @@ def environment_read(source):
 
 
 def _empty():
-    return {}, [], (), (), (), (), (), ()
+    return {}, [], (), (), (), (), (), (), ()
 
 
 def compare(root, base, candidates, limits):
@@ -86,7 +87,7 @@ def compare(root, base, candidates, limits):
     global _LAST
     neighbors, groups, configs = {}, [], set()
     before, surviving = {}, set()
-    scopes, declarations = [], []
+    scopes, declarations, commands = [], [], []
     prior_env, current_env, flags = set(), set(), set()
     if not candidates:
         return _empty()
@@ -137,6 +138,10 @@ def compare(root, base, candidates, limits):
                 continue
             flags.update((cmd, key[1]) for key, cmd in new_flags.items() if cmd and key not in old_flags)
             scopes.extend(option_scope.added(path, old, new))
+            for command in option_scope.command_additions(path, old, new):
+                if len(commands) > 16:
+                    break
+                commands.append(command)
             prior_env.update(old_env)
             current_env.update(new_env)
             before.update(withdrawn.index(old))
@@ -188,7 +193,12 @@ def compare(root, base, candidates, limits):
     else:
         limits.add("addition_unverified")
         cacheable = False
-    result = (tuple(sorted(configs)), changes, removed_env, tuple(sorted(flags)), tuple(declarations), tuple(scopes))
+    if len(commands) > 16:
+        limits.add("command_option_budget")
+        commands.clear()
+        cacheable = False
+    result = (tuple(sorted(configs)), changes, removed_env, tuple(sorted(flags)), tuple(declarations), tuple(scopes),
+              tuple(commands))
     if cacheable:
         # Publish one immutable snapshot. Concurrent queries can only evict it.
         frozen = tuple((frozenset(old), tuple(new)) for old, new in groups)

@@ -954,6 +954,41 @@ class HistoricalChanges(Documents):
                 self.write("readme.md", read(rev, "readme.md"))
                 self.assertFalse(hits())
 
+    def test_poetry_command_option_follows_filtered_sync_options(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "poetry"
+        if not repo.is_dir():
+            self.skipTest("requires poetry under ARCH4DOCS_HISTORY")
+        rev = "142d70d104cbec65db28619e5468496158f3584b"
+        base = "src/poetry/console/commands/install.py"
+        child = "src/poetry/console/commands/sync.py"
+        page = "docs/cli.md"
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        def hits():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [r for r in docs.get("maintenance", {}).get("items", []) if r["action"] == "review_command_option"]
+
+        for path in (base, child, page):
+            self.write(path, read(rev + "^", path))
+        self.commit()
+        self.write(base, read(rev, base))
+        install, sync = hits()
+        self.assertEqual((install["line"], sync["line"], sync["inheritance_line"]), (483, 1243, 17))
+        self.assertEqual(sync["check_conflicts"], ["--no-plugins", "--dry-run"])
+        self.assertEqual((sync["guard_lines"], sync["return_line"]), ([127, 134], 142))
+        full = read(rev, page)
+        full = full.replace(b"\r\n", b"\n")
+        marker = b"## sync\n"
+        self.assertIn(marker, full)
+        previous = read(rev + "^", page).replace(b"\r\n", b"\n")
+        self.write(page, full.split(marker)[0] + marker + previous.split(marker)[1])
+        remaining, = hits()
+        self.assertEqual(remaining["command"], "sync")
+        self.write(page, full)
+        self.assertFalse(hits())
+
     def test_pipx_release_fragments_locate_both_commands_and_contributor_guide(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "pipx"
         if not repo.is_dir() or sys.version_info < (3, 11):

@@ -9,6 +9,33 @@ _BOUNDARY = re.compile(r"(?<=[.!?])\s+|(?<=[。！？])\s*|\n[ \t]*\n")
 _DECL = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
 
+def environment(tree):
+    """Literal reads only. Never collect defaults, values or writes."""
+    if not any(isinstance(n, ast.Import) and any(a.name == "os" and not a.asname for a in n.names)
+               for n in tree.body):
+        return set()
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and node.args and isinstance(node.func, ast.Attribute):
+            owner, method = node.func.value, node.func.attr
+            if method == "getenv":
+                base = owner
+            elif method == "get" and isinstance(owner, ast.Attribute) and owner.attr == "environ":
+                base = owner.value
+            else:
+                continue
+            key = node.args[0]
+        elif (isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load)
+              and isinstance(node.value, ast.Attribute) and node.value.attr == "environ"):
+            base, key = node.value.value, node.slice
+        else:
+            continue
+        if (isinstance(base, ast.Name) and base.id == "os" and isinstance(key, ast.Constant)
+                and isinstance(key.value, str) and re.fullmatch("[A-Z][A-Z0-9_]{2,63}", key.value)):
+            names.add(key.value)
+    return names
+
+
 def sentences(body):
     for sentence in _BOUNDARY.split(body):
         text = " ".join(sentence.split())

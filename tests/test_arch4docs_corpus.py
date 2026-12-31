@@ -496,6 +496,19 @@ class HistoricalChanges(Documents):
             self.assertEqual({(r["file"], r["line"]) for r in work["items"]
                               if r["target"] == asset and r["action"] == "review_resource"}, expected)
 
+    def check_environment_read(self, revision, line, key):
+        path = "docs/environment_variables.md"
+        self.replay("httpx", revision, [(path, line, key)])
+        first = self.first_page[0]
+        self.assertEqual((first["file"], first["line"], first["match"], first["edited_name"]),
+                         (path, line, "environment_read", key))
+
+    def test_explicit_auth_replaces_environment_read(self):
+        self.check_environment_read("59914c7690573d5f9b17bce4172405294cb08278", 135, "NETRC")
+
+    def test_standard_logging_replaces_environment_read(self):
+        self.check_environment_read("f1157dbc4102ac8e227a0a0bb12a877f592eff58", 11, "HTTPX_LOG_LEVEL")
+
     def test_httpx_status_reference_round_trip(self):
         revision = "18d7721c385bd06516d91b3e6e8c55c8af9ca7b6"
         row = ("docs/quickstart.md", 288, "https://httpstatuses.com/404")

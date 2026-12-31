@@ -322,7 +322,7 @@ _REQUIRE = re.compile(
 
 def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth, extras, module, changes):
     """Read verified public examples and paragraphs under one shared budget."""
-    neighbors, groups, configs, sentences = growth
+    neighbors, groups, configs, sentences, removed_env = growth
     prose, ignored = set(), set()
     owners = {digest: owner for digest, owner, _ in sentences}
     eligible = {}
@@ -343,7 +343,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             evidence, eligible = config_growth.locations(facts, public, configs)
             yield from evidence
     runtime, removed = metadata
-    if not hints and not paths and not runtime and not removed and not eligible and not prose and not module and not search:
+    if not (hints or paths or runtime or removed or eligible or prose or module or search or removed_env):
         return
     files_by_name = {}
     examples = defaultdict(list)
@@ -383,7 +383,10 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                 examples[name].append((line, d["end"], prior, parent))
         elif f["kind"] == "doc.unit" and d["type"] == "heading":
             title = d["title"].strip("\x60")
-            if title in hints and not _private(Path(name)):
+            if (title in removed_env and name in public and not d.get("section_role")
+                    and not doc_plan.is_archive(name)):
+                yield name, line, title, "environment_read"
+            elif title in hints and not _private(Path(name)):
                 yield name, line, title, "heading"
             elif title in predicates and not _private(Path(name)):
                 yield name, line, "is_" + title, "predicate"

@@ -755,6 +755,46 @@ class OrdinaryMaintenance(Knowledge):
         rows = work["items"] + self.view(offset=12)["maintenance"]["items"]
         self.assertEqual({r["line"] for r in rows if r["file"] == "CHANGELOG.md"}, set(range(2, 16)))
 
+    def test_environment_read_tracks_literal_reads_not_writes_defaults_or_moves(self):
+        old = ('import os\nmode = os.getenv("APP_MODE", "OTHER_MODE")\n'
+               'a = os.environ.get("LOG_LEVEL")\nb = os.environ["MAIL_PORT"]\n'
+               'os.environ["WRITE_ONLY"] = "x"\n# os.getenv("COMMENT")\n'
+               'msg = \'os.getenv("MESSAGE")\'\nvalue = os.getenv(key)\n')
+        self.write("config.py", 'import os\nflag = os.getenv("OTHER_MODE")\n')
+        self.write("reader.py", old)
+        self.write("moved.py", "import os\n")
+        self.write("guide.md", "# 配置\n\n## `APP_MODE`\n\n## LOG_LEVEL\n\n## MAIL_PORT\n\n"
+                   "## OTHER_MODE\n## WRITE_ONLY\n## COMMENT\n## MESSAGE\n## MAIL_PORT_EXTRA\n")
+        for name in ("secrets", "CHANGELOG", "old"):
+            self.write(name + ".md", ("# History\n" if name == "old" else "") + "## APP_MODE\n")
+        self.commit()
+
+        def hits():
+            return [(r["file"], r["line"], r["edited_name"])
+                    for r in self.view().get("maintenance", {}).get("items", [])
+                    if r.get("match") == "environment_read"]
+
+        self.write("config.py", "import os\n")
+        self.assertIn("private_source", self.view()["discovery_limits"])
+        self.write("reader.py", old.replace("OTHER_MODE", "FALLBACK"))
+        self.assertEqual(hits(), [])
+        self.write("reader.py", "import os\n")
+        self.write("moved.py", 'import os\nvalue = os.getenv("LOG_LEVEL")\n')
+        self.assertEqual(hits(), [("guide.md", 3, "APP_MODE"), ("guide.md", 7, "MAIL_PORT")])
+        self.assertEqual(hits(), [("guide.md", 3, "APP_MODE"), ("guide.md", 7, "MAIL_PORT")])
+        self.write("moved.py", 'import os\nvalue = os.getenv("MAIL_PORT")\n')
+        self.assertEqual(hits(), [("guide.md", 3, "APP_MODE"), ("guide.md", 5, "LOG_LEVEL")])
+
+    def test_environment_budget_discloses_incomplete_review(self):
+        self.write("reader.py", "import os\n" + "".join(f'os.getenv("NAME_{i}")\n' for i in range(17)))
+        self.write("guide.md", "# NAME_0\n")
+        self.commit()
+        self.write("reader.py", "import os\n")
+        docs = self.view()
+        self.assertIn("withdrawn_budget", docs["discovery_limits"])
+        self.assertFalse(any(r.get("match") == "environment_read"
+                             for r in docs.get("maintenance", {}).get("items", [])))
+
     def test_withdrawn_sentence_requires_a_public_docstring_and_current_prose(self):
         sentence = "Use `Parcel` only when `Route` has an assigned destination."
         other = "Use `Track` only when `Route` has an assigned destination."

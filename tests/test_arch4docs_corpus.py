@@ -40,6 +40,16 @@ TRANSFER = {
 }
 
 
+# Independent pages include a list inside the premise and two unpunctuated subjects.
+CLIENTS = {
+    "httpx/advanced/clients": {(2, 4, 2, 35), (7, 4, 7, 80), (11, 0, 11, 104),
+                               (94, 0, 94, 82), (126, 0, 126, 93), (162, 0, 162, 151),
+                               (181, 0, 181, 59), (236, 0, 236, 57), (292, 28, 292, 44),
+                               (294, 0, 294, 44)},
+    "httpx/advanced/proxies": {(66, 0, 66, 47)},
+}
+
+
 def position(line, body, offset):
     return line + body.count("\n", 0, offset), offset - body.rfind("\n", 0, offset) - 1
 
@@ -99,10 +109,13 @@ class Corpus(Documents):
             self.assertEqual(matches(review())[0]["semantic_review"]["status"], "stale")
 
     def test_premise_boundaries(self):
-        self.score(GOLD, 15)
+        self.score(GOLD, 20)
 
     def test_transfer(self):
-        self.score(TRANSFER, 7)
+        self.score(TRANSFER, 11)
+
+    def test_clients(self):
+        self.score(CLIENTS, 9)
 
     def score(self, labels, minimum):
         raw, actual = {}, {key: set() for key in labels}

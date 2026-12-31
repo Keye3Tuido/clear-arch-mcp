@@ -922,6 +922,32 @@ class PropositionDecisions(Knowledge):
 
 
 class FormattedConditions(Knowledge):
+    def test_review_preserves_admonition_and_marks_inferred_boundary(self):
+        for text, line in (("> NOTE:\n> If you're using a `cache` you should flush it.", 2),
+                           ("!!! note\n    Read this first.\n\n    If you're using a `cache` you should flush it.", 4)):
+            self.write("a.md", text)
+            row, = self.view("a.md", query=f":{line}")["proposition_review"]["selected"]
+            self.assertEqual(row["boundary"], "inferred")
+            self.assertEqual(row["role"], "unknown")
+            self.assertEqual(row["sentence_line"], line)
+            self.assertEqual(row["evidence"]["condition"], "you're using a `cache`")
+            self.assertEqual(row["evidence"]["consequence"], "you should flush it")
+            self.assertEqual((self.root / "a.md").read_bytes(), text.encode())
+
+    def test_ordinary_quotes_indented_code_and_nested_clauses_are_not_notes(self):
+        for text in ("> If ready, continue.", "    If ready, continue.", "> NOTE:\n>     If ready, continue.",
+                     "!!! note\n    ```\n    If ready, continue.\n    ```",
+                     "!!! note\n    Read this.\n\n        If ready, continue.",
+                     "!!! note\n    <!-- If ready, continue. -->",
+                     "If you're using a tool that you should update it may fail.",
+                     "If you're using a tool you should update you must restart.",
+                     "Ask if you're using a tool you should update.",
+                     "If you're using a tool you should update it?",
+                     "If you're using a tool or service you should update it."):
+            self.write("a.md", text)
+            self.assertFalse(any(f["detail"].get("propositions") for f in self.graph()[0].facts
+                                 if f["kind"] == "doc.unit"), text)
+
     def test_punctuation_is_masked_only_for_parsing_and_different_keys_stay_distinct(self):
         body = "If `f(x, y). ok?` is set, see [the guide](guide.md#go) and ![map](pic.png)."
         self.write("a.md", body)

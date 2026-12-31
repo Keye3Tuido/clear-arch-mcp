@@ -131,6 +131,11 @@ _GUARD = re.compile(
     r"(?P<condition>[^，,]{2,150}(?:,\s+(?:for example|such as)\s+[^，,]{2,90})?)"
     r"[，,]\s*(?P<consequence>.{2,220}?)"
     r"(?:[，,]\s*(?P<otherwise>(?:否则|otherwise\b).{1,100}))?", re.I | re.S)
+# Without punctuation require a separate subject and a finite predicate.
+_IMPLICIT = re.compile(
+    r"(?P<trigger>if)\s+(?P<condition>[^，,]{2,150}?)\s+"
+    r"(?P<consequence>(?:then\s+)?(?:you'll|[\w-]+\s+"
+    r"(?:should|must|will|need to|probably don't))\s+.{2,220})", re.I | re.S)
 _MODAL = re.compile(
     r"(?P<actor>[\w -]{1,72}?)\s*(?P<modal>必须|不得|禁止|不允许|不能|不应|应当|可以|只能|"
     r"\b(?:must not|should not|may not|cannot|must|should|may|can)\b)\s*"
@@ -147,7 +152,7 @@ def _record(kind, identity, match, start, **data):
 
 def marked_conditions(body, spans, warning=False):
     """Only expose conditional candidates in formatted prose, never numeric inference."""
-    if len(body) > 4096 or ("," not in body and "，" not in body):
+    if len(body) > 4096 or ("," not in body and "，" not in body and "if" not in body.lower()):
         return []
     folded = body.lower()
     if not any(word in folded for word in ("如果", "若", "当", "只有", "只要", "除非", "if", "when", "unless")):
@@ -156,7 +161,17 @@ def marked_conditions(body, spans, warning=False):
     for a, b, *_ in spans:
         mask[a:b] = "■" * (b - a)
     text = "".join(mask)
-    prefix = re.match(r"(?:warning|caution|注意|警告)\s*[:：]\s*", text, re.I) if warning else None
+    if warning and body.startswith("!!!") and any(
+            not re.match(r"    \w", line) or "<" in line for line in body.splitlines()[1:]):
+        return []
+    if warning and body.lstrip().startswith(">"):
+        if not all(re.match(r" {0,3}> ?\w", line) for line in body.splitlines()):
+            return []
+        for marker in re.finditer(r"(?m)^ {0,3}> ?", body):
+            mask[marker.start():marker.end()] = " " * len(marker[0])
+        text = "".join(mask)
+    prefix = re.match(r"\s*(?:(?:note|tip|warning|caution|注意|警告)\s*[:：]|"
+                      r"!!! (?:note|hint|tip|warning|caution)[ \t]*\n)\s*", text, re.I) if warning else None
     cursor = prefix.end() if prefix else 0
     return propositions(text, start=cursor, original=body)
 
@@ -165,6 +180,19 @@ def _qualitative(sentence, start, original=None):
     """Record surface form. A modal can express ability, permission or speculation."""
     if re.search(r"[`<>{}\[\]*|]|\.\.|…|[:：]$", sentence):
         return None
+    if m := _IMPLICIT.fullmatch(sentence):
+        premise = m["condition"]
+        if (re.match(r"(?:you(?:'re| are) using |you want to use )", premise, re.I)
+                and re.match(r"(?:you|they)\b", m["consequence"], re.I)
+                or re.fullmatch(r"(?:not )?\w+ed", premise, re.I)
+                or m["consequence"].lower().startswith("then ")):
+            if (re.search(r"\b(?:if|whether|that|which|who|or|and|you'll|should|must|will|need to)\b", premise, re.I)
+                    or re.search(r"\s+(?:you'll|(?:you|they) (?:should|must|will|need to))\b",
+                                 m["consequence"], re.I)):
+                return None
+            a, b = m.span("condition")
+            condition = premise if original is None else original[start + a:start + b]
+            return _record("conditional", (condition,), m, start, boundary="inferred")
     if m := _GUARD.fullmatch(sentence):
         # Keep the original identifiers in the key even when the punctuation is masked.
         a, b = m.span("condition")

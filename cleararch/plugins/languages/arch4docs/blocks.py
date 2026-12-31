@@ -140,8 +140,22 @@ def _destination(lines, start, parents, line, offset):
 def parts(lines):
     # Lazy continuation lines have no repeated list or quote prefix. Preserve their
     # source address without treating them as standalone assertions.
-    previous, stop = "", 0
+    previous, stop, note = "", 0, False
     for start, end, kind, detail in _blocks(lines):
+        # Only continue an explicit admonition across plain, indented paragraphs.
+        # A nested block or fence ends recognition, including after a blank line.
+        header = kind in {"paragraph", "warning"} and re.fullmatch(
+            r"!!! (?:note|hint|warning|caution|tip)\s*", lines[start], re.I)
+        if header or (note and kind == "literal" and start > stop):
+            first = start + 1 if header else start
+            note = all(re.match(r"    \w", lines[n]) and "<" not in lines[n]
+                       for n in range(first, end))
+            if note or header:
+                kind = "warning"
+        else:
+            note = False
+        if kind == "quote" and re.fullmatch(r" {0,3}> ?(?:NOTE|TIP|注意)[:：]\s*", lines[start], re.I):
+            kind = "warning"
         if (kind == "paragraph" and start == stop
                 and previous in {"item", "step", "warning", "quote", "continuation"}):
             kind = "continuation"

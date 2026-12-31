@@ -596,7 +596,7 @@ def proposition_review(root, facts, focus, query, offset):
                 "unparsed": residual, "compound": len(unit["propositions"]) > 1,
                 "heading_scope": unit.get("heading_scope", ""),
                 "evidence": evidence, "role": role, **scope,
-                **{k: part[k] for k in ("kind", "operator", "value", "period_kind", "example_line") if k in part}}
+                **{k: part[k] for k in ("kind", "operator", "value", "period_kind", "example_line", "boundary") if k in part}}
 
     selected, topics = [], defaultdict(list)
     for i, part in enumerate(seed["detail"]["propositions"]):

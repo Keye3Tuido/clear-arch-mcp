@@ -11,7 +11,8 @@ import datetime as _dt
 import fnmatch
 from collections.abc import Iterable
 
-from .config import LAYER_RULES, UNCLASSIFIED, Component, LayerPolicy, Layout, RulePolicy
+from .config import (LAYER_RULES, UNCLASSIFIED, Component, DependencyPolicy, FindingPolicy,
+                     LayerPolicy, RulePolicy, SourceOwnership)
 from .model import DependencyGraph, RuleGraph, TypeUse, Violation
 
 
@@ -85,7 +86,7 @@ def evaluate(cfg: RulePolicy, graph: RuleGraph, *, only_files: Iterable[str] | N
     return finalize(cfg, found, today)
 
 
-def finalize(cfg: RulePolicy, violations: Iterable[Violation], today: _dt.date) -> list[Violation]:
+def finalize(cfg: FindingPolicy, violations: Iterable[Violation], today: _dt.date) -> list[Violation]:
     out = []
     seen = set()
     for v in violations:
@@ -106,7 +107,7 @@ def finalize(cfg: RulePolicy, violations: Iterable[Violation], today: _dt.date) 
     return out
 
 
-def dependency_violation(cfg: LayerPolicy, src: str, dst: str) -> tuple[str, str, str] | None:
+def dependency_violation(cfg: DependencyPolicy, src: str, dst: str) -> tuple[str, str, str] | None:
     """Check one project-internal dependency. Returns (rule, message, fix) or None."""
     if cfg.is_test(src):
         return None
@@ -184,7 +185,7 @@ def _is_public(comp: Component, file: str) -> bool:
 
 # ---------------------------------------------------------------- cycles (DEP-02)
 
-def component_edges(cfg: Layout, graph: DependencyGraph,
+def component_edges(cfg: SourceOwnership, graph: DependencyGraph,
                     prefer: set[str] | None = None) -> dict[str, dict[str, tuple[str, str, int]]]:
     """Component adjacency, keeping one sample file-level dependency per edge.
 
@@ -253,7 +254,7 @@ def _edge_list(edges: list[tuple[str, str, int]]) -> str:
     return "; ".join(f"{s}:{l} -> {d}" for s, d, l in edges)
 
 
-def cycle_violations(cfg: LayerPolicy, graph: DependencyGraph, touched: set[str] | None = None) -> list[Violation]:
+def cycle_violations(cfg: DependencyPolicy, graph: DependencyGraph, touched: set[str] | None = None) -> list[Violation]:
     """DEP-02, one finding per cycle, for cycles between components and between
     directories inside one component.
 

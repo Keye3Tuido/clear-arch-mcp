@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 
 from . import changes
-from .config import Component, Layout, MetricPolicy
+from .config import Component, Layout, MetricPolicy, TrendPolicy
 from .model import ComponentMetrics, DependencyGraph, MetricGraph, Violation
 from .rules import component_edges
 
@@ -127,7 +127,7 @@ def violations(cfg: MetricPolicy, graph: DependencyGraph, metrics: dict[str, Com
 
 # ---------------------------------------------------------------- history comparison (MET-07)
 
-def compare(cfg: MetricPolicy, current: dict[str, ComponentMetrics], previous: dict[str, float | None],
+def compare(cfg: TrendPolicy, current: dict[str, ComponentMetrics], previous: dict[str, float | None],
             version: str) -> list[dict]:
     """Components whose D rose by more than ``d_jump`` since ``version``."""
     out = []

@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
-from .config import Component, Layout
+from .config import Component, SourceOwnership
 from .model import DependencyGraph
 
 Pair = tuple[str, str, int, float]
@@ -14,7 +14,7 @@ MAX_FILES_PER_COMMIT = 30
 _SUPPORT_DIRS = {"ci", "docs", "examples", "samples", "scripts", "tools"}
 
 
-def production_components(cfg: Layout, graph: DependencyGraph) -> dict[str, Component]:
+def production_components(cfg: SourceOwnership, graph: DependencyGraph) -> dict[str, Component]:
     """Use the same endpoints for fan-in, change rates and joint changes."""
     return {path: owner for path in graph.files
             if not cfg.is_test(path) and not cfg.is_ignored(path)
@@ -75,7 +75,7 @@ class Coupling:
                 or self.owners[p[1]].name in components]
 
 
-def coupling(cfg: Layout, graph: DependencyGraph, observed: Iterable[Pair]) -> Coupling:
+def coupling(cfg: SourceOwnership, graph: DependencyGraph, observed: Iterable[Pair]) -> Coupling:
     owners = production_components(cfg, graph)
     pairs = [p for p in observed if p[0] in owners and p[1] in owners]
     cross = [p for p in pairs if owners[p[0]].name != owners[p[1]].name]

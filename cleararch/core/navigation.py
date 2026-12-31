@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import heapq
 import re
 from collections import defaultdict
 from pathlib import Path
@@ -852,9 +853,35 @@ def _related_manuals(units, hits):
     return example_context.related_manuals(blocks, hits)
 
 
+def _task_terms(query):
+    """Prefer explicit identifiers and longer words without a language-specific stop list."""
+    weights = {}
+    for word in example_context.query_words(query):
+        if not 0 < len(word) <= 128:
+            continue
+        quoted = len(word) > 2 and word.startswith("`") and word.endswith("`")
+        token = word[1:-1] if quoted else word
+        key = token.casefold()
+        identifier = quoted or "_" in token or re.search(r"[a-z][A-Z]", token)
+        weight = 32 if identifier else min(len(key), 12)
+        weights[key] = max(weight, weights.get(key, 0))
+    return weights
+
+
+def _task_hit(lines, start, end, weights):
+    # Score a single line so unrelated words across a long section cannot accumulate.
+    best, hit = 0, None
+    for at in range(start - 1, end):
+        text = lines[at].casefold()
+        score = sum(value for term, value in weights.items() if term in text)
+        if score > best:
+            best, hit = score, at
+    return best, hit
+
+
 def document_matches(root: Path, facts: list[dict], focus: set[str], query: str, *, offset=0, groups=(), graph=None) -> dict:
     """Look for unmarked text on demand. No prose index, implicit dependency or generated snippet."""
-    terms = [s.casefold() for s in query.split()[:8] if 0 < len(s) <= 128]
+    terms = _task_terms(query)
     lookup = _definition_lookup(facts, focus, query)
     code = None if lookup else _code_lookup(graph, focus, query)
     field = lookup and ("." in lookup[0] or "_" in lookup[0]) and all(
@@ -882,9 +909,15 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
     more = False
     # Apply the page boundary after prioritizing live manuals, including on later pages.
     ordinary = not (groups or lookup or code)
+    ranked = ordinary and len(terms) > 1
+    best = []
     examples = example_context.ExampleSearch(query) if ordinary else None
     names = sorted(files_by_name, key=doc_plan.is_archive) if groups or ordinary else files_by_name
     for name in names:
+        archive = doc_plan.is_archive(name)
+        if ranked and seen > offset + 12 and best[0][0] and archive:
+            skipped += 1
+            continue
         digest = files_by_name[name]
         p = Path(name)
         if _private(p) or consumed >= _SCAN_LIMIT or more:
@@ -898,7 +931,7 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
         scanned += 1
         lines = raw.decode("utf-8-sig").splitlines()
         history = False
-        inspect_examples = examples and examples.patterns and not doc_plan.is_archive(name)
+        inspect_examples = examples and examples.patterns and not archive
         for index, (line, u) in enumerate(units[name]):
             if u["type"] == "heading":
                 history = u.get("section_role") == "history"
@@ -930,18 +963,28 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
                     at = line + source.count("\n", 0, identifiers[lookup[0]])
                     if (name, at) not in definitions:
                         hit = at - 1
+            elif ranked:
+                score, hit = _task_hit(lines, line, u["end"], terms)
             else:
                 hit = next((i for i in range(line - 1, u["end"])
                             if any(t in lines[i].casefold() for t in terms)), None)
             if hit is not None:
                 seen += 1
-                if seen <= offset:
+                if not ranked and seen <= offset:
                     continue
-                if len(matches) == 12:
+                if not ranked and len(matches) == 12:
                     more = True
                     break
-                matches.append({"file": name, "line": line, "end": u["end"], "hash": u["hash"],
-                                "match_line": hit + 1, "type": u["type"]})
+                row = {"file": name, "line": line, "end": u["end"], "hash": u["hash"],
+                       "match_line": hit + 1, "type": u["type"]}
+                if ranked:
+                    candidate = (not archive, score, -seen, row)
+                    if len(best) < offset + 12:
+                        heapq.heappush(best, candidate)
+                    else:
+                        heapq.heappushpop(best, candidate)
+                    continue
+                matches.append(row)
                 if groups or code:
                     matches[-1]["matches"] = evidence
                 if groups and inline and not history and not doc_plan.is_archive(name):
@@ -949,6 +992,9 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
                                   if m.get("kind") == "inline_code"]
                     if context := example_context.following(lines, units[name], index, names_here):
                         matches[-1]["example_context"] = context
+    if ranked:
+        matches = [item[-1] for item in sorted(best, reverse=True)[offset:]]
+        more = seen > offset + 12
     search = {"scanned": scanned, "skipped": skipped, "limited": bool(skipped or skipped_units or more), "more": more}
     if skipped_units:
         search["skipped_units"] = skipped_units

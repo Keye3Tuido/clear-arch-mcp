@@ -403,6 +403,33 @@ class HistoricalChanges(Documents):
                 for path in [*expected, *other]:
                     self.assertEqual((case.root / path).read_bytes(), read(revision + "^", path))
 
+    def test_httpx_task_query_repairs_only_wrong_iterator_signatures(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "httpx"
+        rev = "deb904dd156157a596290b9a94e91943d6cf316e"
+
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(repo), "-c", "core.autocrlf=false", *args])
+
+        tree = git("archive", "--format=zip", rev + "^", "--", "*.md")
+        with zipfile.ZipFile(io.BytesIO(tree)) as pages:
+            for name in pages.namelist():
+                if name.endswith(".md"):
+                    self.assertFalse(Path(name).is_absolute() or ".." in Path(name).parts)
+                    self.write(name, pages.read(name))
+        self.commit()
+        query = "Remove `chunk_size` from the API documentation for `iter_lines` variants"
+        docs = service.context(self.root, query=query)["architecture"]["documents"]
+        first = docs["occurrences"][:2]
+        self.assertEqual([(r["file"], r["match_line"]) for r in first],
+                         [("docs/api.md", 79), ("docs/api.md", 86)])
+        path = self.root / first[0]["file"]
+        lines = path.read_bytes().splitlines(keepends=True)
+        for row in first:
+            at = row["match_line"] - 1
+            lines[at] = lines[at].replace(b"iter_lines([chunk_size])", b"iter_lines()")
+        path.write_bytes(b"".join(lines))
+        self.assertEqual(path.read_bytes(), git("show", rev + ":docs/api.md"))
+
     def test_httpx_python_floor(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "httpx"
         revision = "b40c04dfa604db0a5f9b48c12268c0a0c63c71d2"

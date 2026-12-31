@@ -16,6 +16,12 @@ def _fence(lines, start, end):
     return opening[2].lower()
 
 
+def query_words(query):
+    """Separate inline identifiers even when adjacent prose uses no spaces."""
+    query = re.sub(r"`[^`\s]{1,126}`", r" \g<0> ", query)
+    return query.split()[:16]
+
+
 def _query_pattern(word):
     """Recognize a call or an exact event argument without interpreting the query as a regex."""
     if re.fullmatch(r"[a-zA-Z_][\w-]{1,48}:(?:[\w.-]{1,32}|\*)", word):
@@ -23,13 +29,16 @@ def _query_pattern(word):
     name = word.removeprefix(".").removesuffix("()")
     if 4 <= len(name) <= 96 and re.fullmatch(r"[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*){0,5}", name):
         prefix = r"(?<![\w$.-])" if "." in name else r"(?<![\w$-])"
-        return re.compile(prefix + re.escape(name) + r"\s*\(")
+        call = prefix + re.escape(name) + r"\s*\("
+        if "_" in name and word == name and "." not in name:
+            call += r"|[(,]\s*" + re.escape(name) + r"\s*=(?!=)"
+        return re.compile(call)
 
 
 class ExampleSearch:
     """Collect a bounded set of reading locations alongside ordinary prose results."""
     def __init__(self, query):
-        self.patterns = [p for word in query.split()[:8] if (p := _query_pattern(word))]
+        self.patterns = [p for word in query_words(query) if (p := _query_pattern(word.strip("`")))]
         self.rows = []
         self.pages = set()
         self.limited = False

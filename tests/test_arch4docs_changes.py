@@ -2209,6 +2209,29 @@ class DeclarationSearch(Knowledge):
 
 
 class GroupedSearch(Knowledge):
+    def test_task_query_prioritizes_inline_terms_across_pages_and_keeps_offsets(self):
+        self.write("LICENSE.md", "To use this library.\n\n" * 26)
+        self.write("docs/z.md", "To use it,\nreplace `read_lines` with `read_chunk`.\n")
+        self.write("CHANGELOG.md", "To use `read_lines` with `read_chunk`.\n\n" * 16)
+        self.write("secrets.md", "To use `read_lines` with `read_chunk`.\n")
+        query = "To use this library we want to replace `read_lines` with `read_chunk`"
+        pages = [self.view(query=query, offset=i)["occurrences"] for i in range(0, 43, 12)]
+        hits = [(r["file"], r["match_line"]) for page in pages for r in page]
+        self.assertEqual(hits, [("docs/z.md", 2)] + [("LICENSE.md", i) for i in range(1, 52, 2)]
+                         + [("CHANGELOG.md", i) for i in range(1, 32, 2)])
+
+    def test_chinese_task_can_name_inline_methods_without_spaces(self):
+        self.write("guide.md", "保留 `open_file`。\n\n移除 `read_lines`。\n")
+        docs = self.view(query="请更新`read_lines`的说明。")
+        self.assertEqual([r["match_line"] for r in docs["occurrences"]], [3])
+
+    def test_task_query_only_surfaces_named_arguments_in_calls(self):
+        self.write("guide.md", "~~~py\nmax_items = 1\nrun(max_items == 1)\nrun(max_items_count=1)\n"
+                   "run(one, max_items=2)\n~~~\n")
+        docs = self.view(query="修正`max_items`参数")
+        self.assertEqual([r["line"] for r in docs["example_hits"]], [5])
+        self.assertFalse(docs["occurrences"])
+
     def test_related_manuals_require_distinct_examples_and_respect_scope(self):
         samples = ["```py\nx = %d\nprint(x)\n```\n\n" % i for i in range(3)]
         self.write("a.md", "# Needle\n\n" + "".join(samples))

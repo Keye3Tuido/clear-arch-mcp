@@ -163,6 +163,10 @@ class McpProtocolTest(ProjectCase):
                 rules = rules_of(result.structured_content)
                 for rid in ("CMP-02", "DEC-03"):
                     self.assertEqual(rules[rid]["status"], "warn" if scope == "staged" else "info")
+                    report = result.structured_content["user_report"]
+                    self.assertEqual(f"- [{rid}]" in report, scope == "staged")
+                    if scope == "staged":
+                        self.assertIn(" — " + rules[rid]["summary"], report)
                     self.assertIn(("warning: " if scope == "staged" else "reviewed: ") + rid, result.content[0].text)
                     for line in rules[rid]["evidence"]:
                         self.assertIn(line, result.content[0].text)
@@ -322,7 +326,10 @@ class McpProtocolTest(ProjectCase):
                 self.assertIn("report", data["guidance"])
                 rows = data["standard"]["findings"]
                 self.assertEqual([r["line"] for r in rows if r["rule"] == "CUSTOM"], list(range(1, 23)))
+                self.assertIn("title", data["guidance"]["report"])
+                self.assertIn("summary", data["guidance"]["report"])
                 for v in warnings:
+                    self.assertIn(f"- [CUSTOM] Custom rule — {path}:{v.line} — {v.message}", data["user_report"])
                     self.assertIn(f"{path}:{v.line} {v.message}", result.content[0].text)
 
     def test_no_adapter_is_not_a_tool_error_or_approval(self):
@@ -360,10 +367,13 @@ class McpProtocolTest(ProjectCase):
         from unittest.mock import patch
         path = "src/core/entities/order.toy"
         rows = [Violation("CUSTOM", path, n, "item", "a" * 250, severity="warning") for n in range(1, 501)]
+        rows.append(Violation("LAST", path, 501, "late", "different risk", severity="warning"))
         with patch.object(service.ports.plugins(), "checks", return_value=rows):
             result = self.call(lambda c: c.call_tool("arch_check", {"project_root": str(self.root)}))
             data = result.structured_content
             self.assertIn("CUSTOM × 500", data["user_report"])
+            self.assertIn(f"- [LAST] Custom rule — {path}:501 — different risk", data["user_report"])
+            self.assertIn("(+499 other locations)", data["user_report"])
             self.assertIn(data["user_report"], result.content[0].text)
             self.assertGreaterEqual(data["detail_totals"]["$.standard.findings"], 500)
             self.assertLess(len(data["standard"]["findings"]), 500)

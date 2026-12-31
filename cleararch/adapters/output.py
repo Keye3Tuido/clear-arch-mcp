@@ -144,7 +144,7 @@ def _project_findings(result: dict) -> list[dict]:
     def identity(v):
         return tuple(v.get(k) for k in ("rule", "file", "line", "subject", "message", "fix"))
 
-    scoped = {identity(v) for v in result["blocking"] + result["warnings"]}
+    scoped = {identity(v) for v in result.get("blocking", []) + result.get("warnings", [])}
     return [v for v in (result.get("standard") or {}).get("findings", [])
             if identity(v) not in scoped]
 
@@ -152,6 +152,98 @@ def _project_findings(result: dict) -> list[dict]:
 def _alert_rules(assessment: dict):
     return (rule for rule in assessment.get("rules", []) if rule["status"] in ("fail", "warn")
             or rule.get("review_state") == "reviewed")
+
+
+_TITLES = {
+    "DEP-01": "Dependency direction",
+    "DEP-02": "Dependency cycle",
+    "DEP-03": "Dependency inversion",
+    "DEP-04": "Concrete object creation",
+    "DEP-05": "Inner layer isolation",
+    "DEP-06": "Volatile implementation",
+    "DEP-07": "Boundary data",
+    "DEP-08": "Component encapsulation",
+    "DEP-09": "Layer bypass",
+    "DEP-10": "Framework isolation",
+    "DEP-11": "Cross-cutting changes",
+    "CMP-01": "Single responsibility",
+    "CMP-02": "Cross-component co-changes",
+    "CMP-03": "Interface segregation",
+    "CMP-04": "Release and reuse",
+    "CMP-05": "Component boundaries",
+    "CMP-06": "Duplicate logic",
+    "MET-01": "Dependency stability",
+    "MET-02": "Stable abstractions",
+    "MET-03": "Main sequence distance",
+    "MET-04": "Distance distribution",
+    "MET-05": "Zone of pain",
+    "MET-06": "Zone of uselessness",
+    "MET-07": "Distance regression",
+    "CLS-01": "Open-closed principle",
+    "CLS-02": "Substitutability",
+    "CLS-03": "Caller interfaces",
+    "CLS-04": "Mutable state",
+    "STR-01": "Business structure",
+    "STR-02": "Component exports",
+    "STR-03": "Build boundaries",
+    "STR-04": "Layer assignment",
+    "BND-01": "Boundary complexity",
+    "BND-02": "Presentation logic",
+    "BND-03": "Database gateway",
+    "BND-04": "Application startup",
+    "BND-05": "Partial boundaries",
+    "TST-01": "Test isolation",
+    "TST-02": "Business test dependencies",
+    "TST-03": "Test coupling",
+    "TST-04": "Test API packaging",
+    "TST-05": "Hardware-independent tests",
+    "EMB-01": "Hardware isolation",
+    "EMB-02": "OS isolation",
+    "EMB-03": "Platform conditionals",
+    "EMB-04": "Chip-specific types",
+    "DEC-01": "Technical debt",
+    "DEC-02": "Implementation choices",
+    "DEC-03": "Refactoring candidates",
+    "DEC-04": "Boundary cost",
+    "DEC-05": "Service boundaries",
+    "DEC-06": "Decoupling strategy",
+    "EXC-01": "Exception expiry",
+    "COVERAGE": "Source coverage",
+    "ANALYSIS": "Analysis incomplete",
+}
+
+
+def _bullet(rid: str, summary: str, title: str = "") -> str:
+    return f"- [{rid}] {title or _TITLES.get(rid, 'Custom rule')} — {summary}"
+
+
+def alert_list(data: dict) -> list[str]:
+    """Build from complete results before transport sampling. Merge only matching messages."""
+    standard = data.get("standard") or {}
+    assessment = standard.get("assessment") or {}
+    lines = []
+    for r in _alert_rules(assessment):
+        if r.get("review_state") != "reviewed":
+            summary = r["summary"]
+            if r["status"] == "fail":
+                summary = "Failed: " + summary
+            lines.append(_bullet(r["id"], summary, r.get("title", "")))
+    if assessment.get("error"):
+        lines.append(_bullet("ANALYSIS", assessment["error"]))
+    groups = {}
+    project = [v for v in _project_findings(data) if v.get("severity") == "warning"]
+    for v in grouped_findings([*data.get("warnings", []), *project]):
+        key = (v["rule"], v.get("title", ""), v["message"])
+        groups.setdefault(key, {})[_loc(v)] = None
+    for (rid, title, message), locations in groups.items():
+        count = f" (+{len(locations) - 1} other locations)" if len(locations) > 1 else ""
+        lines.append(_bullet(rid, f"{next(iter(locations))}{count} — {message}", title))
+    for c in data.get("changes", []):
+        lines.append(_bullet("MET-07", f"{c['component']} D rose {c['previous']:.2f} -> "
+                             f"{c['current']:.2f} since {c['since']}. Look for dependencies added since then."))
+    for note in standard.get("analysis_notes", []):
+        lines.append(_bullet("ANALYSIS", note))
+    return list(dict.fromkeys(lines))
 
 
 def _alerts(result: dict) -> list[str]:
@@ -204,8 +296,10 @@ def check_guidance(result: dict) -> dict[str, str]:
     if (risk or result["warnings"] or advisory or assessment.get("error") or standard.get("analysis_notes")
             or configuration_risk or _project_findings(result) or (not blocking_rules and standard.get("problems"))):
         guidance["report"] = (
-            "Non-blocking findings: Explicitly report each risk to the user with its location or component, "
-            "possible impact and a suggestion, even on a pass. Group duplicates within this task. "
+            "Non-blocking findings: Explicitly report each risk to the user as a list item with a title, "
+            "summary, location or component, "
+            "possible impact and a suggestion, even on a pass. "
+            "Never give counts alone. Group duplicates within this task. "
             "Continue without waiting for approval. Let the user decide whether to refactor.")
         if facts:
             guidance["report"] += (" Report coverage gaps, observed cycles and child project results. "
@@ -226,7 +320,7 @@ def check_payload(result: dict, *, compact: bool = False, require_standard: bool
     if compact and "rules" in assessment:
         # Omit non-alert rules and the redundant review index, never individual findings.
         brief = {k: v for k, v in assessment.items() if k not in ("rules", "evidence_files")}
-        keys = ("id", "kind", "status", "summary", "evidence", "evidence_total", "observed_status",
+        keys = ("id", "title", "kind", "status", "summary", "evidence", "evidence_total", "observed_status",
                 "review_state", "review_token", "review_decision", "review_reason")
         brief["rules"] = [{k: rule[k] for k in keys if k in rule} for rule in _alert_rules(assessment)]
         brief["detail"] = "All alerts and reviewed history. full_assessment=true for other rules and metrics."
@@ -249,7 +343,7 @@ def check(result: dict, fmt: str) -> str:
         result = check_payload(result)
     guidance = result["guidance"]
     if fmt == "json":
-        return json.dumps(result, indent=2, ensure_ascii=False)
+        return json.dumps({**result, "alert_list": alert_list(result)}, indent=2, ensure_ascii=False)
     if result["passed"] is None:
         return "NOT CHECKED (non-blocking). " + result["guidance"]["adapter"]
     standard = result.get("standard") or {}
@@ -259,7 +353,9 @@ def check(result: dict, fmt: str) -> str:
         lines.append("Saved architecture assessment differs from this check. Refresh with a full check (refresh_adr=true).")
     if result["passed"] and standard.get("meets_standard") is False:
         lines.append("Selected scope passed. Whole project standard NOT met.")
-    if fmt == "agent":
+    if fmt != "mcp":
+        alerts = alert_list(result) + alerts
+    if fmt in ("agent", "mcp"):
         return _agent_check(result, lines, standard, alerts, guidance)
     return _text_check(result, lines, standard, alerts, guidance)
 
@@ -335,9 +431,10 @@ def metrics_table(components: dict) -> str:
 
 
 def metrics(result: dict, fmt: str) -> str:
+    alerts = result["alert_list"] if "alert_list" in result else alert_list(result)
     if fmt == "json":
-        return json.dumps(result, indent=2, ensure_ascii=False)
-    lines = [metrics_table(result["components"])]
+        return json.dumps({**result, "alert_list": alerts}, indent=2, ensure_ascii=False)
+    lines = [*alerts, metrics_table(result["components"])]
     s = result["summary"]
     if s["mean"] is not None:
         lines.append(f"D mean {s['mean']:.3f}, variance {s['variance']:.3f}"
@@ -347,9 +444,6 @@ def metrics(result: dict, fmt: str) -> str:
         if fmt != "agent":
             lines.append(f"Warnings ({len(result['warnings'])}):")
         lines += [prefix + violation_line(v) for v in result["warnings"]]
-    for c in result.get("changes", []):
-        lines.append(f"{prefix}MET-07 {c['component']} D rose {c['previous']:.2f} -> {c['current']:.2f} "
-                     f"since {c['since']}. Look for dependencies added since then.")
     if result.get("saved"):
         lines.append(f"Saved {result['saved']}")
     lines.extend(f"note: {note}" for note in result.get("notes", []))
@@ -366,7 +460,7 @@ def delivery_summary(data: dict) -> str:
     """Compute counts before any transport sampling, including child checkouts."""
     facts = data.get("architecture")
     if not facts:
-        return ""
+        return "\n".join(alert_list(data))
     lines = []
     for item in [facts, *facts.get("submodules", [])]:
         lines.append(_coverage_summary(item))
@@ -386,9 +480,7 @@ def delivery_summary(data: dict) -> str:
                      f"({', '.join(f'{k} ({n} files)' for k, n in top)}). Count each owner once.")
     if groups:
         lines.append("Project findings by rule: " + ", ".join(f"{k} × {v}" for k, v in sorted(groups.items())))
-    alerts = [r["id"] for r in _alert_rules(standard.get("assessment") or {}) if r.get("review_state") != "reviewed"]
-    if alerts:
-        lines.append("Active risks: " + ", ".join(alerts))
+    lines.extend(alert_list(data))
     return "\n".join(lines)
 
 

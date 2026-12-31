@@ -41,6 +41,7 @@ def check(root: str | Path, *, scope: Scope = "changed", base: str = "HEAD",
 def metrics(root: str | Path, components: Iterable[str], compare_to: str | None, *,
             save_as: str | None = None, fmt: str = "agent") -> tuple[dict, str]:
     data = service.metrics(root, components, compare_to, save_as)
+    data["alert_list"] = output.alert_list(data)
     return data, output.metrics(data, fmt)
 
 
@@ -80,7 +81,8 @@ def for_mcp(fn, data: dict, text: str, *, compact: bool) -> tuple[dict, str]:
             lines = text.splitlines()
             index = (1 + sum(1 for _ in output.grouped_findings(data["blocking"]))
                      if lines and lines[0].startswith("FAILED:") else 0)
-            lines.insert(index, "Include these facts in your final answer, translated for the user. Preserve exact "
+            lines.insert(index, "Include these facts in your final answer, translated for the user. List each warning "
+                         "with a title and summary. Never give counts alone. Preserve exact "
                          "counts, rule IDs, coverage limits and submodule results even on pass:\n" + summary + "\n" + keep)
             text = "\n".join(lines)
         else:

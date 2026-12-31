@@ -12,7 +12,7 @@ This project is layered as {layers}. Only outer layers may depend on inner ones.
 - When a language has no available adapter, explicitly ask the user in the final reply whether to create one. Group languages in one question, include counts and example paths, and do not create or install adapters without consent. Continue the task and all supported checks without waiting. No reply means no adapter.
 - For blockers, verify origin against the diff and history. Fix and recheck only issues introduced by this task that are directly related and safe to resolve without changing the architecture.
 - For existing, unrelated or uncertain blockers, architecture decisions or repeated failed fixes, explain the impact and options and ask the user to decide. Pause only the affected work.
-- Report each non-blocking risk to the user with location, possible impact and a suggestion, even on a pass. Group duplicates within the task. Continue without waiting and leave refactoring decisions to the user.
+- Report each non-blocking risk to the user as a list item with a title, summary, location, possible impact and a suggestion, even on a pass. Never give counts alone. Group duplicates within the task. Continue without waiting and leave refactoring decisions to the user.
 - By default, track `arch.yml` and `.cleararch/` in Git, including archives, unless project policy says otherwise. Exclude `.cleararch/arch.lock`.
 - Do not edit `arch.yml` or `.cleararch/baseline.json`. If a rule must be waived, propose the exception to a person.
 - The git pre-commit hook runs the same check on staged files.

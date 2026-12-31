@@ -337,6 +337,21 @@ class Alerts(unittest.TestCase):
         self.assertIn("impact", report)
         self.assertIn("without waiting", report)
 
+    def test_alert_list_covers_scope_project_and_metrics_without_repeating_scope(self):
+        warn = dict(rule="CUSTOM", file="a.py", line=4, message="missing guard", severity="warning")
+        result = dict(blocking=[], warnings=[warn], baseline_hits=0, files_checked=1,
+                      standard=dict(summary="checked", findings=[dict(warn, baseline=False),
+                                    dict(warn, baseline=False, message="missing test")]))
+        for fmt in ("agent", "text", "json"):
+            report = output.check(result, fmt)
+            for message in ("missing guard", "missing test"):
+                self.assertEqual(report.count(f"- [CUSTOM] Custom rule — a.py:4 — {message}"), 1)
+        self.assertEqual(output.alert_list({}), [])
+        changes = [dict(component="web", previous=0.1, current=0.4, since="v2")]
+        metrics = dict(warnings=[], components={}, summary=dict(mean=None), changes=changes)
+        for fmt in ("agent", "text", "json"):
+            self.assertIn("- [MET-07] Distance regression — web D rose 0.10 -> 0.40", output.metrics(metrics, fmt))
+
     def test_resolved_warning_returns_as_new(self):
         def read(commits):
             with patch.object(service.ports.vcs(), "commits", return_value=commits):
@@ -501,7 +516,9 @@ class Alerts(unittest.TestCase):
                 for fmt in ("text", "agent", "json"):
                     report = output.check(payload, fmt)
                     for rule in rules:
-                        self.assertIn(rule["summary"], report)
+                        prefix = "Failed: " if status == "fail" else ""
+                        rid = rule["id"]
+                        self.assertIn(f"- [{rid}] {output._TITLES[rid]} — {prefix}{rule['summary']}", report)
                         for item in rule["evidence"]:
                             self.assertIn(item, report)
             self.assertNotIn("guidance", raw)

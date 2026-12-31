@@ -72,7 +72,7 @@ INSTRUCTIONS = (
     "Check blocker origin. Fix and recheck only safe, directly related blockers introduced by this task. "
     "Ask the user about existing issues that block work or require architecture decisions. "
     "Report scope coverage, observed cycles, boundary gaps and project blockers including baseline debt "
-    "even on a pass. Report warnings with location, impact and options while continuing work. "
+    "even on a pass. List each warning with a title, summary, location, impact and options while continuing work. Never give counts alone. "
     "For CMP-02 and DEC-03, report current paths and historical evidence. For BND-01, inspect each boundary file. Only after verifying every item "
     "and testing the fix, include its review_token and reason in decisions. Keep unresolved risks open. "
     "Answer checklist and batch reviews in arch_record_decision. "
@@ -171,6 +171,7 @@ class CheckResult(BaseModel):
 
 
 class MetricsResult(BaseModel):
+    alert_list: list[str] = []
     components: dict[str, dict[str, Any]]
     summary: dict[str, Any]
     warnings: list[Violation]
@@ -268,7 +269,7 @@ def build() -> MCPServer:
     @srv.tool(annotations=MAINTAIN, description=(
         "Follow guidance for each blocker. Report non-blocking risks to the user even when passed=true. "
         "Continue work without waiting on warnings. Checks dependencies, cycles and project risk. "
-        "Include user_report in the final reply. Use full_assessment for all details of large reports. "
+        "List each warning from user_report with a title and summary in the final reply. Use full_assessment for all details of large reports. "
         "Routine checks leave the ADR untouched. Use refresh_adr to publish a snapshot."))
     def arch_check(project_root: ProjectRoot,
                    scope: Scope = "changed",
@@ -279,7 +280,7 @@ def build() -> MCPServer:
                    refresh_adr: bool | None = None,
                    ) -> Annotated[CallToolResult, CheckResult]:
         return _report(reports.check, project_root, scope=scope, base=base, files=files, include=include,
-                       compact=not full_assessment, refresh_adr=refresh_adr, notes=_update_note())
+                       fmt="mcp", compact=not full_assessment, refresh_adr=refresh_adr, notes=_update_note())
 
     @srv.tool(annotations=MAINTAIN, description=(
         "Compute Fan-in, Fan-out, instability I, abstractness A and distance D for components, flag "
@@ -301,7 +302,6 @@ def build() -> MCPServer:
         "adapters, frameworks, main) or public entry, mark directories that hold test code with `tests` "
         "(cleararch never guesses test code from names), and set confirm=true once the layers match the "
         "real design. Code in a component without a layer is reported (STR-04) until you classify it. "
-        "Setting the scripts component layer restores its legacy scripts/** exclusion to coverage. "
         "Until confirmed, layer rules only warn. Existing problems are re-baselined."))
     def arch_layout(project_root: ProjectRoot,
                     updates: Annotated[list[LayoutUpdate], Field(description="Changes per component.")] = [],

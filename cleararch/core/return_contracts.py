@@ -1,7 +1,10 @@
-"""Match changed public JSDoc return contracts to their old manual sentences."""
+"""Match public JSDoc return contracts and property notes to their old manual text."""
 import re
 
 
+_NOTE = re.compile(r"\s*(?:\*\s*)?(?:Note|Warning|Caution|Important|注意|警告|重要)\s*[:：]\s*(.+)", re.I)
+_ALERT = re.compile(r"\[!(?:NOTE|WARNING|CAUTION|IMPORTANT)\]", re.I)
+_PROPERTY = re.compile(r"\s*(?:(?:public|readonly|static)\s+){0,3}([a-zA-Z]\w{1,63})\??\s*:")
 _TAG = re.compile(r"\s*(?:\*\s*)?@returns?\s+(.{1,480})")
 _DECL = re.compile(r"\s*(?:(?:public|static|export|default|async|function)\s+){0,5}"
                    r"([a-zA-Z]\w{1,63})\s*(?:<[^;{}()]{1,180}>)?\s*\(")
@@ -15,33 +18,47 @@ def _key(text):
 
 def observe(rows, path, line, before, after, limits):
     if (not path.endswith((".js", ".mjs", ".cjs", ".ts", ".tsx"))
-            or path.endswith((".test-d.ts", ".spec-d.ts")) or max(len(before), len(after)) > 512):
+            or path.endswith((".test-d.ts", ".spec-d.ts")) or max(len(before), len(after)) > 1024):
         return
-    old, new = _TAG.fullmatch(before), _TAG.fullmatch(after)
+    if "@return" in after:
+        kind, tag, normalize = "return_contract", _TAG, _key
+    elif ":" in after or "：" in after:
+        kind, tag, normalize = "property_note", _NOTE, str.strip
+    else:
+        return
+    old, new = tag.fullmatch(before), tag.fullmatch(after)
     if not old or not new:
         return
-    key = _key(old[1])
-    if len(key) < 16 or key == _key(new[1]) or not _key(new[1]):
+    key, updated = normalize(old[1]), normalize(new[1])
+    if len(key) < 16 or key == updated or not updated:
         return
     if len(rows) >= 24:
-        limits.add("return_contract_budget")
-        return
-    rows.append((path, line, key, after))
+        # A large option edit must not displace a return annotation.
+        note = next((i for i, row in enumerate(rows) if row[-1] == "property_note"), None)
+        if kind == "property_note" or note is None:
+            limits.add(kind + "_budget")
+            return
+        limits.add("property_note_budget")
+        rows.pop(note)
+    rows.append((path, line, key, after, kind))
 
 
-def _member(lines, line, after):
-    if not 0 < line < len(lines) or lines[line - 1] != after:
+def _member(lines, line, after, kind):
+    if not 0 < line < len(lines) or lines[line - 1] != after or "@private" in after or "@internal" in after:
         return
     for prior in reversed(lines[max(0, line - 33):line - 1]):
         if "*/" in prior or "@private" in prior or "@internal" in prior:
+            return
+        if kind == "property_note" and any(t in prior for t in ("@example", "```", "~~~")):
             return
         if prior.strip().startswith("/**"):
             break
     else:
         return
-    for i in range(line, min(line + 16, len(lines) - 1)):
+    for i in range(line, min(line + 48, len(lines) - 1)):
         if lines[i].strip() == "*/":
-            match = _DECL.match(lines[i + 1][:512])
+            pattern = _PROPERTY if kind == "property_note" else _DECL
+            match = pattern.match(lines[i + 1][:512])
             if match and match[1] not in {"if", "for", "while", "switch", "catch", "constructor"}:
                 return match[1]
             return
@@ -53,17 +70,18 @@ def bind(rows, facts, read, public, limits):
     if not rows:
         return {}
     files, declarations = {}, {}
-    for path, line, key, after in rows:
+    # Keep the established return checks first within the shared source budget.
+    for path, line, key, after, kind in sorted(rows, key=lambda row: row[-1] != "return_contract"):
         if path not in files:
             if len(files) >= 4:
-                limits.add("return_contract_budget")
+                limits.add(kind + "_budget")
                 continue
             files[path] = read(path).decode("utf-8-sig", "replace").splitlines()
-        member = _member(files[path], line, after)
+        member = _member(files[path], line, after, kind)
         if member:
-            declarations.setdefault(member, []).append((path, line, key))
+            declarations.setdefault(member, []).append((path, line, key, kind))
         else:
-            limits.add("return_contract_unverified")
+            limits.add(kind + "_unverified")
     if not declarations:
         return {}
     sections = {}
@@ -80,8 +98,18 @@ def bind(rows, facts, read, public, limits):
         if len(candidates) == 1:
             sections[page, d["section"]] = candidates[0]
         elif candidates:
-            limits.add("return_contract_unverified")
+            limits.update(row[3] + "_unverified" for row in candidates)
     return sections
+
+
+def note_matches(source, key):
+    lines = [line.strip().removeprefix(">").strip() for line in source.splitlines()]
+    if lines and _ALERT.fullmatch(lines[0]):
+        lines.pop(0)
+    text = " ".join(lines)
+    if label := _NOTE.fullmatch(text):
+        text = label[1]
+    return " ".join(text.split()) == " ".join(key.split())
 
 
 def matches(text, key):

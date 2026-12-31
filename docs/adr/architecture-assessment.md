@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 2 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 4 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -93,9 +93,9 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 并列项缺失作为普通文档复核信息 Reason: 领域接口不依赖具体实现名，技术标识只用于局部比较且不写入审查结果。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 在改写位置复核信息保全 Reason: 只提示复核，不将术语缺失解释为必须回填。当前正文的解析结果决定是否参与比较。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 将并列项检查留在单行替换模块 Reason: 按相邻连接词分组，过滤仅重排和等量替换，沿用32处变更的限额。
-- **DEP-07** [evidence matches] (2027-01-01, agent): 复用差异行与当前文档标识 Reason: 新提示只传递基准行、当前行和数量，不返回旧文、增加端口或额外读取。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 属性说明表示待核对的维护线索 Reason: 采用文档概念，不在领域接口引入特定库名。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 由应用层处理注释与手册的对应关系 Reason: 领域按直接证据排序，语言语法和引用块标记仅在提取阶段使用。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 沿用同一套注释定位与声明核对逻辑 Reason: 选项提示框和方法返回说明共用声明读取上限，独立验证段落形式，避免扩大其他正文匹配范围。
+- **DEP-07** [evidence matches] (2027-01-01, agent): 属性说明和返回说明共用读取端口 Reason: 只在当前请求内比较旧注释，保持输出为源码和手册位置，不引入新的跨层实体。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 复用单项比较缓存，保留原有风险记录 Reason: 缓存键含基准文件身份和现有源码摘要，选项结果使用不可变元组，不保存帮助正文或语法树。
 - **CMP-06** [evidence matches] (2026-12-31, agent): 保留打包副本和局部操作标签 Reason: 规则文档和包内资源比对一致，MCP 多处重复的输入标签属于各自操作。新增范围说明与协议和用户手册一致。

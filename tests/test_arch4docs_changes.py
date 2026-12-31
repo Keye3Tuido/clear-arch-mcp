@@ -773,6 +773,40 @@ class OrdinaryMaintenance(Knowledge):
         self.assertFalse(any(r["action"] == "review_navigation"
                              for r in self.view().get("maintenance", {}).get("items", [])))
 
+    def test_property_note_tracks_a_changed_condition_and_keeps_the_original_link(self):
+        old = "Streaming requires [a transport](https://example.org/transport) with upload support."
+        source = "interface Policy {\n/**\n * Note: " + old + "\n * @example\n * send()\n */\nreadonly stream?: boolean;\n}\n"
+        self.write("api.ts", source)
+        body = "## stream\n\n> [!NOTE]\n> " + old.replace(" with", "\n> with")
+        self.write("guide.md", body + "\n\n## streams\n\n" + old)
+        self.write("example.md", "## stream\n\n```\n" + old + "\n```\n")
+        self.write("CHANGELOG.md", body)
+        self.write("secrets.md", body)
+        self.commit()
+        self.write("api.ts", source.replace(old, old + " Retry without streaming when safe. privateMarker"))
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            rows = [r for r in docs["maintenance"]["items"] if r.get("match") == "property_note"]
+            self.assertEqual([(r["file"], r["line"], r["target"], r["target_line"]) for r in rows],
+                             [("guide.md", 3, "api.ts", 3)])
+            self.assertNotIn("privateMarker", str(rows))
+        self.write("guide.md", body + "\n> Retry only when safe.")
+        self.assertNotIn("property_note", str(self.view().get("maintenance")))
+
+    def test_property_note_requires_a_public_declaration_outside_examples(self):
+        old = "该属性只在服务端允许流式传输时生效。"
+        note = " * 注意：" + old
+        source = "class Options {\n/**\n" + note + "\n */\nstream: boolean;\n}"
+        self.write("api.ts", source)
+        self.write("guide.md", "## stream\n\n" + old)
+        self.commit()
+        updated = source.replace(old, old + "请核对协议。")
+        for candidate in (updated.replace("stream:", "private stream:"), updated.replace("/**", "/** @example"),
+                          updated.replace("/**", "/** @internal"), updated.replace("stream:", "streams:")):
+            self.write("api.ts", candidate)
+            self.assertNotIn("property_note", str(self.view().get("maintenance")))
+        self.write("api.ts", updated)
+        self.assertIn("property_note", str(self.view()["maintenance"]))
+
     def test_return_contract_requires_visible_old_sentence_under_the_method(self):
         old = "A list of matching rows after filtering."
         new = "A list of matching rows in upload order. internalDetail"

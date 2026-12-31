@@ -818,6 +818,33 @@ class HistoricalChanges(Documents):
         self.commit()
         return git
 
+    def test_ky_retry_change_keeps_upload_note_visible_until_updated(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "ky"
+        if not repo.is_dir():
+            self.skipTest("requires ky under ARCH4DOCS_HISTORY")
+        rev = "242c32728a4be7eacfa08bca1ae0b209444f83d1"
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        page = "readme.md"
+        code = "source/types/options.ts"
+        self.write(page, read(rev + "^", page))
+        self.write(code, read(rev + "^", code))
+        self.commit()
+        self.write(code, read(rev, code))
+        for docs in (service.context(self.root)["architecture"]["documents"],
+                     self.check(scope="changed")["architecture"]["documents"]):
+            first = docs["maintenance"]["items"][0]
+            self.assertEqual((first.get("match"), first["line"], first["target"], first["target_line"]),
+                             ("property_note", 807, code, 322))
+        self.write(page, read(rev, page))
+        docs = service.context(self.root)["architecture"]["documents"]
+        self.assertFalse(any(r.get("match") == "property_note"
+                             for r in docs.get("maintenance", {}).get("items", [])))
+        self.assertTrue(any(f["kind"] == "doc.link" and f["line"] == 833 and f["detail"]["status"] == "resolved"
+                            and f["detail"].get("fragment") == "hooksbeforeretry" for f in self.graph()[0].facts))
+
     def test_uvicorn_parallel_implementations_survive_http_update(self):
         if not (Path(os.environ["ARCH4DOCS_HISTORY"]) / "uvicorn").is_dir():
             self.skipTest("requires uvicorn under ARCH4DOCS_HISTORY")

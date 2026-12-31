@@ -213,8 +213,7 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
             if row.startswith("+"):
                 if single and previous.startswith("-"):
                     replacements.source_address(page, number, previous[1:], row[1:], limits)
-                    if "@return" in row:
-                        return_contracts.observe(contracts, page, number, previous[1:], row[1:], limits)
+                    return_contracts.observe(contracts, page, number, previous[1:], row[1:], limits)
                 if "deprecat" in row.lower() or single and "deprecat" in previous.lower():
                     deprecations.observe(notices, page, number, row[1:], previous[1:] if single else "", limits)
                 changes.add(page, number, row[1:])

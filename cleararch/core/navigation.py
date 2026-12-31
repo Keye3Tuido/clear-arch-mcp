@@ -390,11 +390,13 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             yield name, line, peer, "previous_text"
         if name in linked and f["kind"] == "doc.unit":
             linked_units[name].append((line, d))
-        if (f["kind"] == "doc.unit" and d["type"] in ("paragraph", "warning")
-                and (search or restrictions and not doc_plan.is_archive(name) or (name, d["section"]) in contracts)
-                and name in public
-                and (name, d["section"]) not in ignored and d.get("prose_spans", ()) is not None):
-            units[name].append((line, d))
+        if f["kind"] == "doc.unit" and name in public and d.get("prose_spans", ()) is not None:
+            section = name, d["section"]
+            ordinary = d["type"] in ("paragraph", "warning")
+            compare = ordinary and (search or restrictions and not doc_plan.is_archive(name))
+            contract = (ordinary or d["type"] == "quote") and section in contracts
+            if (compare or contract) and section not in ignored:
+                units[name].append((line, d))
         if removed and f["kind"] == "doc.unit" and d.get("package") in removed and not _private(Path(name)):
             yield name, line, d["package"], "removed_dependency"
         if runtime and f["kind"] == "doc.unit" and "runtime" in d and not _private(Path(name)):
@@ -469,9 +471,14 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
         for start, unit in units.get(name, ()):
             source = "\n".join(lines[start - 1:unit["end"]])
             if len(source) <= 1024:
+                contract = contracts.get((name, unit["section"]))
+                if contract and contract[3] == "property_note" and return_contracts.note_matches(source, contract[2]):
+                    yield name, start, contract[:2], "property_note"
+                if unit["type"] == "quote":
+                    continue
                 calls = {} if search and search.events else None
                 text = _prose(source, unit.get("prose_spans", ()), captions=False, flags=True, identifiers=calls)
-                if contract := contracts.get((name, unit["section"])):
+                if contract and contract[3] == "return_contract":
                     if return_contracts.matches(text, contract[2]):
                         yield name, start, contract[:2], "return_contract"
                 if search:

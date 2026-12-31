@@ -1,0 +1,85 @@
+"""Bounded evidence from tracked project declarations. Never run packaging code."""
+from pathlib import Path
+import re
+
+from . import ports
+
+try:
+    import tomllib
+except ImportError:  # Python 3.10
+    tomllib = None
+
+
+_LIMIT = 256 * 1024
+_FILE = "pyproject.toml"
+_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}")
+_FLOOR = re.compile(r">=\s*(\d{1,2}\.\d{1,3})")
+
+
+def _project(body):
+    if tomllib:
+        project = tomllib.loads(body).get("project")
+        return project if isinstance(project, dict) else {}
+    # Keep simple floor comparisons available without a third-party TOML reader.
+    header = re.search(r"(?m)^[ \t]*\[project\][ \t]*\r?$", body)
+    if not header or body.count("requires-python") != 1 or '"""' in body or "'" * 3 in body:
+        return {}
+    table = re.split(r"(?m)^[ \t]*\[", body[header.end():], maxsplit=1)[0]
+    fields = re.findall(r"""(?m)^[ \t]*(name|requires-python)[ \t]*=[ \t]*(['"])([^'"\r\n]+)\2[ \t]*\r?$""", table)
+    return {k: v for k, _, v in fields} if len(fields) == 2 else {}
+
+
+def _dependencies(project):
+    entries = project.get("dependencies", [])
+    dynamic = project.get("dynamic", [])
+    if not isinstance(dynamic, list) or "dependencies" in dynamic or not isinstance(entries, list) or len(entries) > 512:
+        return None
+    result = set()
+    for entry in entries:
+        if not isinstance(entry, str) or not (m := _NAME.match(entry.strip())):
+            return None
+        suffix = entry.strip()[m.end():].lstrip()
+        if suffix and suffix[0] not in "[<>=!~;@(":
+            return None
+        result.add(re.sub(r"[-_.]+", "-", m[0].lower()))
+    return result
+
+
+def changes(root, base, limits):
+    """Return only old minimum versions and names removed from direct requirements."""
+    empty = {}, set()
+    if not base or base.startswith("-"):
+        return empty
+    try:
+        run = ports.vcs().run
+        entry = run(root, "ls-tree", "-lz", base, "--", _FILE)
+        if not entry:
+            return empty
+        mode, kind, oid, size = entry.partition("\t")[0].split()
+        if kind != "blob" or mode == "120000" or int(size) > _LIMIT:
+            limits.add("manifest_unverified")
+            return empty
+        raw = ports.storage().source(root, Path(_FILE), _LIMIT)
+        if not raw:
+            limits.add("manifest_unverified")
+            return empty
+        old = _project(run(root, "cat-file", "blob", oid))
+        new = _project(raw.decode("utf-8-sig"))
+    except (ports.VcsError, OSError, ValueError, RecursionError):
+        limits.add("manifest_unverified")
+        return empty
+    name = new.get("name")
+    if not isinstance(name, str) or not _NAME.fullmatch(name) or name != old.get("name"):
+        return empty
+    floors = {}
+    before, after = (_FLOOR.fullmatch(str(p.get("requires-python", ""))) for p in (old, new))
+    if before and after and before[1] != after[1]:
+        floors[before[1]] = name.casefold()
+    if not tomllib:
+        limits.add("manifest_dependencies_unavailable")
+        return floors, set()
+    prior, current = _dependencies(old), _dependencies(new)
+    if prior is None or current is None:
+        limits.add("manifest_dependencies_unavailable")
+        return floors, set()
+    return floors, prior - current

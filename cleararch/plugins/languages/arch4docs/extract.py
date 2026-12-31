@@ -91,6 +91,7 @@ def _facts(path, digest, content):
     heading_path = []
     option = None
     history_level = None
+    dependency_list = False
     scopes = []
     lead = None
     pending_limits = {} if claims.EXEMPT_CUE.search(content) else None
@@ -134,12 +135,17 @@ def _facts(path, digest, content):
             if history_level is None or level <= history_level:
                 history_level = level if re.match(
                     r"(?:history|changelog|release notes|previous versions)\b|历史|发布记录|更新日志", title, re.I) else None
+            dependency_list = not example and history_level is None and title.casefold() in {
+                "dependencies", "required dependencies", "direct dependencies", "依赖", "依赖项", "直接依赖"}
             label = title.strip("\x60")
             option = label if not example and re.fullmatch(r"[a-zA-Z]\w{2,63}", label) else None
             unit.update(title=title[:256], level=level)
         elif option and kind in {"paragraph", "warning"} and _OPTION_SUBJECT.match(body):
             # Preserve only the nearest heading, never a resolved pronoun binding.
             unit["option_subject"] = option
+        if dependency_list and kind == "item" and (package := re.match(
+                r" {0,3}[-*+]\s+\x60([a-zA-Z0-9][a-zA-Z0-9._-]{0,63})\x60(?=\s|$|[:：])", body)):
+            unit["package"] = re.sub(r"[-_.]+", "-", package[1].lower())
         if (kind == "paragraph" and history_level is None and (not scopes or not scopes[-1][0])
                 and (runtime := _RUNTIME.fullmatch(body))):
             unit["runtime"] = [runtime["version"], (runtime["project"] or "").casefold()]

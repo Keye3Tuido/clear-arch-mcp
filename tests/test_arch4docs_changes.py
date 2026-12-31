@@ -1,5 +1,6 @@
 """Changes should reveal review work without manufacturing architecture dependencies."""
 from itertools import combinations, product
+import sys
 
 from cleararch.adapters import reports
 from cleararch.core import service
@@ -632,6 +633,42 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_dependency_removal_requires_a_current_public_list_and_matching_project(self):
+        if sys.version_info < (3, 11):
+            self.skipTest('dependency comparison uses standard TOML support')
+        src = '[project]\nname="demo"\ndependencies=["Ab_C.d[extra]>=1", "kept>=1"]\n'
+        self.write("pyproject.toml", src)
+        self.write("guide.md", "# 依赖项\n\n- `ab-c-d` 负责处理文本。\n- `kept`\n- `ab-c-d-extra`\n"
+                               "- `other` also references `ab-c-d`.\n\n# Usage\n\n- `ab-c-d`\n")
+        for name in ("secrets.md", "config/README.md"):
+            self.write(name, "# Dependencies\n\n* `ab-c-d`\n")
+        for title in ("Examples", "History"):
+            self.write(title + ".md", "# " + title + "\n\n## Dependencies\n\n* `ab-c-d`\n")
+        self.commit()
+        for after in (src.replace("Ab_C.d[extra]>=1", "ab-c-d>=2"), src.replace("demo", "other"),
+                      src.replace("[project]", "[tool.test]"), "[project]\nname='demo'\ndependencies=[",
+                      "[project]\nname='demo'\ndynamic=['dependencies']"):
+            self.write("pyproject.toml", after)
+            self.assertNotIn("maintenance", self.view())
+        self.assertIn("manifest_dependencies_unavailable", self.view()["discovery_limits"])
+        for invalid in (b"[project]\nname = ", b"X" * (256 * 1024 + 1), b"\xff"):
+            self.write("pyproject.toml", invalid)
+            docs = self.view()
+            self.assertIn("manifest_unverified", docs["discovery_limits"])
+            self.assertNotIn("maintenance", docs)
+        self.write("pyproject.toml", src.replace("Ab_C.d[extra]>=1", "kept").replace("demo", "other"))
+        self.assertNotIn("maintenance", self.view())
+        self.write("pyproject.toml", src.replace('"Ab_C.d[extra]>=1", ', ''))
+        data, summary = reports.context(self.root, [])
+        row, = data["architecture"]["documents"]["maintenance"]["items"]
+        self.assertEqual((row["file"], row["line"], row["match"]), ("guide.md", 3, "removed_dependency"))
+        self.assertIn("removed direct dependency", summary)
+        self.assertFalse(self.graph()[0].deps)
+        self.commit()
+        self.assertNotIn("maintenance", self.view())
+        historical = self.check(scope="changed", base="HEAD~1")["architecture"]["documents"]
+        self.assertEqual(historical["maintenance"]["items"], [row])
+
     def test_runtime_change_only_reviews_current_project_requirements(self):
         manifest = '[project]\nname = "demo"\nrequires-python = ">=3.9"\n'
         self.write("pyproject.toml", manifest)

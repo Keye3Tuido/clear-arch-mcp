@@ -2,7 +2,9 @@
 import io
 import os
 from pathlib import Path
+import re
 import subprocess
+import sys
 import time
 import unittest
 import zipfile
@@ -148,15 +150,16 @@ class Corpus(Documents):
 class HistoricalChanges(Documents):
     """Apply only upstream production edits to the parent. Never execute upstream code."""
 
-    def replay(self, project, revision, witnesses, *, query=""):
+    def replay(self, project, revision, witnesses, *, query="", metadata=False):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / project
 
         def git(*args):
             return subprocess.check_output(["git", "-C", str(repo), *args])
 
         def sources(rev):
-            names = git("ls-tree", "-r", "--name-only", rev, "--", project, "docs").decode().splitlines()
-            return {p for p in names if (p.startswith("docs/") and p.endswith(".md")) or (
+            extra = {"pyproject.toml", "setup.py"} if metadata else set()
+            names = git("ls-tree", "-r", "--name-only", rev, "--", project, "docs", *sorted(extra)).decode().splitlines()
+            return {p for p in names if p in extra or (p.startswith("docs/") and p.endswith(".md")) or (
                 p.startswith(project + "/") and p.endswith(".py") and "/tests/" not in p)}
 
         def restore(rev, paths):
@@ -175,7 +178,7 @@ class HistoricalChanges(Documents):
         for path, line, marker in witnesses:
             self.assertIn(path, changed)
             self.assertIn(marker, before[path].decode().splitlines()[line - 1])
-        code = {p for p in changed if p.startswith(project + "/")}
+        code = {p for p in changed if not p.startswith("docs/")} & (old | new)
         self.assertTrue(new & code)
         restore(revision, new & code)
         for path in (old - new) & code:
@@ -192,6 +195,95 @@ class HistoricalChanges(Documents):
             points.update((r["file"], r["line"]) for r in explicit["items"])
         self.assertEqual(before, {p: (self.root / p).read_bytes() for p in before})
         return points
+
+    @unittest.skipUnless(os.getenv("ARCH4DOCS_PANEL"), "set ARCH4DOCS_PANEL to report the fixed history panel")
+    def test_history_panel(self):
+        # Editorial changes and insertions have separate denominators. Never treat
+        # an unchanged insertion neighbour or an entire file as a changed line.
+        panel = {
+            "httpx": [
+                ("392dbe45f086d0877bd288c5d68abf860653b680", "mixed"),
+                ("b40c04dfa604db0a5f9b48c12268c0a0c63c71d2", "revision"),
+                ("57daabf673705954afa94686c0002801c93d31f3", "revision"),
+                ("67c297069f3d6b034069882428e4c1dd303d693c", "revision"),
+                ("2a08edc4714ea18f8bda893dc7c723972af58bd6", "mixed"),
+                ("4f8068a7ade1f4d10403e325ed2354109df1724f", "revision"),
+                ("82ba15b52189eacec74f2ec7dbd81f3c70a69261", "editorial"),
+                ("35164b7a64fbda91629778f37f05afd6ac3f17ee", "release"),
+            ],
+            "mkdocs": [
+                ("0998fec7eb32d269f02c6d87071d6163c251db30", "release"),
+                ("a793da267bd8d8c9bd52415094835d6a498c8591", "mixed"),
+                ("3e809b6bd675e77e545acdbbb121330bbbf9bbb4", "mixed"),
+                ("04cca3bff7a39b9e18a20024878ff17316553e19", "mixed"),
+                ("dc45916aa1cc4b4d4796dd45656bd1ff60d4ce44", "addition"),
+                ("0d9e3414e128b1fb1397c22ef60846f762b45a01", "release"),
+                ("aef55990b9c6054d25dbdfdaa9cf3a0e833add93", "mixed"),
+                ("25f4ea153322357c31d15fe601c4ea743028aefa", "editorial"),
+            ],
+        }
+        metadata = os.environ["ARCH4DOCS_PANEL"] != "source"
+        totals = {}
+        for project, samples in panel.items():
+            repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / project
+            for rev, category in samples:
+                case = HistoricalChanges()
+                case.setUp()
+                try:
+                    points = case.replay(project, rev, [], metadata=metadata)
+                finally:
+                    case.doCleanups()
+                patch = subprocess.check_output([
+                    "git", "-C", str(repo), "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+                    "--diff-filter=M", "-U0", rev + "^", rev, "--", "docs/*.md", ":(exclude)docs/about/release-notes.md"
+                ]).decode()
+                hits = edits = additions = 0
+                for block in patch.split("diff --git ")[1:]:
+                    path = block.split(" b/", 1)[0][2:]
+                    for start, size in re.findall(r"^@@ -(\d+)(?:,(\d+))? ", block, re.M):
+                        if size == "0":
+                            additions += 1
+                            continue
+                        edits += 1
+                        hits += any((path, n) in points for n in range(int(start), int(start) + int(size or 1)))
+                self.assertGreater(edits + additions, 0)
+                print(rev[:7], category, "old hunks", hits, "/", edits, "insertions", additions)
+                counts = totals.setdefault(category, [0, 0, 0, 0, 0])
+                for i, value in enumerate((1, hits > 0, hits, edits, additions)):
+                    counts[i] += value
+        print("metadata", metadata, "cases, any hit, matched hunks, old hunks, insertion hunks", totals)
+        self.assertEqual(sum(v[0] for v in totals.values()), 16)
+
+    @unittest.skipIf(sys.version_info < (3, 11), "dependency comparison uses standard TOML support")
+    def test_httpx_removed_dependency_preserves_promoted_child(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "httpx"
+        revision = "57daabf673705954afa94686c0002801c93d31f3"
+        locations = {"README.md": 131, "docs/index.md": 112}
+
+        def read(rev, name):
+            return subprocess.check_output(["git", "-C", str(repo), "show", rev + ":" + name])
+
+        for name in [*locations, "pyproject.toml"]:
+            self.write(name, read(revision + "^", name))
+        self.commit()
+        self.write("pyproject.toml", read(revision, "pyproject.toml"))
+        for report in (service.context(self.root), self.check(scope="changed")):
+            rows = report["architecture"]["documents"]["maintenance"]["items"]
+            self.assertEqual({(r["file"], r["line"], r["match"]) for r in rows},
+                             {(name, line, "removed_dependency") for name, line in locations.items()})
+        for name, line in locations.items():
+            original = (self.root / name).read_bytes().splitlines(keepends=True)
+            self.assertIn(b"rfc3986", original[line - 1])
+            self.assertIn(b"idna", original[line])
+            original[line - 1:line + 1] = [original[line].removeprefix(b"  ")]
+            self.write(name, b"".join(original))
+            self.assertEqual((self.root / name).read_bytes(), read(revision, name))
+        # Only the two affected pages are restored. Missing assets elsewhere in the
+        # temporary tree must not conceal a stale package hint on a later page.
+        docs = service.context(self.root, ["pyproject.toml"])["architecture"]["documents"]
+        self.assertNotIn("maintenance", docs)
+        self.assertFalse(any(f["detail"].get("package") == "rfc3986" for f in self.graph()[0].facts
+                             if f["kind"] == "doc.unit"))
 
     def test_httpx_python_floor(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "httpx"

@@ -97,6 +97,8 @@ def _architecture(data: dict) -> list[str]:
                 if "private_source" in limits:
                     lines.append("Option discovery skipped protected source paths (private_source). "
                                  "Use known public option names to check the manual.")
+                if any(v.startswith("manifest_") for v in limits):
+                    lines.append("Project metadata comparison incomplete. Check the changed manifest directly.")
                 examples = [v for v in limits if v.startswith("example_")]
                 if examples:
                     lines.append("Partial example search (" + ", ".join(examples) + "). Check relevant examples manually.")
@@ -116,7 +118,9 @@ def _architecture(data: dict) -> list[str]:
                     if target and row.get("target_line"):
                         target += f":{row['target_line']}"
                     marker = " [touches edit]" if row.get("touches_edit") else ""
-                    if row.get("match") == "runtime":
+                    if row.get("match") == "removed_dependency":
+                        marker += f" [removed direct dependency: {row['edited_name']}, review nested entries]"
+                    elif row.get("match") == "runtime":
                         marker += f" [previous runtime requirement: {row['edited_name']}]"
                     elif row.get("match") == "option_behavior":
                         marker += f" [possible reference to section option: {row['edited_name']}]"

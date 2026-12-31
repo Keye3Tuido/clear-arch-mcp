@@ -304,31 +304,10 @@ def return_change(before, after, returns):
         returns[name] = old[4] if name not in returns else None
 
 
-_FLOOR = re.compile(r"""[ \t]*requires-python\s*=\s*(['"])>=\s*(\d{1,2}\.\d{1,3})\1\s*""")
-
-
-def runtime_change(root, removed, added, runtime):
-    """Accept a simple project floor only. Never execute packaging code."""
-    old, new = _FLOOR.fullmatch(removed), _FLOOR.fullmatch(added)
-    if not old or not new or old[2] == new[2]:
-        return
-    data = storage().source(root, Path("pyproject.toml"), _FILE_LIMIT)
-    try:
-        body = data.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return
-    header = re.search(r"(?m)^[ \t]*\[project\][ \t]*\r?$", body)
-    if not header or body.count("requires-python") != 1 or '"""' in body or "'" * 3 in body:
-        return
-    project = re.split(r"(?m)^[ \t]*\[", body[header.end():], maxsplit=1)[0]
-    names = re.findall(r"""(?m)^[ \t]*name[ \t]*=[ \t]*['"]([\w.-]{1,64})['"][ \t]*\r?$""", project)
-    if len(names) == 1 and added in project.splitlines():
-        runtime[old[2]] = names[0].casefold()
-
-
-def option_evidence(root, facts, hints, returns, limits, paths, runtime):
+def option_evidence(root, facts, hints, returns, limits, paths, metadata):
     """Search only public, hash-verified examples. No examples are executed or cached."""
-    if not hints and not paths and not runtime:
+    runtime, removed = metadata
+    if not hints and not paths and not runtime and not removed:
         return
     files_by_name = {}
     examples = defaultdict(list)
@@ -339,6 +318,8 @@ def option_evidence(root, facts, hints, returns, limits, paths, runtime):
                                     (_URL_ORIGIN, "origin")) if r in roles]
     for f in facts:
         name, line, d = f["file"], f["line"], f["detail"]
+        if removed and f["kind"] == "doc.unit" and d.get("package") in removed and not _private(Path(name)):
+            yield name, line, d["package"], "removed_dependency"
         if runtime and f["kind"] == "doc.unit" and "runtime" in d and not _private(Path(name)):
             floor, project = d["runtime"]
             if floor in runtime and (project == runtime[floor] or not project and (

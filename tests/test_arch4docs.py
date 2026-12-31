@@ -370,6 +370,20 @@ example: [sample](schema.md)
         self.assertEqual(links[-1]["target_line"], 2)
         self.assertFalse(any("missing.md" in d["raw"] for d in links))
 
+    def test_html_ids_are_global_but_only_links_expose_legacy_names(self):
+        page = self.write("p.md", "<section id='intro'></section>\n"
+                          "<A id='new' name='old'></A>\n<a name='same' id='same'></a>\n"
+                          "<input name='field'> <article name='ignored' title='id=bad'></article>\n"
+                          "<div id='twice'></div> <aside id='twice'></aside>\n")
+        self.write("index.md", "".join(f"[go](p.md#{key})\n" for key in
+                                      ("intro", "new", "old", "same", "field", "ignored", "bad", "twice")))
+        graph, issues = self.graph()
+        self.assertEqual([f["detail"].get("target_line") for f in graph.facts if f["kind"] == "doc.link"],
+                         [1, 2, 2, 3, None, None, None, None])
+        self.assertEqual([v.subject.split(":")[0] for v in issues], ["missing-anchor"] * 3 + ["ambiguous-anchor"])
+        page.write_bytes(page.read_bytes().replace(b"intro", b"start"))
+        self.assertIn("missing-anchor:p.md#intro", [v.subject for v in self.graph()[1]])
+
     def test_duplicate_wiki_headings_and_authored_ids_never_pick_a_silent_winner(self):
         self.write("limits.md", "# 套餐\n## 额度\n## 额度\n## A {#id}\n## B {#id}\n"
                                 "<span id='x'></span>\n<a name='x'></a>\n")

@@ -52,6 +52,16 @@ class Corpus(Documents):
         data = subprocess.check_output(["git", "-C", str(folder), "show", f"{REVISIONS[repo]}:docs/{path}.md"])
         return self.write(key + ".md", data)
 
+    def test_mkdocs_html_target_and_literal_template(self):
+        self.load_document("mkdocs/user-guide/choosing-your-theme")
+        self.load_document("mkdocs/dev-guide/themes")
+        self.write("index.md", "[Images](mkdocs/user-guide/choosing-your-theme.md#mkdocs-theme-images)\n"
+                               "[Template](mkdocs/dev-guide/themes.md#sidebar)\n")
+        graph, _ = self.graph()
+        links = [f["detail"] for f in graph.facts if f["file"] == "index.md" and f["kind"] == "doc.link"]
+        self.assertEqual([(d["status"], d.get("target_line")) for d in links],
+                         [("resolved", 24), ("missing-anchor", None)])
+
     def test_replay_decisions_after_one_sided_revision(self):
         cases = [
             ("mkdocs/about/release-notes", 136, "mkdocs/user-guide/configuration", 455,

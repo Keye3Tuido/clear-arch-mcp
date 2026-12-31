@@ -14,7 +14,6 @@ _REFERENCE = re.compile(r"^ {0,3}\[([^\]\n]+)\]:[ \t]*(?:<([^>\n]*)>|(\S+))")
 _TAG_START = r"</?[a-zA-Z][\w-]*(?=[\s/>])"
 _TAG = re.compile(_TAG_START + r"""(?:[^<>"']|"[^"]*"|'[^']*')*>""")
 _MEDIA = re.compile(r"<(?:a|img|source|audio|video|iframe|object|track|embed|link|area|image)(?=[\s/>])", re.I)
-_ANCHOR = re.compile(r"<(?:a|h[1-6]|span)(?=\s)", re.I)
 # Consume complete attributes, including uninteresting ones. A title can itself
 # contain an example such as 'src=sample.png' or an entire tag.
 _ATTR = re.compile(r"""\s([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""")
@@ -134,12 +133,17 @@ def escaped(text, pos):
 def anchors(text, refs):
     """A quoted attribute containing an example tag cannot define a destination."""
     for tag in _TAG.finditer(_html_view(text, refs)):
-        if escaped(text, tag.start()) or not _ANCHOR.match(tag[0]):
+        if escaped(text, tag.start()) or tag[0].startswith("</"):
             continue
+        # An element may expose both a modern ID and a legacy anchor name.
+        allowed = ("id", "name") if tag[0][1:2].lower() == "a" and tag[0][2].isspace() else ("id",)
+        seen = set()
         for attr in _ATTR.finditer(tag[0]):
-            if attr[1].lower() in ("id", "name") and (name := attr[2] or attr[3] or attr[4]):
-                yield tag.start(), html.unescape(name)
-                break
+            if attr[1].lower() in allowed:
+                name = html.unescape(attr[2] or attr[3] or attr[4] or "")
+                if name and name not in seen:
+                    seen.add(name)
+                    yield tag.start(), name
 
 
 def inline_text(s, *, literals=None):

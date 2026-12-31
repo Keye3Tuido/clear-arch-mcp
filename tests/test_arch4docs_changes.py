@@ -1221,6 +1221,72 @@ class OrdinaryMaintenance(Knowledge):
         historical = self.check(scope="changed", base="HEAD~1")["architecture"]["documents"]
         self.assertEqual(historical["maintenance"]["items"], [row])
 
+    def test_previous_text_is_paged_and_reports_incomplete_comparisons(self):
+        body = "导出报告须经过负责人复核并确认签字，测试环境除外。"
+        for i in range(14):
+            self.write(f"guide{i}.md", body)
+        self.write("rules.md", body + "\n\n" + "x" * 513 + "\n")
+        self.commit()
+        self.write("rules.md", body.replace("导出", "归档") + "\n\nupdated\n")
+        docs = self.view()
+        self.assertIn("document_edit_budget", docs["discovery_limits"])
+        work = docs["maintenance"]
+        self.assertEqual(work["priority_total"], 14)
+        rows = work["items"] + self.view(offset=12)["maintenance"]["items"]
+        self.assertCountEqual([r["file"] for r in rows if r.get("match") == "previous_text"],
+                              [f"guide{i}.md" for i in range(14)])
+
+    def test_replaced_external_link_finds_other_syntax_without_revealing_the_url(self):
+        base = "https://example.org/help?key=old-value"
+        self.write("start.md", f"[Help]({base})\n\nKeep.\n\n[Home](https://example.org/)\n")
+        self.write("faq.md", f"<{base}>\n\n[Home](https://example.org/)\n")
+        self.write("tips.md", f"[Support][here]\n\n[here]: {base}\n")
+        self.write("other.md", f"[Other]({base}2)\n")
+        self.write("secrets.md", f"<{base}>\n")
+        self.commit()
+        self.write("start.md", "[Help](https://example.org/new)\n\nKeep.\n")
+        rows = self.view()["maintenance"]["items"]
+        self.assertCountEqual([(r["file"], r["line"], r["target_line"]) for r in rows
+                               if r.get("match") == "previous_link"], [("faq.md", 1, 1), ("tips.md", 1, 1)])
+        self.assertNotIn("old-value", str(rows))
+        self.assertFalse(any(r.get("match") == "previous_link"
+                             for r in self.view("start.md")["maintenance"]["items"]))
+
+    def test_document_only_runtime_replacement_compares_same_owner_in_other_languages(self):
+        page = self.write("start.md", "Demo requires Python 3.9+\n")
+        self.write("readme.md", "Demo requires Python 3.9+.\n")
+        self.write("中文.md", "Demo 要求 Python 3.9版本或更高.\n")
+        self.write("other.md", "Other requires Python 3.9+.\n\nDemo requires Python 3.10+.\n")
+        self.write("archive.md", "# History\n\nDemo requires Python 3.9+.\n")
+        self.commit()
+        page.write_bytes(b"Demo requires Python 3.10+\n")
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            rows = [r for r in docs["maintenance"]["items"] if r.get("match") == "previous_text"]
+            self.assertCountEqual([(r["file"], r["line"], r["target"], r["target_line"]) for r in rows],
+                                  [("readme.md", 1, "start.md", 1), ("中文.md", 1, "start.md", 1)])
+        self.assertNotIn("maintenance", self.view("start.md"))
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_remaining_commands_and_copies_do_not_imply_authority(self):
+        statement = "Only the signed report may be shared with the auditor."
+        example = "tool publish --scope old"
+        caption = f"Run `{example}` now."
+        self.write("start.md", statement + "\n\n" + caption)
+        self.write("guide.md", statement + "\n\n" + caption + f"\n\n~~~sh\n{example}\n~~~\n")
+        for file in ("CHANGELOG.md", "secrets.md", "history.md"):
+            self.write(file, "# History\n\n" + statement + "\n\n" + caption + f"\n\n~~~sh\n{example}\n~~~\n")
+        self.write("different.md", f"~~~sh\n{example} --dry-run\n~~~\n")
+        self.commit()
+        self.write("start.md", statement.replace("signed", "approved") + "\n\n" + caption.replace("old", "new"))
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            rows = [r for r in docs["maintenance"]["items"] if r.get("match") == "previous_text"]
+            self.assertCountEqual([(r["file"], r["line"], r["target_line"]) for r in rows],
+                                  [("guide.md", 1, 1), ("guide.md", 3, 3), ("guide.md", 6, 3)])
+            self.assertNotIn(example, str(rows))
+        self.assertFalse(self.graph()[0].deps)
+        self.write("start.md", statement + "\n\n" + caption)
+        self.assertFalse(self.view().get("maintenance"))
+
     def test_node_floor_uses_project_and_runtime_with_no_guess_for_ranges(self):
         old = '{"name":"@team/demo","engines":{"node":">= 16.0.0"}}'
         self.write("package.json", old)

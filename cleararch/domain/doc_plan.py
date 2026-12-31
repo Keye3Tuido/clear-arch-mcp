@@ -24,7 +24,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
              if 2 <= len(word) <= 100 and word.strip("`").replace(".", "_").isidentifier()}
     if not focus and not terms:
         return None
-    buckets = {k: [] for k in ("edited_risk", "review_navigation", "repair_reference", "recheck_relation",
+    buckets = {k: [] for k in ("edited_risk", "remaining_copy", "review_navigation", "repair_reference", "recheck_relation",
                                "resolve_conflict", "disambiguate", "module_format", "direct", "review_resource",
                                "review_addition", "related_name", "heading", "option", "behavior", "constraint",
                                "compare", "sync", "possible_use", "review_proposition", "other_mentions", "archive")}
@@ -140,12 +140,15 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                 buckets["direct"].append({"file": name, "line": line, "action": "possible_use",
                                           "target": target, "match": origin, "example_context": context})
             continue
-        if origin == "behavior":
-            if not is_archive(name):
-                seen.add((name, line, "possible_use", *option, origin))
+        if origin in ("behavior", "previous_text", "previous_link"):
+            key = (name, line, "possible_use", *option, origin)
+            if not is_archive(name) and key not in seen:
+                seen.add(key)
                 priority += 1
-                buckets["behavior"].append({"file": name, "line": line, "action": "possible_use",
-                                           "target": option[0], "target_line": option[1], "match": origin})
+                bucket = buckets["behavior" if origin == "behavior" else "remaining_copy"]
+                if len(bucket) < offset + _PAGE:
+                    bucket.append({"file": name, "line": line, "action": "possible_use",
+                                   "target": option[0], "target_line": option[1], "match": origin})
             continue
         addition = origin in ("api_neighbor", "optional_group", "registry_peers",
                               "config_neighbor", "config_list", "config_example")
@@ -173,7 +176,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
     if seen:
         rows = [r for group in buckets.values() for r in group]
         result = {"total": len(seen), "items": rows[offset:offset + _PAGE]}
-        cues = ("edited_risk", "review_navigation", "module_format", "direct", "review_resource", "review_addition",
+        cues = ("edited_risk", "remaining_copy", "review_navigation", "module_format", "direct", "review_resource", "review_addition",
                 "related_name", "heading", "option", "behavior")
         if priority and any(buckets[k] for k in cues):
             result["priority_total"] = priority

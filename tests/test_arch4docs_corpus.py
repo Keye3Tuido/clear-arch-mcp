@@ -374,6 +374,35 @@ class HistoricalChanges(Documents):
             ("docs/quickstart.md", 365, "registry_peers"),
         })
 
+    def test_only_editing_a_manual_finds_remaining_commands_and_runtime_requirements(self):
+        cases = [
+            ("mkdocs", "0bf4963090b07e6e5a7807426ac4723f7bebf7a2", "docs/about/contributing.md", 88,
+             {"docs/dev-guide/themes.md": 1041, "docs/dev-guide/translations.md": 41,
+              "docs/user-guide/localizing-your-theme.md": 20}, ["docs/about/release-notes.md"]),
+            ("httpx", "5af6123fff096524b33b8f850ae7017ff1c3d9ac", "docs/index.md", 148,
+             {"README.md": 106, "README_chinese.md": 106}, []),
+        ]
+        for project, revision, page, at, expected, other in cases:
+            with self.subTest(project=project):
+                case = HistoricalChanges()
+                case.setUp()
+                self.addCleanup(case.doCleanups)
+                repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / project
+
+                def read(tag, name):
+                    return subprocess.check_output(["git", "-C", str(repo), "show", tag + ":" + name])
+
+                for path in [page, *expected, *other]:
+                    case.write(path, read(revision + "^", path))
+                case.commit()
+                case.write(page, read(revision, page))
+                work = service.context(case.root)["architecture"]["documents"]["maintenance"]
+                rows = [r for r in work["items"] if r.get("match") == "previous_text"]
+                self.assertCountEqual([(r["file"], r["line"], r["target"], r["target_line"]) for r in rows],
+                                      [(path, line, page, at) for path, line in expected.items()])
+                for path in [*expected, *other]:
+                    self.assertEqual((case.root / path).read_bytes(), read(revision + "^", path))
+
     def test_httpx_python_floor(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "httpx"
         revision = "b40c04dfa604db0a5f9b48c12268c0a0c63c71d2"

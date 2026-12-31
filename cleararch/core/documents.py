@@ -6,7 +6,7 @@ from pathlib import Path
 from cleararch.domain import doc_plan, documents, knowledge
 from cleararch.domain.model import Violation
 
-from . import (additions, behavior, doc_relations, navigation, option_lists, ports,
+from . import (additions, behavior, doc_relations, document_edits, navigation, option_lists, ports,
                project_metadata, reference_review, site_navigation)
 from .graph import Dep, Graph
 
@@ -135,7 +135,7 @@ def link(root: Path, graph: Graph, inventory: list[str] | None = None, *, is_doc
     return issues
 
 
-def _edited_units(root, facts, scope, base, hints, returns, candidates, changes, reviews, limits):
+def _edited_units(root, facts, scope, base, hints, returns, candidates, changes, reviews, limits, replacements):
     """Rank only. Keep file-level evidence on missing history, deletion or large changes."""
     pages = {f["file"] for f in facts if f["kind"] == "doc.file" and f["file"] in scope}
     manuals = {name for name in pages if navigation.public_manual(name)}
@@ -143,6 +143,8 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
     def incomplete():
         if manuals:
             limits.add("reference_unverified")
+            if replacements:
+                limits.add("document_edit_budget")
         return set()
 
     # Include already bound endpoints even for languages outside symbol search.
@@ -171,6 +173,8 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
     previous = old_id = ""
     number = 0
     for row in patch.split("\n"):
+        if row.startswith("\\ "):  # Git's no-final-newline annotation is not a changed line.
+            continue
         if row.startswith("diff --git "):
             changes.flush()
             page = None
@@ -196,8 +200,12 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
                 return incomplete()
             lines.update((page, n) for n in range(first, first + size))
             in_hunk = True
-        elif in_hunk and page in manuals and reference_review.relevant(row):
-            references.add(page)
+        elif in_hunk and page in manuals:
+            if reference_review.relevant(row):
+                references.add(page)
+            if (replacements and row.startswith("+") and previous.startswith("-")
+                    and size == 1 and hunks[page][-1][1] == 1):
+                replacements.add(page, first, previous[1:], row[1:], limits)
         elif in_hunk and page in code and row.startswith(("+", "-")):
             if row.startswith("+"):
                 changes.add(page, number, row[1:])
@@ -216,7 +224,9 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
                 navigation.return_change(previous[1:], row[1:], returns)
         previous = row
     changes.flush()
-    reviews.extend(reference_review.review(root, base, facts, references, hunks, limits))
+    if replacements:
+        replacements.bind(facts)
+    reviews.extend(reference_review.review(root, base, facts, references, hunks, limits, replacements))
     if removed_read:
         for path, oid in env_sources.items():
             candidates.setdefault(path, (oid, False))
@@ -282,8 +292,9 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         hints, returns, candidates = {}, {}, {}
         changes = behavior.Changes()
         reviews, limits = [], set()
+        replacements = document_edits.Replacements() if ordinary and cross_file else None
         edited = (_edited_units(root, facts, dirty & graph.files, doc_base, hints, returns, candidates, changes,
-                                reviews, limits) if ordinary and dirty and doc_base else set())
+                                reviews, limits, replacements) if ordinary and dirty and doc_base else set())
         paths_changed = navigation.code_paths(dirty, limits) if ordinary else ()
         extras = {}
         metadata = (project_metadata.changes(root, doc_base, limits, extras)
@@ -292,7 +303,7 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
                   if ordinary and "package.json" in dirty else None)
         growth = additions.compare(root, doc_base, candidates, limits)
         evidence = navigation.option_evidence(root, facts, hints, returns, limits, paths_changed, metadata, growth,
-                                              extras, module, changes)
+                                              extras, module, changes, replacements)
         mentions = navigation.edited_mentions(facts, edited) if edited else set()
         leads = navigation.proposition_leads(facts, scope, edited) if ordinary else ()
         site, listed, unlisted = None, {}, ()

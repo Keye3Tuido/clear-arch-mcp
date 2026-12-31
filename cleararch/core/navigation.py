@@ -320,7 +320,7 @@ _REQUIRE = re.compile(
 )
 
 
-def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth, extras, module, changes):
+def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth, extras, module, changes, replacements):
     """Read verified public examples and paragraphs under one shared budget."""
     neighbors, groups, configs, sentences, removed_env = growth
     prose, ignored = set(), set()
@@ -343,7 +343,9 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             evidence, eligible = config_growth.locations(facts, public, configs)
             yield from evidence
     runtime, removed = metadata
-    if not (hints or paths or runtime or removed or eligible or prose or module or search or removed_env):
+    copies = replacements and (replacements.units or replacements.commands or replacements.links)
+    commands = replacements.commands if copies else {}
+    if not (hints or paths or runtime or removed or eligible or prose or module or search or removed_env or copies):
         return
     linked = defaultdict(dict)
     linked_units = defaultdict(list)
@@ -365,6 +367,11 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                                     (_URL_ORIGIN, "origin")) if r in roles]
     for f in facts:
         name, line, d = f["file"], f["line"], f["detail"]
+        if (copies and f["kind"] == "doc.link" and d["role"] in ("navigation", "external")
+                and (peer := replacements.links.get(d["raw"])) and name != peer[0] and public_manual(name)):
+            yield name, line, peer, "previous_link"
+        if copies and (peer := replacements.peer(f)) and name != peer[0] and public_manual(name):
+            yield name, line, peer, "previous_text"
         if name in linked and f["kind"] == "doc.unit":
             linked_units[name].append((line, d))
         if (search and f["kind"] == "doc.unit" and name in public and d["type"] in ("paragraph", "warning")
@@ -383,7 +390,8 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             if (subject in hints or subject in predicates) and not _private(Path(name)):
                 yield name, line, subject if subject in hints else "is_" + subject, "option_behavior"
         if f["kind"] == "doc.file":
-            if (search or patterns or module or eligible or name in prose or name in linked) and not _private(Path(name)):
+            if ((search or patterns or module or eligible or name in prose or name in linked or commands)
+                    and not _private(Path(name))):
                 files_by_name[name] = d["hash"]
         elif f["kind"] == "doc.unit" and d["type"] == "paragraph":
             if returns:
@@ -392,7 +400,8 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                 paragraphs[name].append((line, d["end"]))
         elif f["kind"] == "doc.unit" and d["type"] == "literal":
             parent = eligible.get((name, d["section"]))
-            if patterns or module or parent:
+            if patterns or module or parent or (commands and public_manual(name)
+                                                and (name, d["section"]) not in replacements.skipped):
                 prior = last_paragraph[1] if last_paragraph and last_paragraph[0] == name else 0
                 examples[name].append((line, d["end"], prior, parent))
         elif f["kind"] == "doc.unit" and d["type"] == "heading":
@@ -406,6 +415,8 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                 yield name, line, "is_" + title, "predicate"
         elif f["kind"] == "doc.mention":
             term = d["name"]
+            if commands and (peer := replacements.command(name, line, term)) and public_manual(name):
+                yield name, line, peer, "previous_text"
             if paths and (path := term.replace("\\", "/").removeprefix("./")) in paths:
                 if not _private(Path(name)):
                     yield name, line, path, "source_path"
@@ -460,6 +471,9 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                 if "(" not in statement and _RETURN_VALUE.findall(statement) == [old]:
                     yield name, prior, call[1], "return_value"
             for at in range(start, end):
+                if (commands and (peer := replacements.command(name, at + 1, lines[at].strip()))
+                        and public_manual(name)):
+                    yield name, at + 1, peer, "previous_text"
                 if module and (m := _REQUIRE.fullmatch(lines[at])) and m[2] == module:
                     yield name, at + 1, module, "module_format"
                 for term, role in _example_matches(lines[at], hints, patterns):

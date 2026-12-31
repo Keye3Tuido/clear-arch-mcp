@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 3 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 4 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -72,7 +72,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 - **CMP-04** `{"change_log":true,"found":["CHANGELOG.md","pyproject.toml"],"version_file":true}`
 - **CMP-05** See full assessment for detailed metrics.
 - **MET-02** See full assessment for detailed metrics.
-- **MET-04** `{"mean":0.236,"outliers":["cleararch-domain"],"variance":0.008}`
+- **MET-04** `{"mean":0.237,"outliers":["cleararch-domain"],"variance":0.007}`
 - **MET-07** `{"changes":[{"component":"cleararch-integrations","current":0.296,"delta":0.138,"previous":0.158,"rule":"MET-07","since":"v1.0.0"}],"compared_to":"v1.0.0","saved":["v1.0.0"],"saved_total":1}`
 - **STR-01** `{"component_names":["adapters","bin","cleararch","core","data","docs","domain","infra","integrations","plugins","scripts","templates"],"technical":["core"],"technical_ratio":0.08}`
 - **STR-02** `{"components":13,"components_with_public_entry":[]}`
@@ -93,9 +93,9 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2026-12-31, agent): 保持内部运行环境接口通用 Reason: Node.js 和 Python 是输入数据，具体格式识别限定在清单和语义提取模块。
-- **CLS-01** [evidence matches] (2026-12-31, agent): 按环境和旧下限匹配同一项目 Reason: 复合范围单列核验缺口，无法直接推导整主版本，不改写支持周期和历史记录。
-- **CMP-01** [evidence matches] (2026-12-31, agent): 共享一次项目清单对照 Reason: 模块格式和运行环境从同一清单读取。联合变更实测 manifest_pair 一次，两项证据均可见。
-- **DEP-07** [evidence matches] (2026-12-31, agent): 运行环境约束复用现有文档事实和清单读取端口 Reason: 文档插件提取环境、项目和最低版本，核心只核对清单前后差异，领域清单沿用 runtime。
+- **CLS-03** [evidence matches] (2026-12-31, agent): 内部接口以文档修订和同文位置命名 Reason: 内容摘要使用标准库，算法和 Git 参数均未成为领域层接口。
+- **CLS-01** [evidence matches] (2026-12-31, agent): 旧内容只作为复核线索 Reason: 返回改动页与候选位置，不推断权威，不生成依赖边或自动替换。
+- **CMP-01** [evidence matches] (2026-12-31, agent): 共享文档差异和示例读取预算 Reason: 正文匹配使用现有内容摘要与运行环境事实，命令复用经摘要验证的示例，网址沿用资源核查。
+- **DEP-07** [evidence matches] (2026-12-31, agent): 复用已有 Git 差异和解析事实 Reason: 单行对照只使用当前请求的数据，不引入外部服务或持久化旧文。
 - **CLS-04** [evidence matches] (2026-12-31, agent): 沿用单份摘要缓存 Reason: 仅缓存至多 16 个消失的字面量键名，旧对象或工作树内容变化均失效，未缓存环境值或语法树。
 - **CMP-06** [evidence matches] (2026-12-31, agent): 保留打包副本和局部操作标签 Reason: 规则文档和包内资源比对一致，MCP 多处重复的输入标签属于各自操作。新增范围说明与协议和用户手册一致。

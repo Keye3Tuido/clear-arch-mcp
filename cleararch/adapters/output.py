@@ -101,6 +101,8 @@ def _architecture(data: dict) -> list[str]:
                     lines.append("Some new interfaces or changed docstrings could not be checked for documentation locations.")
                 if "behavior_budget" in limits:
                     lines.append("Partial comparison of changed comments and manual paragraphs. Check remaining scope.")
+                if "document_edit_budget" in limits:
+                    lines.append("Partial comparison of replaced lines. Check other pages for remaining copies.")
                 if "reference_unverified" in limits:
                     lines.append("Resource comparison incomplete. Check removed links and attachments in the diff.")
                 if "site_navigation_unverified" in limits:
@@ -156,6 +158,10 @@ def _architecture(data: dict) -> list[str]:
                         marker += f" [check contents entries at lines {row['toc_before']}-{row['toc_after']}]"
                     elif row["action"] == "review_addition":
                         marker += f" [possible section for {row['edited_name']} via {row['match']}, verify before adding]"
+                    elif row.get("match") == "previous_link":
+                        marker += " [same former URL, check whether this page also needs the change]"
+                    elif row.get("match") == "previous_text":
+                        marker += " [matches earlier wording, compare scope and exceptions before editing]"
                     elif row.get("match") == "linked_example":
                         context = row["example_context"]
                         marker += f" [verify linked example and output at lines {context['line']}-{context['end']}]"

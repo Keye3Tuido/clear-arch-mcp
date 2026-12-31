@@ -63,7 +63,7 @@ def _position(line, hunks, length):
     return max(1, min(length, line + shift))
 
 
-def review(root, base, facts, names, hunks, limits):
+def review(root, base, facts, names, hunks, limits, replacements):
     if not names:
         return
     prior = previous(root, base, names)
@@ -94,3 +94,13 @@ def review(root, base, facts, names, hunks, limits):
         if len(lines) > 4:
             row["additional_base_lines"] = len(lines) - 4
         yield row
+        if replacements:
+            for key, at in before.items():
+                kind, raw, _ = key
+                if (key not in missing or kind != "external" or not raw.startswith(("https://", "http://"))
+                        or "/" not in raw.split("://", 1)[1].rstrip("/")):
+                    continue
+                if len(replacements.links) >= 32:
+                    limits.add("document_edit_budget")
+                    break
+                replacements.links.setdefault(raw, (name, _position(at, hunks[name], lengths[name])))

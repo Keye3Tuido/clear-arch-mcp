@@ -19,7 +19,7 @@ _OPTION_SUBJECT = re.compile(
     r"(?:(?:note|warning|注意|警告)[:：]\s*)?(?:this (?:option|setting|parameter)\b|[此该本](?:选项|设置|参数))", re.I)
 _RUNTIME = re.compile(
     r"(?:(?P<project>[\w.-]{1,64})[ \t]+)?(?:requires?|needs?|要求|需要)[ \t]+Python[ \t]+"
-    r"(?P<version>\d{1,2}\.\d{1,3})(?:\+|[ \t]*或以上)(?:[ \t]*版本)?[。.]?", re.I)
+    r"(?P<version>\d{1,2}\.\d{1,3})(?:\+|[ \t]*(?:版本)?或(?:以上|更高))(?:[ \t]*版本)?[。.]?", re.I)
 
 
 _NODE_ENGINE = r"Node(?:\.js)?"

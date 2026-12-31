@@ -633,6 +633,51 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_withdrawn_sentence_requires_a_public_docstring_and_current_prose(self):
+        sentence = "Use `Parcel` only when `Route` has an assigned destination."
+        other = "Use `Track` only when `Route` has an assigned destination."
+        old = 'class Dispatch:\n    def send(self):\n        """' + sentence + '"""\n'
+        self.write("dispatch.py", old + 'NOTE = "' + other + '"\n')
+        self.write("manual.md", "# Shipping\n\n" + sentence.replace(" when", "\nwhen"))
+        for name, body in {"notes": other, "history": "# History\n\n" + sentence,
+                           "example": "# Examples\n\n" + sentence, "secrets": sentence,
+                           "fixed": sentence.replace("only", "except"), "literal": "```\n" + sentence + "\n```"}.items():
+            self.write(name + ".md", body)
+        self.commit()
+
+        def hits():
+            return [(r["file"], r["line"], r["edited_name"])
+                    for r in self.view().get("maintenance", {}).get("items", [])
+                    if r.get("match") == "withdrawn_sentence"]
+
+        self.write("dispatch.py", old.replace("send", "receive"))
+        self.assertEqual(hits(), [])
+        self.write("dispatch.py", old.replace("only", "except"))
+        self.assertEqual(hits(), [("manual.md", 3, "Dispatch.send")])
+        self.write("manual.md", sentence.replace("only", "except"))
+        self.assertEqual(hits(), [])
+
+    def test_removed_docstrings_do_not_displace_interface_changes(self):
+        for i in range(4):
+            self.write(f"api{i}.py", 'def send():\n    """Send `Parcel` along the chosen `Route`."""\n')
+        self.write("dispatch.py", "def send(): pass\n")
+        self.write("guide.md", "# ::: dispatch.send\n")
+        self.commit()
+        for i in range(4):
+            self.write(f"api{i}.py", "def send(): pass\n")
+        self.write("dispatch.py", 'def send(): pass\nclass Sender:\n    """Like send()."""\n')
+        docs = self.view()
+        self.assertIn("withdrawn_budget", docs["discovery_limits"])
+        self.assertIn("api_neighbor", [r.get("match") for r in docs["maintenance"]["items"]])
+
+    def test_withdrawn_chinese_sentence_survives_different_preamble(self):
+        claim = "只有 `Parcel` 处于待发货状态时，才能通过 `Route` 更改配送方式。"
+        self.write("orders.py", 'def send():\n    """配送。' + claim + '"""\n')
+        self.write("manual.md", "更改订单。" + claim)
+        self.commit()
+        self.write("orders.py", "def send():\n    pass\n")
+        self.assertIn("withdrawn_sentence", [r.get("match") for r in self.view()["maintenance"]["items"]])
+
     def test_config_growth_keeps_the_full_parent_and_excludes_unrelated_examples(self):
         self.write("build.py", "def check(config):\n    pass\n")
         example = "# routing\n\n```yaml\nrouting:\n  paths:\n    local: yes\n    external: no\n```\n"

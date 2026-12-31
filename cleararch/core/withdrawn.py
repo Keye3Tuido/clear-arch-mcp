@@ -1,0 +1,46 @@
+"""Review exact sentences removed from public Python docstrings."""
+import ast
+import hashlib
+import re
+
+
+_INLINE = re.compile(r"`([a-zA-Z]\w{1,63})`")
+_BOUNDARY = re.compile(r"(?<=[.!?])\s+|(?<=[。！？])\s*|\n[ \t]*\n")
+_DECL = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+
+def sentences(body):
+    for sentence in _BOUNDARY.split(body):
+        text = " ".join(sentence.split())
+        if not 24 <= len(text) <= 512 or not text.endswith((".", "!", "?", "。", "！", "？")):
+            continue
+        names = set(_INLINE.findall(text))
+        if len(names) >= 2:
+            yield hashlib.sha256(text.encode(errors="surrogatepass")).digest(), min(names)
+
+
+def index(api):
+    result = {}
+    for name, node in api.items():
+        declarations = [(name, node)]
+        if isinstance(node, ast.ClassDef):
+            declarations.extend((name + "." + child.name, child) for child in node.body
+                                if isinstance(child, _DECL) and len(child.name) <= 64 and not child.name.startswith("_"))
+        for owner, declaration in declarations:
+            for digest, anchor in sentences(ast.get_docstring(declaration, clean=False) or ""):
+                result[digest] = owner, anchor
+    return result
+
+
+def located(facts, public, changes):
+    anchors = {anchor for _, _, anchor in changes}
+    pages, ignored = set(), set()
+    for f in facts:
+        name, d = f["file"], f["detail"]
+        if name not in public:
+            continue
+        if f["kind"] == "doc.mention" and d["name"] in anchors:
+            pages.add(name)
+        elif f["kind"] == "doc.unit" and d.get("section_role") in ("history", "example"):
+            ignored.add((name, d["section"]))
+    return pages, ignored

@@ -98,12 +98,14 @@ def _architecture(data: dict) -> list[str]:
                     lines.append("Option discovery skipped protected source paths (private_source). "
                                  "Use known public option names to check the manual.")
                 if any(v.startswith("addition_") for v in limits):
-                    lines.append("Some new interfaces could not be checked for documentation locations.")
+                    lines.append("Some new interfaces or changed docstrings could not be checked for documentation locations.")
+                if "withdrawn_budget" in limits:
+                    lines.append("Review removed docstring sentences manually. Comparison budget reached.")
                 if any(v.startswith("manifest_") for v in limits):
                     lines.append("Project metadata comparison incomplete. Check the changed manifest directly.")
                 examples = [v for v in limits if v.startswith("example_")]
                 if examples:
-                    lines.append("Partial example search (" + ", ".join(examples) + "). Check relevant examples manually.")
+                    lines.append("Partial example search (" + ", ".join(examples) + "). Check relevant examples and matching prose manually.")
             if work := docs.get("maintenance"):
                 lines.append(f"Related document evidence ({work['total']}). Verify scope before editing. "
                              "Possible uses alone do not establish dependencies.")

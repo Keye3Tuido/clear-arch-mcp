@@ -1,10 +1,10 @@
-"""Locate places to review when a public interface grows. Never infer a dependency."""
+"""Locate places to review when a public interface changes. Never infer a dependency."""
 import ast
 import hashlib
 from pathlib import Path
 import re
 
-from . import config_growth, ports
+from . import config_growth, ports, withdrawn
 
 
 # One bounded result. Never retain source text or parsed trees between requests.
@@ -41,14 +41,23 @@ def _index(source):
 
 
 def compare(root, base, candidates, limits):
-    """Read bounded source pairs only for changes with a declaration or registry cue."""
+    """Give declaration and registry changes first use of the source budget."""
     global _LAST
     neighbors, groups, configs = {}, [], set()
+    before, surviving = {}, set()
     if not candidates:
-        return {}, [], ()
+        return {}, [], (), ()
+    primary = {path: oid for path, (oid, added) in candidates.items() if added}
+    # Two pairs of 256 KiB files always fit. Larger mixed batches keep
+    # the original comparison budget available for public additions.
+    if primary and len(candidates) > max(2, len(primary)):
+        candidates = primary
+        limits.add("withdrawn_budget")
+    else:
+        candidates = {path: oid for path, (oid, _) in candidates.items()}
     if len(candidates) > 4:
         limits.add("addition_budget")
-        return {}, [], ()
+        return {}, [], (), ()
     run = ports.vcs().run
     remaining = 1024 * 1024
     sources = {}
@@ -60,11 +69,11 @@ def compare(root, base, candidates, limits):
         sources[path] = raw
         remaining -= len(raw)
     if not sources:
-        return {}, [], ()
+        return {}, [], (), ()
     key = (root, tuple((path, candidates[path], hashlib.sha256(raw).digest()) for path, raw in sources.items()))
     cached = _LAST
     if cached and cached[0] == key and len(sources) == len(candidates):
-        return dict(cached[1]), cached[2], cached[3]
+        return dict(cached[1]), cached[2], cached[3], cached[4]
     verified = set()
     try:
         listing = run(root, "--literal-pathspecs", "ls-tree", "-lz", base, "--", *sorted(candidates))
@@ -83,6 +92,8 @@ def compare(root, base, candidates, limits):
             except (ValueError, SyntaxError, RecursionError):
                 limits.add("addition_unverified")
                 continue
+            before.update(withdrawn.index(old))
+            surviving.update(withdrawn.index(new))
             configs.update(config_growth.changes(previous_options, options))
             verified.add(path)
             module = path[:-3].removesuffix("/__init__").replace("/", ".")
@@ -102,14 +113,20 @@ def compare(root, base, candidates, limits):
         limits.add("addition_unverified")
     if len(neighbors) + len(groups) + len(configs) > 16:
         limits.add("addition_budget")
-        return {}, [], ()
+        return {}, [], (), ()
+    changes = ()
     if verified == candidates.keys():
+        if len(before.keys() - surviving) <= 16:
+            changes = tuple((digest, *before[digest]) for digest in sorted(before.keys() - surviving))
+        else:
+            limits.add("withdrawn_budget")
+            return neighbors, groups, tuple(sorted(configs)), ()
         # Publish one immutable snapshot. Concurrent queries can only evict it.
         frozen = tuple((frozenset(old), tuple(new)) for old, new in groups)
-        _LAST = key, tuple(neighbors.items()), frozen, tuple(sorted(configs))
+        _LAST = key, tuple(neighbors.items()), frozen, tuple(sorted(configs)), changes
     else:
         limits.add("addition_unverified")
-    return neighbors, groups, tuple(sorted(configs))
+    return neighbors, groups, tuple(sorted(configs)), changes
 
 
 def evidence(facts, public, neighbors, groups, extras):

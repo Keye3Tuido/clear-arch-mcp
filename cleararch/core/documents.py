@@ -198,8 +198,11 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates):
             in_hunk = True
         elif in_hunk and page in code and row.startswith(("+", "-")):
             navigation.option_names(row[1:], hints, removed=row.startswith("-"))
-            if page.endswith(".py") and row.startswith("+") and additions.interesting(row[1:]):
-                candidates[page] = old_id
+            if page.endswith(".py"):
+                if row.startswith("+") and additions.interesting(row[1:]):
+                    candidates[page] = old_id, True
+                elif row.startswith("-") and len(row) <= 2049 and row.count("\x60") >= 2:
+                    candidates.setdefault(page, (old_id, False))
             if (row.startswith("+") and previous.startswith("-") and page.endswith((".py", ".pyi"))
                     and len(returns) < 64):
                 navigation.return_change(previous[1:], row[1:], returns)

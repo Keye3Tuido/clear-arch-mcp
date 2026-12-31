@@ -307,6 +307,18 @@ class HistoricalChanges(Documents):
         self.assertFalse(any(f["detail"].get("package") == "rfc3986" for f in self.graph()[0].facts
                              if f["kind"] == "doc.unit"))
 
+    def test_httpx_withdrawn_transport_contract(self):
+        revision = "4f8068a7ade1f4d10403e325ed2354109df1724f"
+        path = "docs/advanced.md"
+        self.replay("httpx", revision, [(path, 1054, "API")])
+        self.assertEqual([(r["file"], r["line"]) for r in self.first_page
+                          if r.get("match") == "withdrawn_sentence"], [(path, 1054)])
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "httpx"
+        self.write(path, subprocess.check_output(["git", "-C", str(repo), "show", revision + ":" + path]))
+        docs = service.context(self.root)["architecture"]["documents"]
+        self.assertFalse(any(r.get("match") == "withdrawn_sentence"
+                             for r in docs.get("maintenance", {}).get("items", [])))
+
     def test_mkdocs_config_growth_separates_nested_examples_and_new_sections(self):
         doc = "docs/user-guide/configuration.md"
         for rev, expected in [

@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-from . import additions, config_growth
+from . import additions, config_growth, withdrawn
 from .ports import files, storage
 
 _SOURCE_SUFFIXES = frozenset("""
@@ -307,20 +307,25 @@ def return_change(before, after, returns):
 
 def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth, extras):
     """Search only public, hash-verified examples. No examples are executed or cached."""
-    neighbors, groups, configs = growth
+    neighbors, groups, configs, changes = growth
+    prose, ignored = set(), set()
+    owners = {digest: owner for digest, owner, _ in changes}
     eligible = {}
     if extras or any(growth):
         public = {f["file"] for f in facts if f["kind"] == "doc.file" and not _private(Path(f["file"]))}
         if neighbors or groups or extras:
             yield from additions.evidence(facts, public, neighbors, groups, extras)
+        if changes:
+            prose, ignored = withdrawn.located(facts, public, changes)
         if configs:
             evidence, eligible = config_growth.locations(facts, public, configs)
             yield from evidence
     runtime, removed = metadata
-    if not hints and not paths and not runtime and not removed and not eligible:
+    if not hints and not paths and not runtime and not removed and not eligible and not prose:
         return
     files_by_name = {}
     examples = defaultdict(list)
+    paragraphs = defaultdict(list)
     last_paragraph = None
     predicates = {s[3:] for s in hints if "predicate" in hints[s]}
     roles = set().union(*hints.values())
@@ -339,10 +344,13 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             if (subject in hints or subject in predicates) and not _private(Path(name)):
                 yield name, line, subject if subject in hints else "is_" + subject, "option_behavior"
         if f["kind"] == "doc.file":
-            if (patterns or eligible) and not _private(Path(name)):
+            if (patterns or eligible or name in prose) and not _private(Path(name)):
                 files_by_name[name] = d["hash"]
-        elif returns and f["kind"] == "doc.unit" and d["type"] == "paragraph":
-            last_paragraph = (name, d["end"])
+        elif f["kind"] == "doc.unit" and d["type"] == "paragraph":
+            if returns:
+                last_paragraph = (name, d["end"])
+            if name in prose and (name, d["section"]) not in ignored:
+                paragraphs[name].append((line, d["end"]))
         elif f["kind"] == "doc.unit" and d["type"] == "literal":
             parent = eligible.get((name, d["section"]))
             if patterns or parent:
@@ -365,11 +373,13 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                 for match in _CALL.finditer(term):
                     if "call" in hints.get(match[1], ()) and not _private(Path(name)):
                         yield name, line, match[1], "call"
-    if not examples:
+    if not examples and not paragraphs:
         return
     budget, remaining = 1024 * 1024, 64
-    for name, digest in files_by_name.items():
-        if name not in examples:
+    # Existing example checks have first use of the shared read budget.
+    for name in sorted(files_by_name, key=lambda path: path not in examples):
+        digest = files_by_name[name]
+        if name not in examples and name not in paragraphs:
             continue
         if budget <= 0 or not remaining:
             limits.add("example_budget")
@@ -381,7 +391,11 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             limits.add("example_unverified")
             continue
         lines = raw.decode("utf-8-sig").splitlines()
-        for start, end, prior, parent in examples[name]:
+        for start, end in paragraphs.get(name, ()):
+            for key, _ in withdrawn.sentences("\n".join(lines[start - 1:end])):
+                if key in owners:
+                    yield name, start, owners[key], "withdrawn_sentence"
+        for start, end, prior, parent in examples.get(name, ()):
             if parent:
                 for at, key in config_growth.example(lines, start, end, parent, configs):
                     yield name, at, key, "config_example"

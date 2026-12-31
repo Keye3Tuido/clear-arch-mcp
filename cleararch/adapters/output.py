@@ -112,7 +112,7 @@ def _architecture(data: dict) -> list[str]:
                 if any(v.startswith("option_case_") for v in limits):
                     lines.append("Partial coverage of command option tests. Check other changed cases.")
                 if "behavior_budget" in limits:
-                    lines.append("Partial comparison of changed comments and manual paragraphs. Check remaining scope.")
+                    lines.append("Partial comparison of behavior limits, comments and manual paragraphs. Check remaining scope.")
                 if "document_edit_budget" in limits:
                     lines.append("Partial comparison of replaced lines. Check other pages for remaining copies.")
                 if "reference_unverified" in limits:
@@ -173,6 +173,8 @@ def _architecture(data: dict) -> list[str]:
                         if row.get("since"):
                             marker += f" since {row['since']}"
                         marker += "]"
+                    elif row["action"] == "review_behavior_limit":
+                        marker += f" [verify {row['signal']} through line {row['evidence_line']} against public usage]"
                     elif row["action"] == "review_function_options":
                         marker += f" [check {row['edited_name']} scope for {', '.join(row['missing_keys'])}]"
                     elif row["action"] == "review_callback_type":

@@ -1283,6 +1283,35 @@ class OrdinaryMaintenance(Knowledge):
         self.assertIn("behavior_budget", docs["discovery_limits"])
         self.assertEqual(sum(r.get("match") == "behavior" for r in docs["maintenance"]["items"]), 3)
 
+    def test_behavior_limits_require_local_pairs_and_stop_at_budget(self):
+        self.write("quota.py", "def send():\n    pass\n")
+        self.write("manual.md", "# Billing\n\nSubmit the invoice.\n")
+        self.commit()
+        guard = "    if total > quota:\n        note = BILLING_WARNING\n"
+        limit = "    # 退款不得超过余额\n    refund = min(balance, request)\n"
+
+        def scan(body):
+            self.write("quota.py", "def send():\n" + body)
+            docs = self.view()
+            rows = [r for r in docs.get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_behavior_limit"]
+            return docs, [(r["line"], r["signal"], r["evidence_line"]) for r in rows]
+
+        self.assertEqual(scan(guard + limit)[1], [(2, "conditional_notice", 3), (4, "bounded_value", 5)])
+        for unrelated in (guard.replace(">", "=="), guard.replace("        note", "        pass\n    note"),
+                          limit.replace("refund =", "text = 'refund =").replace("request)", "request)'"),
+                          limit.replace("# ", "# TODO "), limit.replace("不得", "可以")):
+            self.assertEqual(scan(unrelated)[1], [])
+        skipped = guard.replace("        note", "        skip = '" + "x" * 520 + "'\n        note")
+        self.assertEqual(scan(skipped)[1], [])
+        self.assertIn("behavior_budget", scan(skipped)[0]["discovery_limits"])
+        waiting = "    # Hold pending transfers until midnight\n    if pending_transfers:\n        return\n"
+        self.assertEqual(scan(waiting)[1], [(2, "until_guard", 3)])
+        self.assertEqual(scan(waiting.replace("pending_transfers", "pending_refunds"))[1], [])
+        docs, rows = scan(guard * 4)
+        self.assertEqual(len(rows), 3)
+        self.assertIn("behavior_budget", docs["discovery_limits"])
+
     def test_behavior_uses_code_and_comment_from_one_hunk_only(self):
         self.write("billing.js", "function submit() {\n  return;\n}\n")
         claim = "A shipment can be cancelled after the invoice is issued."

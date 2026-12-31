@@ -97,6 +97,8 @@ INSTRUCTIONS = (
     "check the suggested group and any intentional exclusions before listing a new page. "
     "For build_command compare the whole command block with the changed Make target and dependencies. "
     "Check related developer and documentation workflows separately. Do not assume the same runner for end users. "
+    "For review_behavior_limit inspect the source through evidence_line and nearby tests. Verify user-visible "
+    "limits, exceptions and examples even when the manual lacks matching terms. Ignore internal details. "
     "For review_callback_type check the documented import style and exported interface before changing a qualifier. "
     "For review_option_range verify the type and listed values together against the implementation. "
     "For review_removed_terms compare base_lines with the rewritten paragraph. Preserve unrelated facts and "

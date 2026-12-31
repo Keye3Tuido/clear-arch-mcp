@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 4 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 3 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 区分原命令与相邻环境线索 Reason: 要求同目标静态变化，工具更名还须依赖清单印证。相邻命令是否应切换环境仍由实际用途决定。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 领域层保留匹配依据和命令块位置 Reason: 输入解析在应用层完成，输出仅展示阅读范围和匹配强度，不把工具变更认定为修改授权。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 清单变更与命令块定位分开核查 Reason: 构建工具识别集中在元数据模块，示例检查沿用公开路径、内容摘要和分页规则。
-- **DEP-07** [evidence matches] (2027-01-01, agent): 沿用版本库和存储端口比对构建目标 Reason: 只读取受限的文本快照，复用示例读取额度，无新增依赖或构建执行。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 按相邻行成对检查限制与实施条件 Reason: 跨块、超长跳行、无共同词的等待条件不相连。补齐说明后源码线索仍可保留，交由维护者确认。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 保留源码定位作为复核事项 Reason: 文档可能没有对应词，源码位置可提示适用条件，不生成推测的文档依赖。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 行为定位和阅读顺序分开维护 Reason: 行为模块产出有限行号对，领域清单按新增内容排序，适配器展示核查方式。
+- **DEP-07** [evidence matches] (2027-01-01, agent): 仅使用现有变更片段定位行为限制 Reason: 在已读取的新增行中匹配相邻证据，不新增文件读取、模型调用或第三方依赖。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 缓存仅增加有界的不可变旧声明位置 Reason: 保留单项替换策略，不存储源码、文档正文或语法树。超额或核验失败时不发布快照。并发调用仍可能降低命中率。

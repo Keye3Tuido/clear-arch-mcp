@@ -13,6 +13,47 @@ _COMMENT = re.compile(r"^\s*(?://+|#+|\*+)\s+(.+)")
 _CAMEL = re.compile(r"(?<=[a-z])(?=[A-Z])")
 _EVENT = re.compile(r"\b(?:emit(?:s|ted|ting)?|fire[sd]?|firing|dispatch(?:es|ed|ing)?)\b|触发|派发", re.I)
 _CALL = re.compile(r"`(\.[a-zA-Z_]\w{1,48}\(\))`")
+_INVARIANT = re.compile(r"\b(?:must never|must not|cannot exceed)\b|不得|严禁|不能超过", re.I)
+_BOUND = re.compile(r"^\s*(?:(?:let|const|var)\s+)?(?:[\w.#]+\s*=\s*|return\s+)(?:Math\.)?(?:min|max)\s*\(")
+_UNTIL = re.compile(r"\buntil\b|直到|直至", re.I)
+_GUARD = re.compile(r"^\s*if(?=[\s(]).*[{:] *$")
+_COMPARE = re.compile(r"^\s*if(?=[\s(])[^<>{};]*[\w\])] *[<>]=? *[\w(].*[{:] *$")
+_NOTICE = re.compile(r"^\s*(?:(?:const|let|var)\s+)?\w+\s*=\s*[A-Z]\w*_(?:MESSAGE|WARNING|NOTICE)\s*;?\s*$")
+
+
+def _boundaries(rows):
+    """Locate paired evidence in adjacent added lines, even without a manual term."""
+    for i, (path, line, raw) in enumerate(rows):
+        note = _COMMENT.match(raw)
+        if note:
+            if note[1].startswith(("@", "TODO", "FIXME")):
+                continue
+            if _INVARIANT.search(note[1]):
+                signal, pattern = "bounded_value", _BOUND
+            elif _UNTIL.search(note[1]):
+                signal, pattern = "until_guard", _GUARD
+            else:
+                continue
+        elif _COMPARE.match(raw):
+            signal, pattern = "conditional_notice", _NOTICE
+        else:
+            continue
+        notes = [raw]
+        for distance, (_, n, body) in enumerate(rows[i + 1:i + 4], 1):
+            if n != line + distance or body.strip() in ("", "}", "else:", "} else {"):
+                break
+            if _COMMENT.match(body):
+                notes.append(body)
+                continue
+            if signal == "conditional_notice" and len(body) - len(body.lstrip()) <= len(raw) - len(raw.lstrip()):
+                break
+            if pattern.search(body.split("//", 1)[0]):
+                if signal == "until_guard" and len(words(" ".join(notes)) & words(body)) < 2:
+                    break
+                yield dict(file=path, line=line, action="review_behavior_limit", signal=signal, evidence_line=n)
+                break
+            if signal != "bounded_value" or not re.match(r"\s*(?:if\b|(?:const|let|var)\s+\w+\s*=)", body):
+                break
 
 
 def words(text):
@@ -34,6 +75,7 @@ class Changes:
 
     def __init__(self):
         self.sources = []
+        self.boundaries = []
         self.events = {}
         self.contracts = {}
         self.requirements = {}
@@ -45,13 +87,20 @@ class Changes:
         if line.lstrip().startswith(("/", "#", "*")) and _COMMENT.match(line):
             self.has_comment = True
         if len(self.hunk) >= 128 or len(line) > 512:
-            if self.has_comment:
+            if self.has_comment or line.lstrip().startswith("if") or any(
+                    _COMPARE.match(row[2]) for row in self.hunk[-3:]):
                 self.limited = True
             return
         self.hunk.append((path, number, line))
 
     def flush(self):
         rows, self.hunk = self.hunk, []
+        if len(rows) >= 2:
+            for item in _boundaries(rows):
+                if len(self.boundaries) == 3:
+                    self.limited = True
+                    break
+                self.boundaries.append(item)
         if not self.has_comment:
             return
         self.has_comment = False

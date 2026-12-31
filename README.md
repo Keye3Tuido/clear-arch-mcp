@@ -199,6 +199,8 @@ Commander.js 的 [选项存储方式变更](https://github.com/tj/commander.js/c
 
 [python-dotenv 工具迁移](https://github.com/theskumar/python-dotenv/commit/02b68577f37da2c4f4b9377d7a0ca2b58fdacf20) 用于核对测试和文档构建两组命令。将 `ARCH4DOCS_HISTORY` 指向包含 `python-dotenv` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_dotenv_runner_migration_reaches_test_and_documentation_commands`。测试只读 Git 文件，在临时副本中检查局部修订后的剩余提示。详见[工具迁移复测](docs/arch4docs.md#python-dotenv-工具迁移复测)。
 
+[Ora 终端输出边界](https://github.com/sindresorhus/ora/commit/9dc32dcc82d7cbb60380f3428f07d67eb62e2129)（[MIT](https://github.com/sindresorhus/ora/blob/9dc32dcc82d7cbb60380f3428f07d67eb62e2129/license)）用于验证旧手册没有对应术语时，默认清单能否提示窗口缩放、未完成行和显示高度限制。将 `ARCH4DOCS_HISTORY` 指向含 `ora` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_ora_behavior_limits_without_matching_manual_text`。测试从 Git 读取源码与手册，核对位置，不执行上游程序。
+
 [Ora 选项类型变更](https://github.com/sindresorhus/ora/commit/bc3a28363a9873304ffb56420cb55fe83a7f41e8) 用于核对只修改类型时仍与取值列表矛盾的情况。将 `ARCH4DOCS_HISTORY` 指向包含 `ora` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_ora_type_and_values_must_agree_after_partial_edit`。测试分两步应用上游手册中对应的行，核对提示出现和消失的位置。
 
 使用同一父版本手册运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_ora_field_labels_keep_only_same_option_differences`，检验不同选项共用字段名时是否误报。测试核对保留下来的两对重复说明，再在临时目录加入一页独立编写的对照说明，验证同一选项在两个页面中的差异仍可定位。详见[字段比较复测](docs/arch4docs.md#参数字段比较复测)。

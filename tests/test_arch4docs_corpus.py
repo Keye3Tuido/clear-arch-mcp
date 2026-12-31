@@ -896,6 +896,28 @@ class HistoricalChanges(Documents):
         self.assertEqual((row["file"], row["line"], row["detail"]["target"], row["detail"]["target_line"]),
                          ("reference.md", 5, "readme.md", 45))
 
+    def test_ora_behavior_limits_without_matching_manual_text(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "ora"
+        if not repo.is_dir():
+            self.skipTest("requires ora under ARCH4DOCS_HISTORY")
+        rev = "9dc32dcc82d7cbb60380f3428f07d67eb62e2129"
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        for path in ("readme.md", "index.js"):
+            self.write(path, read(rev + "^", path))
+        self.commit()
+        self.write("index.js", read(rev, "index.js"))
+        for docs in (service.context(self.root)["architecture"]["documents"],
+                     self.check(scope="changed")["architecture"]["documents"]):
+            rows = [(r["file"], r["line"], r["evidence_line"]) for r in docs["maintenance"]["items"]
+                    if r["action"] == "review_behavior_limit"]
+            self.assertEqual(rows, [("index.js", 354, 357), ("index.js", 631, 633),
+                                    ("index.js", 663, 665)])
+        self.commit()
+        self.assertNotIn("review_behavior_limit", str(service.context(self.root)["architecture"]["documents"]))
+
     def test_ora_callback_qualification_follows_changed_interface(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "ora"
         if not repo.is_dir():

@@ -221,10 +221,14 @@ Commander.js 的 [选项存储方式变更](https://github.com/tj/commander.js/c
 
 复现 [标题术语联动](docs/arch4docs.md#rust-book-标题术语复测) 时，将 `ARCH4DOCS_HISTORY` 指向包含 `book` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_book_heading_term_reaches_index_and_both_chapters`。测试读取 [f78ab89](https://github.com/rust-lang/book/commit/f78ab89d7545ac17780e6a367055cc089f4cd2ec) 和父版本的四篇文档。
 
+[p-limit 和 HTTP Core 的首次修订评测](docs/arch4docs.md#p-limit-和-http-core-的首次修订评测) 对照单页 API 说明、使用示例和多页手册的同步范围。使用下列 Git 版本的历史文件在临时目录评测，不执行上游代码，不分发上游文档。
+
 [Ora 和 python-dotenv 的独立评测](docs/arch4docs.md#ora-和-python-dotenv-的独立评测) 用终端交互、配置加载和工具迁移检验首次修订。评测只读取下列版本及其历史中的文件，不执行上游程序。
 
 | 来源 | 版本 | 该版本的上游许可 |
 | --- | --- | --- |
+| [p-limit](https://github.com/sindresorhus/p-limit/tree/a8a6fbec4e0e866d6d779b10889bb4f5567e70eb) | a8a6fbe | [MIT](https://github.com/sindresorhus/p-limit/blob/a8a6fbec4e0e866d6d779b10889bb4f5567e70eb/license) |
+| [HTTP Core](https://github.com/encode/httpcore/tree/10a658221deb38a4c5b16db55ab554b0bf731707) | 10a6582 | [BSD-3-Clause](https://github.com/encode/httpcore/blob/10a658221deb38a4c5b16db55ab554b0bf731707/LICENSE.md) |
 | [Ora](https://github.com/sindresorhus/ora/tree/413994cb92cc3e895203ac02dae7aa7b75c01e76) | 413994c | [MIT](https://github.com/sindresorhus/ora/blob/413994cb92cc3e895203ac02dae7aa7b75c01e76/license) |
 | [python-dotenv](https://github.com/theskumar/python-dotenv/tree/3343253353f8a1a3acef6b2563c8f9a5d3206a4c) | 3343253 | [BSD-3-Clause](https://github.com/theskumar/python-dotenv/blob/3343253353f8a1a3acef6b2563c8f9a5d3206a4c/LICENSE) |
 | [globby](https://github.com/sindresorhus/globby/tree/65adddf6caaae5bffa4bfbc662dfe0572a1acaf9) | 65adddf | [MIT](https://github.com/sindresorhus/globby/blob/65adddf6caaae5bffa4bfbc662dfe0572a1acaf9/license) |

@@ -354,6 +354,24 @@ def links(s, refs, *, nested=False, visible=None):
                                  "role": "asset" if token.startswith("!") else role, "syntax": syntax}
 
 
+_CONDITION = re.compile(r"(?:仅适用于|适用于|仅限于?|only for |for |in )(.+)", re.I)
+_LABEL = re.compile(r"\w+(?:[ .-]\w+)*")
+_COMPLEX = re.compile(r"\b(?:and|or|except|unless|otherwise|but|if|not|excluding|example)\b|"
+                      r"除|或|且|但|不|若|以及|之外|并非|无效", re.I)
+
+
+def _simple_label(text):
+    return 0 < len(text) <= 64 and _LABEL.fullmatch(text) and not _COMPLEX.search(text)
+
+
+def _qualifier(tail):
+    if len(tail) <= 80:
+        text = re.sub(r"^[,，][ \t]*|[.。]$", "", tail.strip(" \t"))
+        if (m := _CONDITION.fullmatch(text)) and _simple_label(m[1]):
+            return text
+    return None
+
+
 def concepts(text):
     """Explicit, local term definitions and mentions are evidence, never proof of authority."""
     defined = None
@@ -368,8 +386,13 @@ def concepts(text):
         data = {"name": defined, "aspect": "default" if match[5] else "definition"}
         if value:
             data["value"] = value[1] or value[2]
-            if match[6][value.end():].strip(" \t.。"):
+            if value[1]:
+                data["literal"] = True
+            tail = match[6][value.end():]
+            if tail.strip(" \t.。"):
                 data["qualified"] = True
+                if qualifier := _qualifier(tail):
+                    data["qualifier"] = qualifier
         yield "definition", data
     for m in _TERM.finditer(text):
         term = (m[1] or m[2]).strip()
@@ -407,7 +430,8 @@ def table_schema(header, divider):
         "name", "term", "option", "field", "key", "parameter", "参数", "参数名", "术语", "名称", "字段", "选项"}), None)
     default = next((i for i, s in enumerate(names) if s in {"default", "default value", "默认", "默认值"}), None)
     definition = any(s in {"meaning", "definition", "description", "定义", "说明", "含义"} for s in names)
-    scope = any(s in {"version", "scope", "environment", "版本", "范围", "环境", "条件", "适用范围"} for s in names)
+    scope = [(i, s) for i, s in enumerate(names) if s in {
+        "version", "scope", "environment", "版本", "范围", "环境", "条件", "适用范围"}]
     return len(names), term if definition or default is not None else None, default, scope
 
 
@@ -422,6 +446,11 @@ def table_definition(text, schema):
     data = {"name": name, "aspect": "definition" if default is None else "default"}
     if default is not None and (v := _VALUE.fullmatch(row[default])):
         data["value"] = v[1] or v[2]
+        if v[1]:
+            data["literal"] = True
         if scope:
             data["qualified"] = True
+            if (len(scope) + 2 == size and len({s for _, s in scope}) == len(scope)
+                    and all(_simple_label(row[i]) for i, _ in scope)):
+                data["qualifier"] = ", ".join(f"{s}={row[i]}" for i, s in sorted(scope, key=lambda e: e[1]))
     return data

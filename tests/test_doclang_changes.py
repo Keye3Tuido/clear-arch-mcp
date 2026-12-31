@@ -365,3 +365,98 @@ class ScopeEvidence(Knowledge):
                 self.assertEqual(len(actual), len(leads))
                 self.assertTrue(actual <= remaining)
                 self.assertEqual(set().union(*actual), set().union(*remaining), (values, groups, answers))
+
+
+class Quantities(Knowledge):
+    def comparisons(self):
+        return [f["detail"] for f in self.graph()[0].facts
+                if f["kind"] == "doc.candidate" and f["detail"]["role"] == "compare"]
+
+    def test_equal_positive_durations_skip_only_the_value_difference(self):
+        values = ["60 秒", "1 分钟", "60s", "1 min", "60000 ms", "60.000000000000 seconds", "60000毫秒"]
+        for i, value in enumerate(values):
+            self.write(f"guide-{i}.md", f"超时默认值为 {value}。\n")
+        self.assertFalse(self.comparisons())
+        self.assertCountEqual([d["value"] for d in self.view()["definitions"]], values)
+        self.write("timer.md", "超时默认值为 60000.000000000001 ms。\n")
+        leads = self.comparisons()
+        self.assertEqual(len(leads), len(values))
+        self.assertEqual({v for r in leads for v in (r["document_value"], r["target_value"])},
+                         set(values) | {"60000.000000000001 ms"})
+
+    def test_exact_fractional_conversions_keep_literals_sentinels_and_unknown_units(self):
+        same = [("1.5 min", "90 s"), ("0.001 秒", "1 ms"), ("1 小时", "60 minutes"),
+                ("9007199254740993 s", "9007199254740993000 ms")]
+        different = [("5 ms", "5 s"), ("1 m", "60 s"), ("1 day", "24 h"), ("1 H", "60 min"),
+                     ("-1 s", "-1000 ms"), ("0 s", "0 ms"), ("`60 s`", "1 min"),
+                     ("1 KB", "1000 bytes"), ("9007199254740993 s", "9007199254740992000 ms")]
+        for n, (left, right) in enumerate(same + different):
+            self.write(f"a{n}.md", f"key{n}: {left}\n")
+            self.write(f"b{n}.md", f"key{n}: {right}\n")
+        self.assertEqual({r["subject"] for r in self.comparisons()},
+                         {f"key{i + len(same)} (definition)" for i in range(len(different))})
+
+    def test_identical_conditions_compare_without_merging_others_or_matching_code(self):
+        self.write("a.md", "超时默认值为 30 秒，仅适用于基础套餐。\n")
+        self.write("b.md", "超时默认值为 1 分钟，仅适用于基础套餐。\n")
+        self.write("c.md", "超时默认值为 9 秒，仅适用于专业套餐。\n")
+        self.write("d.md", "超时默认值为 3 秒。\n")
+        self.write("api.py", "def fetch(timeout=6): pass\n")
+        self.write("default.md", "fetch.timeout defaults to 8 s in v1.\n")
+        self.write("usage.md", "fetch.timeout defaults to 9000 ms in v1.\n")
+        self.write("v2.md", "fetch.timeout defaults to 11 s in v2.\n")
+        self.write("plain.md", "fetch.timeout defaults to 6 s.\n")
+        leads = self.comparisons()
+        self.assertEqual(len(leads), 3)
+        self.assertEqual([c["code_value"] for c in leads if "code_value" in c], ["6"])
+        docs = [c for c in leads if "target_value" in c]
+        self.assertEqual({c["qualifier"] for c in docs}, {"仅适用于基础套餐", "in v1"})
+        self.assertTrue(all(c["qualifier"] in c["subject"] for c in docs))
+        self.write("b.md", "超时默认值为 0.5 分钟，仅适用于基础套餐。\n")
+        self.assertEqual(len(self.comparisons()), 2)
+
+    def test_no_inference_from_negation_exceptions_ranges_or_unknown_expressions(self):
+        for i, guard in enumerate(["，不适用于基础套餐。", "，仅适用于基础套餐，节日除外。", " to 99 s",
+                                   " in v1 except weekends", " for A or B", " (legacy)", " + retry()"]):
+            for j in (1, 2):
+                self.write(f"g{i}-{j}.md", f"option{i}: {j} s{guard}\n")
+        self.assertFalse(self.comparisons())
+        self.assertTrue(all(f["detail"]["qualified"] for f in self.graph()[0].facts
+                            if f["kind"] == "doc.definition"))
+
+    def test_table_comparisons_preserve_every_explicit_scope_column(self):
+        header = "| Field | Default | Environment | Version |\n|---|---|---|---|\n"
+        for i, (value, env, version) in enumerate([("1 min", "prod", "v1"), ("30s", "prod", "v1"),
+                                                   ("3s", "dev", "v1"), ("6s", "prod", "v2"),
+                                                   ("7s", "prod", ""), ("8s", "prod", "")]):
+            self.write(f"{i}.md", header + f"| timeout | {value} | {env} | {version} |\n")
+        row, = self.comparisons()
+        self.assertEqual(row["qualifier"], "environment=prod, version=v1")
+        self.assertEqual({row["document_value"], row["target_value"]}, {"1 min", "30s"})
+        self.assertEqual((row["value_line"], row["target_value_line"]), (3, 3))
+
+    def test_qualified_decisions_bind_the_condition_and_do_not_hide_a_new_version(self):
+        self.write("a.md", "timeout defaults to 10 s in v1.\n")
+        self.write("b.md", "timeout defaults to 20 s in v1.\n")
+        self.write("c.md", "timeout defaults to 30 s in v2.\n")
+        v = self.view()
+        c, = v["candidates"]
+        item = decision(unit(v, c["file"], 1), unit(v, c["target"], 1), "independent")
+        item["doc_relations"][0]["subject"] = c["subject"]
+        service.record_decisions(self.root, [item])
+        self.assertFalse(self.comparisons())
+        self.write("b.md", "timeout defaults to 20 s in v2.\n")
+        current = self.view()
+        self.assertEqual(current["relations"][0]["status"], "stale")
+        self.assertEqual([r["qualifier"] for r in current["candidates"]], ["in v2"])
+
+    def test_equivalent_spelling_does_not_refresh_authority_or_remove_a_code_check(self):
+        self.write("example.md", "fetch.timeout defaults to 60 s.\n")
+        self.write("spec.md", "fetch.timeout defaults to 1 min.\n")
+        self.write("api.py", "def fetch(timeout=60): pass\n")
+        v = self.view("example.md", "spec.md", "api.py")
+        self.assertEqual([r["target"] for r in v["candidates"]], ["api.py", "api.py"])
+        service.record_decisions(self.root, [decision(unit(v, "example.md", 1), unit(v, "spec.md", 1))])
+        self.write("spec.md", "fetch.timeout defaults to 60000 ms.\n")
+        self.assertEqual(self.view()["relations"][0]["status"], "stale")
+        self.assertEqual([r["target"] for r in self.comparisons()], ["api.py", "api.py"])

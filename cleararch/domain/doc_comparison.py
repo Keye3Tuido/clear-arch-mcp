@@ -1,7 +1,44 @@
 """Compare claims within the evidence reviewed for each subject."""
 from collections import Counter, defaultdict
+import re
 
 from .documents import key
+
+_TIME = re.compile(r"([0-9]{1,24})(?:\.([0-9]{1,12}))?[ \t]*([a-z]+|毫秒|秒|分钟|小时)")
+_MILLISECONDS = {
+    **dict.fromkeys(("ms", "millisecond", "milliseconds", "毫秒"), 1),
+    **dict.fromkeys(("s", "second", "seconds", "秒"), 1000),
+    **dict.fromkeys(("min", "minute", "minutes", "分钟"), 60_000),
+    **dict.fromkeys(("h", "hour", "hours", "小时"), 3_600_000),
+}
+
+
+def _subject(d):
+    label = f'{d["name"]} ({d["aspect"]})'
+    if not d.get("qualified"):
+        return label
+    if condition := d.get("qualifier"):
+        label += f" [{condition}]"
+        if len(label) <= 160:
+            return label
+    return None
+
+
+def _durations(groups, literals):
+    """Coalesce exact positive durations for comparison only. Preserve original values and line numbers."""
+    if len(groups) < 2:
+        return groups
+    merged = defaultdict(list)
+    for raw, rows in groups.items():
+        value = raw
+        if raw not in literals and len(raw) <= 64 and (m := _TIME.fullmatch(raw)):
+            # Fixed-point arithmetic avoids rounding at either end of the range.
+            # Zero, signs and unknown units may have implementation-specific meanings.
+            factor = _MILLISECONDS.get(m[3])
+            if factor and (ticks := int(m[1] + (m[2] or "").ljust(12, "0"))):
+                value = ticks * factor
+        merged[value].extend(rows)
+    return merged
 
 
 class ScopeIndex:
@@ -18,8 +55,8 @@ class ScopeIndex:
                 unit = f["file"], f["line"]
                 if d["type"] == "heading" and d.get("title", "").strip():
                     self.headings[unit] = d["title"].strip()
-            elif f["kind"] == "doc.definition" and unit and d.get("value") and not d.get("qualified"):
-                self.claims[unit, f'{d["name"]} ({d["aspect"]})'] += 1
+            elif f["kind"] == "doc.definition" and unit and d.get("value") and (subject := _subject(d)):
+                self.claims[unit, subject] += 1
 
     def label(self, src, dst, subject):
         if self.claims[(src["file"], src["line"]), subject] == 1:
@@ -76,6 +113,7 @@ def candidates(facts, declarations=()):
     copies, claims = {}, defaultdict(lambda: defaultdict(list))
     reviewed, scopes = set(), defaultdict(dict)
     stale = defaultdict(dict)
+    literals, qualifiers = defaultdict(set), {}
     code = defaultdict(list)
     for f in declarations:
         d = f["detail"]
@@ -111,23 +149,29 @@ def candidates(facts, declarations=()):
                 yield {"file": point[0], "line": point[1], "kind": "doc.candidate", "detail": {
                     "target": other[0], "target_line": other[1], "role": "duplicate",
                     "subject": subject, "status": "candidate"}}
-        elif (f["kind"] == "doc.definition" and unit and d.get("value") and not d.get("qualified")):
+        elif f["kind"] == "doc.definition" and unit and d.get("value") and (subject := _subject(d)):
             label = (d["name"], d["aspect"])
             point = unit
-            claims[label][d["value"]].append((point, f["line"], d["value"]))
+            claims[subject][d["value"]].append((point, f["line"], d["value"]))
+            if d.get("literal"):
+                literals[subject].add(d["value"])
+            if d.get("qualified"):
+                qualifiers[subject] = d["qualifier"]
+                continue
             # A dynamic value prevents comparison but still counts as a declaration.
             if len(code.get(label, ())) == 1 and isinstance(code[label][0]["detail"].get("value"), str):
                 decl = code[label][0]
                 declared = (decl["file"], decl["line"])
-                subject = f'{d["name"]} ({d["aspect"]})'
                 if (frozenset((point, declared)), subject) not in reviewed:
                     yield {"file": point[0], "line": point[1], "kind": "doc.candidate", "detail": {
                         "target": declared[0], "target_line": declared[1], "role": "compare",
                         "subject": subject, "status": "candidate", "document_value": d["value"],
                         "value_line": f["line"], "code_value": decl["detail"]["value"]}}
-    for (name, aspect), groups in claims.items():
-        subject = f"{name} ({aspect})"
+    for subject, groups in claims.items():
+        groups = _durations(groups, literals.get(subject, ()))
         for candidate in _differences(groups, subject, reviewed, scopes.get(subject)):
+            if subject in qualifiers:
+                candidate["detail"]["qualifier"] = qualifiers[subject]
             if anchors := stale.get(subject):
                 d = candidate["detail"]
                 points = ((candidate["file"], candidate["line"]), (d["target"], d["target_line"]))

@@ -29,7 +29,7 @@ def changed_endpoints(root, tree, base, graph):
     try:
         # Use the staged head for a staged check. Reuse the validated, bounded-page journal reader.
         head = history.journal_head(path)
-        current = history.decision_index(path, head, write=False).get("@doclang", {})
+        current = history.decision_index(path, head, write=False).get("@arch4docs", {})
         old = {}
         if base:
             try:
@@ -38,7 +38,7 @@ def changed_endpoints(root, tree, base, graph):
                 text = ""
             if text:
                 history.add_evidence(old, history.newest(path, text.encode()))
-        previous = old.get("@doclang", {})
+        previous = old.get("@arch4docs", {})
         return {row[side]["file"] for key in current.keys() | previous.keys()
                 if current.get(key) != previous.get(key)
                 for row in (current.get(key), previous.get(key)) if row for side in ("source", "target")}
@@ -208,7 +208,7 @@ def restore(root: Path, graph: Graph) -> None:
         return
     try:
         index = history.decision_index(path, history.journal_head(path), write=False)
-        relations = index.get("@doclang", {})
+        relations = index.get("@arch4docs", {})
         if not relations:
             return
         endpoints = Endpoints(root, graph)
@@ -251,4 +251,4 @@ def restore(root: Path, graph: Graph) -> None:
                 existing.add(edge)
                 graph.deps.append(Dep(src["file"], dst["file"], src["line"], "doc_semantic"))
     except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
-        graph.notes.append({"file": JOURNAL.as_posix(), "line": 0, "message": f"DocLang decisions unavailable: {exc}"})
+        graph.notes.append({"file": JOURNAL.as_posix(), "line": 0, "message": f"Arch4Docs decisions unavailable: {exc}"})

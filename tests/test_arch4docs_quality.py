@@ -1,12 +1,12 @@
-"""Offline acceptance cases. Run python -m tests.test_doclang_quality for JSON observations."""
+"""Offline acceptance cases. Run python -m tests.test_arch4docs_quality for JSON observations."""
 import json
 import unittest
 
 from cleararch.core import doc_maintenance, service
-from tests.test_doclang import Documents
+from tests.test_arch4docs import Documents
 
 
-# The expected editions are specified independently of DocLang's parser and preview.
+# The expected editions are specified independently of Arch4Docs's parser and preview.
 BILLING = "团队账户按月计费。"
 WIKI = {
     "guide.md": ("# 账户指南\n\n## 计费\n\n团队账户按月计费。\n\n团队账户按月计费。\n\n"

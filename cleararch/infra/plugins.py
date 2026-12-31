@@ -254,7 +254,7 @@ _FRAGMENTS = _FragmentCache()
 
 def _cache_namespace(plugin: Plugin, root: str) -> tuple | None:
     # Only bundled extractors with a per-file invalidation protocol may skip parsing.
-    if plugin.name not in ("python", "doclang") or plugin.directory != BUNDLED / plugin.name:
+    if plugin.name not in ("python", "arch4docs") or plugin.directory != BUNDLED / plugin.name:
         return None
     script = plugin.directory / "extract.py"
     if plugin.extract != (sys.executable, "-I", str(script)):
@@ -270,10 +270,10 @@ def _cache_namespace(plugin: Plugin, root: str) -> tuple | None:
 
 def document_preview(root: Path, name: str, raw: bytes) -> Graph:
     """Check the proposed document using the bundled parser without a worktree or cache write."""
-    plugin = discover(root=root).get("doclang")
+    plugin = discover(root=root).get("arch4docs")
     if not plugin or not plugin.handles(name) or _cache_namespace(plugin, str(root)) is None:
-        raise PluginError("organizing requires the bundled DocLang plugin")
-    request = {"api": API_VERSION, "root": str(root), "files": [name], "doclang_preview": raw.decode("utf-8")}
+        raise PluginError("organizing requires the bundled Arch4Docs plugin")
+    request = {"api": API_VERSION, "root": str(root), "files": [name], "arch4docs_preview": raw.decode("utf-8")}
     return parse_graph(root, _run(plugin.extract, request, DEFAULT_TIMEOUT))
 
 
@@ -315,9 +315,9 @@ def extract(plugin: Plugin, root: Path, files: list[str], timeout: int = DEFAULT
     cached = _FRAGMENTS.snapshot(namespace, files)
     # Send just the signatures needed to decide which files need parsing.
     key = plugin.name + "_cache"
-    independent = plugin.name == "doclang"
+    independent = plugin.name == "arch4docs"
     if independent:
-        # Only DocLang fragments are independent of all other files until graph merge.
+        # Only Arch4Docs fragments are independent of all other files until graph merge.
         request["files"] = [f for f in files if f not in cached or not _unchanged_document(root, f, cached[f])]
     request[key] = {f: cached[f][:2] for f in request["files"] if f in cached}
     data = _run(plugin.extract, request, timeout) if request["files"] else {key + "_updates": {}}
@@ -334,10 +334,10 @@ def extract(plugin: Plugin, root: Path, files: list[str], timeout: int = DEFAULT
             payload = _python_fragment(f, entry)
         elif (not isinstance(entry, list) or len(entry) != 3 or type(entry[1]) is not int
               or entry[1] < 0 or not (isinstance(entry[0], str) or entry[:2] == [None, 0])):
-            raise PluginError(f"invalid DocLang cache entry for {f}")
+            raise PluginError(f"invalid Arch4Docs cache entry for {f}")
         else:
             payload = entry[2]
-        # A private list in the bundled DocLang cache contains validated facts, never
+        # A private list in the bundled Arch4Docs cache contains validated facts, never
         # a plugin response. Snapshot decoding gives each graph its own mutable copy.
         if independent and f not in updates and isinstance(entry[2], list):
             graph.files.add(f)

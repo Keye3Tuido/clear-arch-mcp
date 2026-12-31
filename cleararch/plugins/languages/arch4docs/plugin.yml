@@ -1,4 +1,4 @@
-name: doclang
+name: arch4docs
 version: 0.1.0
 api: 1
 files: ["*.md", "*.MD", "*.markdown", "*.mdown", "*.mkd", "*.txt", "*.TXT"]

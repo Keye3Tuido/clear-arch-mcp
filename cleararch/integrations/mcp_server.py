@@ -317,7 +317,7 @@ def build() -> MCPServer:
     @srv.tool(annotations=MAINTAIN, description=(
         "Start here. Pass query with symbols or command names for definition, caller, test and doc locations. "
         "Read applicable contracts and affected docs in architecture.documents.maintenance by default. "
-        "Optional paths for layer rules and DocLang units. Use paths plus query=':line' for an exact location "
+        "Optional paths for layer rules and Arch4Docs units. Use paths plus query=':line' for an exact location "
         "and proposition_review on supported statements. "
         "Select one code declaration line to find possible document uses without supplying keywords. "
         "Read the source before using doc_relations. Candidates do not establish authority."))
@@ -367,7 +367,7 @@ def build() -> MCPServer:
 
     @srv.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True,
                                          idempotent_hint=False, open_world_hint=False), description=(
-        "DocLang. Preview local edits to one knowledge document. Review exact changes and resources. "
+        "Arch4Docs. Preview local edits to one knowledge document. Review exact changes and resources. "
         "Only repeat with apply_token after checking the user's intent, authority and reading order. "
         "Never remove intentional repetition or rewrite a story or procedure. Use arch_check afterwards."))
     def arch_organize(
@@ -469,7 +469,7 @@ def build() -> MCPServer:
                 + "\n".join(f"- {q}" for q in catalog.SELF_REVIEW_QUESTIONS))
 
     @srv.prompt(description="Maintain a knowledge document with the current Agent. Optional editorial constraints.")
-    def doclang(instructions: str = "") -> str:
+    def arch4docs(instructions: str = "") -> str:
         return (
             "For ordinary changes maintain the affected contracts, implementation and guides together. "
             "Use arch_context with task identifiers and paths. Only for a library-wide review use "

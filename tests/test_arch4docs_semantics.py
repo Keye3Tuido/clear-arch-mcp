@@ -9,7 +9,7 @@ from unittest.mock import patch
 from cleararch.adapters import reports
 from cleararch.core import history, service
 from cleararch.infra import plugins
-from tests.test_doclang import Documents
+from tests.test_arch4docs import Documents
 from tests.test_core import git
 
 try:
@@ -83,7 +83,7 @@ class Semantics(Documents):
                 result = self.check(scope=scope)
                 a = result["standard"]["assessment"]
                 bnd = next(row for row in a["rules"] if row["id"] == "BND-05")
-                self.assertEqual(bnd["doclang"]["count"], 1)
+                self.assertEqual(bnd["arch4docs"]["count"], 1)
                 self.assertEqual(a["evidence_files"]["BND-05"], ["app.py"])
                 self.assertFalse(a["verification_errors"])
         stale = self.view()["relations"][0]
@@ -431,7 +431,7 @@ class Semantics(Documents):
             v = self.view("notes.txt", query=":120")
             self.assertEqual([r["line"] for r in v["units"]], [119])
             self.assertEqual(v["units"][0]["end"], 120)
-            self.assertEqual(sum("doclang_cache" in c.args[1] for c in run.call_args_list), 1)
+            self.assertEqual(sum("arch4docs_cache" in c.args[1] for c in run.call_args_list), 1)
         self.assertLessEqual(len(self.view()["units"]), 24)
 
     def test_unmarked_text_search_is_local_and_does_not_create_a_dependency(self):
@@ -738,18 +738,18 @@ class Semantics(Documents):
         self.assertEqual(len(rows), 52)
         self.assertEqual(set(rows), service.rule_ids())
         for row in rows.values():
-            self.assertIn(row["doclang"]["basis"], {"shared", "review", "unavailable", "n/a"})
-            self.assertTrue(row["doclang"]["detail"])
-            if row["doclang"]["basis"] == "n/a":
+            self.assertIn(row["arch4docs"]["basis"], {"shared", "review", "unavailable", "n/a"})
+            self.assertTrue(row["arch4docs"]["detail"])
+            if row["arch4docs"]["basis"] == "n/a":
                 self.assertEqual(row["status"], "n/a")
-            if row["doclang"]["basis"] == "unavailable":
+            if row["arch4docs"]["basis"] == "unavailable":
                 self.assertNotEqual(row["status"], "pass")
-        self.assertEqual(rows["CMP-06"]["doclang"]["count"], 2)
+        self.assertEqual(rows["CMP-06"]["arch4docs"]["count"], 2)
         self.assertEqual(a["evidence_files"]["CMP-06"], ["a.md", "b.md"])
         self.assertEqual(rows["MET-02"]["status"], "n/a")
-        self.assertEqual(rows["DEP-02"]["doclang"]["basis"], "shared")
-        self.assertEqual(rows["DEP-04"]["doclang"]["basis"], "n/a")
-        self.assertEqual(rows["DEC-03"]["doclang"]["basis"], "unavailable")
+        self.assertEqual(rows["DEP-02"]["arch4docs"]["basis"], "shared")
+        self.assertEqual(rows["DEP-04"]["arch4docs"]["basis"], "n/a")
+        self.assertEqual(rows["DEC-03"]["arch4docs"]["basis"], "unavailable")
 
     def test_mixed_project_does_not_replace_code_results(self):
         self.write("domain/inner.py", "from web.db import DB\nDB()\n")
@@ -759,7 +759,7 @@ class Semantics(Documents):
         rows = {r["id"]: r for r in a["rules"]}
         self.assertEqual(rows["DEP-01"]["status"], "fail")
         self.assertEqual(rows["DEP-04"]["status"], "fail")
-        self.assertEqual(rows["DEP-04"]["doclang"]["basis"], "n/a")
+        self.assertEqual(rows["DEP-04"]["arch4docs"]["basis"], "n/a")
         self.assertIn("web/howto.md", a["evidence_files"]["DEP-06"])
 
     def test_stale_decision_exposes_surviving_file_only_and_never_suppresses_a_review(self):
@@ -796,7 +796,7 @@ class Semantics(Documents):
                 result = await call("arch_check", scope="full", full_assessment=True)
                 self.assertEqual(result["architecture"]["documents"]["relations"][0]["status"], "confirmed")
                 self.assertEqual(result["standard"]["assessment"]["overview"]["rules"], 52)
-                prompt = await client.get_prompt("doclang", arguments={"instructions": "Keep legal terms."})
+                prompt = await client.get_prompt("arch4docs", arguments={"instructions": "Keep legal terms."})
                 self.assertIn("Keep legal terms.", prompt.messages[0].content.text)
                 plan = await call("arch_organize", path="draft.md")
                 self.assertEqual(plan["status"], "preview")

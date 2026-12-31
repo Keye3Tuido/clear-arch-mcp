@@ -8,7 +8,7 @@ import unittest
 import zipfile
 
 from cleararch.core import service
-from tests.test_doclang import Documents
+from tests.test_arch4docs import Documents
 
 
 REVISIONS = {
@@ -44,11 +44,11 @@ def position(line, body, offset):
     return line + body.count("\n", 0, offset), offset - body.rfind("\n", 0, offset) - 1
 
 
-@unittest.skipUnless(os.getenv("DOCLANG_CORPUS"), "set DOCLANG_CORPUS to the parent of the three Git repositories")
+@unittest.skipUnless(os.getenv("ARCH4DOCS_CORPUS"), "set ARCH4DOCS_CORPUS to the parent of the three Git repositories")
 class Corpus(Documents):
     def load_document(self, key):
         repo, path = key.split("/", 1)
-        folder = Path(os.environ["DOCLANG_CORPUS"]) / repo
+        folder = Path(os.environ["ARCH4DOCS_CORPUS"]) / repo
         data = subprocess.check_output(["git", "-C", str(folder), "show", f"{REVISIONS[repo]}:docs/{path}.md"])
         return self.write(key + ".md", data)
 
@@ -121,12 +121,12 @@ class Corpus(Documents):
         self.assertGreaterEqual(hits, minimum)
 
 
-@unittest.skipUnless(os.getenv("DOCLANG_HISTORY"), "requires the pinned revisions and their parents")
+@unittest.skipUnless(os.getenv("ARCH4DOCS_HISTORY"), "requires the pinned revisions and their parents")
 class HistoricalChanges(Documents):
     """Apply only upstream production edits to the parent. Never execute upstream code."""
 
     def replay(self, project, revision, witnesses, *, query=""):
-        repo = Path(os.environ["DOCLANG_HISTORY"]) / project
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / project
 
         def git(*args):
             return subprocess.check_output(["git", "-C", str(repo), *args])
@@ -228,7 +228,7 @@ class HistoricalChanges(Documents):
         lines[row[1] - 1] = lines[row[1] - 1].replace(
             row[2].encode(), b"https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/404")
         path.write_bytes(b"".join(lines))
-        expected = subprocess.check_output(["git", "-C", str(Path(os.environ["DOCLANG_HISTORY"]) / "httpx"),
+        expected = subprocess.check_output(["git", "-C", str(Path(os.environ["ARCH4DOCS_HISTORY"]) / "httpx"),
                                             "show", revision + ":" + row[0]])
         self.assertEqual(path.read_bytes(), expected)
         work = service.context(self.root)["architecture"]["documents"].get("maintenance", {})

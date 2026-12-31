@@ -14,7 +14,7 @@ def is_collection(root: Path) -> bool:
     """A standalone notebook needs no build file. Never inventory an arbitrary ancestor."""
     if root == Path.home() or root.parent == root:
         return False
-    plugin = ports.plugins().discover(root=root).get("doclang")
+    plugin = ports.plugins().discover(root=root).get("arch4docs")
     if not plugin:
         return False
     pending = [root]
@@ -61,7 +61,7 @@ def resolve(root, cfg, adapter, source, targets):
         elif d["status"] == "resolved":
             results[t] = ports.Resolution(file=d["target"])
         else:
-            results[t] = ports.Resolution(unverified="DocLang " + d["status"])
+            results[t] = ports.Resolution(unverified="Arch4Docs " + d["status"])
     return results
 
 
@@ -99,12 +99,12 @@ def wiki_affected(root, graph, selected, base, notes):
     """Expand only title-based callers whose former target may no longer be in the graph."""
     callers, aliases = documents.wiki_callers(graph.facts, selected)
     if aliases:
-        adapter = ports.plugins().discover(root=root).get("doclang")
+        adapter = ports.plugins().discover(root=root).get("arch4docs")
         paths = {p for p in selected if adapter and adapter.handles(p)}
         if paths:
             old = _previous_names(root, base, paths)
             if old is None:
-                notes.append("DocLang could not narrow the prior Wiki titles within the history budget. "
+                notes.append("Arch4Docs could not narrow the prior Wiki titles within the history budget. "
                              "Rechecked all callers that depend on name lookup.")
             for title, sources in aliases.items():
                 if old is None or title in old:

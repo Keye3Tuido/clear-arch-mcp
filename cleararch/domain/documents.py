@@ -220,7 +220,7 @@ def problem(fact: dict) -> Violation | None:
         paths = tuple(dict.fromkeys((fact["file"], *paths)))
     return Violation(
         "DOC-LINK", fact["file"], fact["line"], f"{status}:{name}",
-        f"DocLang {status} ({data['role']}): {name}",
+        f"Arch4Docs {status} ({data['role']}): {name}",
         ("Check whether the heading is literal notation or a Wiki reference. Preserve it until verified."
          if data.get("notation") and status == "ambiguous" else
          "Verify the intended destination in this checkout. Repair the reference or restore the resource."),

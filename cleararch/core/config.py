@@ -200,8 +200,11 @@ def parse(data: Any, root: Path) -> Config:
     m = data.get("metrics") or {}
     if not isinstance(m, dict):
         raise ConfigError("metrics must be a mapping")
+    languages = _str_list(data.get("languages"), "languages")
+    if "doclang" in languages:
+        languages = list(dict.fromkeys("arch4docs" if n == "doclang" else n for n in languages))
     cfg = Config(root=root, layers=layers, components=components,
-                 languages=_str_list(data.get("languages"), "languages"),
+                 languages=languages,
                  forbidden=forbidden, ignore=_str_list(data.get("ignore"), "ignore"))
     for key, typ in (("d_max", float), ("d_jump", float), ("volatility_days", int)):
         if key in m:

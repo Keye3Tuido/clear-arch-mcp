@@ -1,4 +1,4 @@
-"""DocLang facts carry spans and fingerprints. The original files remain the only text store."""
+"""Arch4Docs facts carry spans and fingerprints. The original files remain the only text store."""
 from __future__ import annotations
 
 import hashlib
@@ -213,7 +213,7 @@ def _facts(path, digest, content):
 
 def extract(request):
     root = Path(request["root"]).resolve()
-    cached = request.get("doclang_cache")
+    cached = request.get("arch4docs_cache")
     updates = {}
     for path in request["files"]:
         fragment = {"files": [path]}
@@ -222,7 +222,7 @@ def extract(request):
             src.relative_to(root)
             if src != root / path:
                 raise ValueError("linked source")
-            raw = request["doclang_preview"].encode() if "doclang_preview" in request else src.read_bytes()
+            raw = request["arch4docs_preview"].encode() if "arch4docs_preview" in request else src.read_bytes()
             digest = hashlib.sha256(raw).hexdigest()
             if cached is not None and cached.get(path) == [digest, len(raw)]:
                 continue
@@ -233,10 +233,10 @@ def extract(request):
             updates[path] = [digest, len(raw), fragment]
         except (OSError, RuntimeError, ValueError) as exc:
             fragment["notes"] = [{"file": path, "line": 0,
-                                  "message": f"DocLang could not verify document ({exc}); preserve original."}]
+                                  "message": f"Arch4Docs could not verify document ({exc}); preserve original."}]
             updates[path] = [None, 0, fragment]
     if cached is not None:
-        return {"doclang_cache_updates": updates}
+        return {"arch4docs_cache_updates": updates}
     return {"api": 1, **{k: [v for _, _, f in updates.values() for v in f.get(k, [])]
                          for k in ("files", "facts", "notes")}}
 

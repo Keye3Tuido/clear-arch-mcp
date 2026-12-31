@@ -1,6 +1,8 @@
-# DocLang 使用指南
+# Arch4Docs 使用指南
 
-DocLang 让 ClearArch 在同一张依赖图上检查知识文档与代码。你继续用编辑器管理 Markdown、纯文本和附件，当前 Agent 负责判断语义、核对权威来源和预览整理结果。
+语言标识和可选 MCP 提示名均为 `arch4docs`。升级时将评估结果读取路径改为 `rules[].arch4docs`。旧版 `languages: [doclang]` 仍可使用。关系日志保持原样，首次读取时重建索引。
+
+Arch4Docs 让 ClearArch 在同一张依赖图上检查知识文档与代码。你继续用编辑器管理 Markdown、纯文本和附件，当前 Agent 负责判断语义、核对权威来源和预览整理结果。
 
 适合按问题查阅的知识库、Wiki、接口说明和操作手册。判断一段内容能否独立维护，可以先问一句，读者只读这一段和它明确依赖的定义，能否得到正确结论？如果必须知道前文发生了什么，就保留原顺序。操作手册可以提取共用术语，操作步骤、警告、回退条件仍应连在一起。故事、访谈和逐时记录通常只需保留原稿和检查链接。
 
@@ -35,7 +37,7 @@ python -m cleararch mcp
 
 使用已接入 ClearArch 的 Agent 时，直接说明需求即可。Agent 默认核对适用版本、计量周期和例外，同时更新受影响的实现、规范、示例与测试，复查变更影响。历史版本、其他套餐及无关资料保持原样。若任务是修复偏离契约的实现，原契约仍然有效。只有证据无法解决且会改变结果的分歧才需要询问。
 
-`arch_context` 和 `arch_check` 提供证据，编辑由当前 Agent 在任务范围内执行。单独运行检查或在编辑器中保存文件不会触发后台改写。客户端可选的 `doclang` 提示用于补充特殊整理偏好。服务不自行调用模型。
+`arch_context` 和 `arch_check` 提供证据，编辑由当前 Agent 在任务范围内执行。单独运行检查或在编辑器中保存文件不会触发后台改写。客户端可选的 `arch4docs` 提示用于补充特殊整理偏好。服务不自行调用模型。
 
 独立知识库可以没有 Git 和构建文件。首次使用会创建 `arch.yml` 和 `.cleararch/`。先核对推断出的组件、公开入口及依赖方向，再用 `arch_layout` 登记能确认的分层。词典可以放在领域层，面向使用者的指南可依赖词典。目录名字只能提供线索。已有配置的 `languages`、`ignore` 和测试边界仍生效，检查 `coverage.skipped` 可发现未纳入的文件。
 
@@ -119,7 +121,7 @@ python -m cleararch mcp
 
 ### 从代码声明查找可能遗漏的说明
 
-假设 `api.py` 第 1 行是 `def fetch(timeout=30):`。向 `arch_context` 传入 `paths=["api.py"]` 和 `query=":1"`，DocLang 会从语言适配器提供的声明提取名称，在项目文档中查找用法。检查 `search.kind="possible_code_usage"` 和 `occurrences[].matches`。
+假设 `api.py` 第 1 行是 `def fetch(timeout=30):`。向 `arch_context` 传入 `paths=["api.py"]` 和 `query=":1"`，Arch4Docs 会从语言适配器提供的声明提取名称，在项目文档中查找用法。检查 `search.kind="possible_code_usage"` 和 `occurrences[].matches`。
 
 | 证据 | 例子 | 如何判断 |
 |---|---|---|
@@ -167,7 +169,7 @@ python -m cleararch mcp
 
 ### 识别句子的用途并判断数值限制
 
-DocLang 为一条可识别的命题记录 `role`。它描述句子表面的用途。
+Arch4Docs 为一条可识别的命题记录 `role`。它描述句子表面的用途。
 
 | 类型 | 句子例子 | 意义 |
 | --- | --- | --- |
@@ -207,7 +209,7 @@ DocLang 为一条可识别的命题记录 `role`。它描述句子表面的用�
 
 查询第 3 或第 4 行时，两条命题的 `actor_candidate` 都指向第 1 行的“企业用户”。`line` 是标题行号，`span` 是该行内从 0 开始、右端不含的字符区间，`text` 是对应原文。正文的 `fields` 和 `evidence` 只记录句中实际出现的内容。若正文写明“免费用户每天最多导出 10 份报表”，主体取正文中的“免费用户”。
 
-DocLang 只为可识别的中英文周期限额查找主体。支持“企业用户”“会员”“Members”等单一群体标题。“限额”“权限”“Quotas”等子标题沿用上级主体，其他未知标题会中断继承。示例和并列群体标题不提供主体。修改标题或移动段落后，下次查询会按新的章节路径重新查找。
+Arch4Docs 只为可识别的中英文周期限额查找主体。支持“企业用户”“会员”“Members”等单一群体标题。“限额”“权限”“Quotas”等子标题沿用上级主体，其他未知标题会中断继承。示例和并列群体标题不提供主体。修改标题或移动段落后，下次查询会按新的章节路径重新查找。
 
 同一段中，只有连续、主体一致的周期限额能共用标题。遇到其他主体、示例、疑问句或无法识别的句子后，本段后续省略主体的句子保留原文，停止推断主体。下一段重新按标题判断。
 
@@ -294,7 +296,7 @@ DocLang 只为可识别的中英文周期限额查找主体。支持“企业用
 
 例如 Python 的 `def send(timeout=10)` 和说明中的 `send.timeout defaults to 5` 会形成比较候选。只有名称和比较属性匹配、代码声明唯一、值能静态读取时，才自动配对。若另一模块也声明 `send.timeout`，即使其默认值取自函数调用，也需要先核实指向哪个声明。代码侧目前支持 Python 模块级公共函数、默认参数和大写常量中的数字及布尔字面量。其他语言可以通过源码链接、插件声明和 Agent 核对建立关系。
 
-同一参数出现在多份文档时，DocLang 按取值分组，为有待核对的论断提供代表性差异。比如 Windows 的额度为 5，Linux 为 7。判定这两条互相独立后，另一份 Linux 指南中的 5 仍需要核对。逐对判断只覆盖指定的两个位置和主题。候选清单不枚举所有组合。
+同一参数出现在多份文档时，Arch4Docs 按取值分组，为有待核对的论断提供代表性差异。比如 Windows 的额度为 5，Linux 为 7。判定这两条互相独立后，另一份 Linux 指南中的 5 仍需要核对。逐对判断只覆盖指定的两个位置和主题。候选清单不枚举所有组合。
 
 两处文档写出同一字段的不同取值时，`candidates` 可直接给出 `document_value`、`target_value` 和对应的 `value_line`、`target_value_line`。连续列出的简单参数若出现同名字段，可按行分别核对。登记关系仍使用各自单元的起始行和摘要。
 
@@ -386,7 +388,7 @@ DocLang 只为可识别的中英文周期限额查找主体。支持“企业用
 
 更新分组用 `replaces` 指定原记录的 `key`。分组依据不再适用时，可将仍有效的 `scope` 键放入 `retire_doc_relations` 并说明原因。撤回后有关取值恢复比较。
 
-团队使用不同版本时，先核对服务支持的关系类型。只支持六种关系的 DocLang 仍可读取普通依赖，会继续比较不同分组的取值，并把采用 `field_hash` 的判断列为待复核。请用支持 `scope` 和 `field` 的版本核实这些判断，避免在旧版误撤回。切换版本后可从同一份决定日志重建索引。
+团队使用不同版本时，先核对服务支持的关系类型。只支持六种关系的 Arch4Docs 仍可读取普通依赖，会继续比较不同分组的取值，并把采用 `field_hash` 的判断列为待复核。请用支持 `scope` 和 `field` 的版本核实这些判断，避免在旧版误撤回。切换版本后可从同一份决定日志重建索引。
 
 ## 局部整理
 
@@ -462,7 +464,7 @@ DocLang 只为可识别的中英文周期限额查找主体。支持“企业用
 
 ## 架构检查和成本
 
-`arch_check(scope="full", full_assessment=true)` 返回完整评估。含可解析文档的项目中，52 项规则各有 `doclang.basis` 和 `detail`。规则编号及其原始要求见[架构规则](architecture-rules.md)。
+`arch_check(scope="full", full_assessment=true)` 返回完整评估。含可解析文档的项目中，52 项规则各有 `arch4docs.basis` 和 `detail`。规则编号及其原始要求见[架构规则](architecture-rules.md)。
 
 | 依据 | 含义与实例 |
 |---|---|
@@ -491,13 +493,13 @@ DocLang 只为可识别的中英文周期限额查找主体。支持“企业用
 
 ### 回放代码改动对文档的影响
 
-将 `DOCLANG_HISTORY` 设置为包含 `httpx` 和 `mkdocs` 两个 Git 仓库的目录，确保存在 `tests/test_doclang_corpus.py` 中固定的十一个提交及其父提交。运行 `python -m unittest tests.test_doclang_corpus.HistoricalChanges`。
+将 `ARCH4DOCS_HISTORY` 设置为包含 `httpx` 和 `mkdocs` 两个 Git 仓库的目录，确保存在 `tests/test_arch4docs_corpus.py` 中固定的十一个提交及其父提交。运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges`。
 
 每次在临时目录恢复父版本的生产 Python 源码和 Markdown 文档，仅应用生产代码差异，再检查默认首页是否命中预选位置。输出分别列出遗漏坐标、优先项数和候选总数。导航规则案例接受所属章节作为复核入口，私密配置案例另测显式参数名检索。两者均保留首次精确定位的遗漏记录。HTTPX 错误网址案例还模拟一次经确认的单行替换，逐字节对照上游文档，再检查旧网址提示是否消失。其余案例仅验证定位和原件保全。
 
 ### 如何复测真实文档中的条件边界
 
-将 `DOCLANG_CORPUS` 设置为本地语料目录。目录下的 `httpx`、`mkdocs`、`es6tutorial` 分别对应 GitHub 的 `encode/httpx`、`mkdocs/mkdocs` 和 `ruanyf/es6tutorial`。在源码根目录运行 `python -m unittest tests.test_doclang_corpus`。测试从本地 Git 对象库读取测试文件中固定的提交，在临时目录解析原始 Markdown。未设置环境变量时跳过语料测试。
+将 `ARCH4DOCS_CORPUS` 设置为本地语料目录。目录下的 `httpx`、`mkdocs`、`es6tutorial` 分别对应 GitHub 的 `encode/httpx`、`mkdocs/mkdocs` 和 `ruanyf/es6tutorial`。在源码根目录运行 `python -m unittest tests.test_arch4docs_corpus`。测试从本地 Git 对象库读取测试文件中固定的提交，在临时目录解析原始 Markdown。未设置环境变量时跳过语料测试。
 
 语义判断回放使用两组真实段落。MkDocs 的发布说明和手册描述同一配置项，测试登记同步关系。ES6 教程中的切片和字符串填充都涉及省略第二个参数，测试登记互不相关。两组都检查登记时原文保持不变，并修改一端验证旧判断失效。
 
@@ -507,7 +509,7 @@ DocLang 只为可识别的中英文周期限额查找主体。支持“企业用
 
 ### 如何判断整理是否改善了知识库
 
-在源码根目录运行 `python -m tests.test_doclang_quality`。命令在临时目录执行六组固定样本和边界测试，标准输出每行一条 JSON 记录，退出码非零表示有验收条件未通过。运行普通 DocLang 回归时也会执行这些测试。
+在源码根目录运行 `python -m tests.test_arch4docs_quality`。命令在临时目录执行六组固定样本和边界测试，标准输出每行一条 JSON 记录，退出码非零表示有验收条件未通过。运行普通 Arch4Docs 回归时也会执行这些测试。
 
 先检查保全，再比较收益。测试把实际文件清单和每个文件的字节与预先写好的期望版本比较，排除工具自身的 `arch.yml` 和 `.cleararch/`。两次预览应相同且不写原件，执行后再次预览应无改动。负对照故意删去例外或否定、改数值、破坏链接、颠倒步骤、删除重复警告、删除或替换附件，检查验收程序能否识别损失。
 
@@ -535,10 +537,10 @@ Git 仓库可检查工作区变化、暂存快照或指定文件。没有 Git �
 从源码根目录运行以下离线基准和回归。
 
 ```sh
-python -m unittest discover -s tests -t . -p "test_doclang*.py"
-python -m tests.benchmark_doclang --sizes 100 1000 5000 --rounds 3
-python -m tests.benchmark_doclang --sizes 100 1000 1500 --sections 24 --rounds 3
-python -m tests.benchmark_doclang --sizes 100 --rounds 1 --cache-kib 16
+python -m unittest discover -s tests -t . -p "test_arch4docs*.py"
+python -m tests.benchmark_arch4docs --sizes 100 1000 5000 --rounds 3
+python -m tests.benchmark_arch4docs --sizes 100 1000 1500 --sections 24 --rounds 3
+python -m tests.benchmark_arch4docs --sizes 100 --rounds 1 --cache-kib 16
 ```
 
 基准中的指南共享一个定义。`--sections 24` 为每份指南增加 24 节、48 段正文和 4 个导航链接。基准使用与 MCP 相同的指定文件检查，包含依赖、环、指标和全项目评估。它验证冷启动与缓存命中结果一致、共享定义变动的影响数、附件移动和删除，以及清空缓存后结果一致。
@@ -560,7 +562,7 @@ python -m tests.benchmark_doclang --sizes 100 --rounds 1 --cache-kib 16
 
 ### 比较复核成本
 
-在源码根目录运行 `python -m tests.benchmark_doclang_review --services 2 4 12 64 --repeat 3`。每份模拟契约都明文授权一个服务独立配置超时，取值各不相同。两种策略都先读完契约索引，再按页取候选、批量登记结论，直到没有待比较项。脚本还验证重复请求不增加日志、原件字节不变、新文档仍需核对、同服务的冲突仍然可见。
+在源码根目录运行 `python -m tests.benchmark_arch4docs_review --services 2 4 12 64 --repeat 3`。每份模拟契约都明文授权一个服务独立配置超时，取值各不相同。两种策略都先读完契约索引，再按页取候选、批量登记结论，直到没有待比较项。脚本还验证重复请求不增加日志、原件字节不变、新文档仍需核对、同服务的冲突仍然可见。
 
 下表每格依次列出逐对判断和按范围判断的结果。本机三轮中位耗时包含调用 MCP 使用的查询与登记逻辑，不含传输、模型推理或人工阅读。
 

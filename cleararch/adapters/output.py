@@ -91,7 +91,7 @@ def _architecture(data: dict) -> list[str]:
         coverage = item["coverage"]
         if docs := item.get("documents"):
             n = docs["totals"]
-            lines.append(prefix + f"DocLang: {n.get('file', 0)} documents, {n.get('definition', 0)} definitions, "
+            lines.append(prefix + f"Arch4Docs: {n.get('file', 0)} documents, {n.get('definition', 0)} definitions, "
                          f"{n.get('link', 0)} references, {n.get('candidate', 0)} comparison candidates.")
             if work := docs.get("maintenance"):
                 lines.append(f"Related document evidence ({work['total']}). Verify scope before editing. "
@@ -198,7 +198,7 @@ def _architecture(data: dict) -> list[str]:
                 lines.append(f"{row['file']}:{row['line']} {row['status']} {row['role']} "
                              f"{row['target']}:{row['target_line']} ({row['subject']})")
             if impact := docs.get("impact"):
-                lines.append(f"DocLang impact: {impact['dependencies']} dependent files, "
+                lines.append(f"Arch4Docs impact: {impact['dependencies']} dependent files, "
                              f"{impact['edges']} distinct references or review leads.")
             if local := docs.get("unit_impact"):
                 lines.append(f"Selected unit: {local['local_units']} other local units, "
@@ -213,7 +213,7 @@ def _architecture(data: dict) -> list[str]:
                         lines.append(f"  {_loc(row)} {row['role']} {row['target']} ({place}, "
                                      f"review step {row['depth']})")
             if docs.get("next_offset"):
-                lines.append(f"More DocLang results: repeat arch_context with doc_offset={docs['next_offset']}.")
+                lines.append(f"More Arch4Docs results: repeat arch_context with doc_offset={docs['next_offset']}.")
         if coverage.get("adapter_question"):
             lines.append(prefix + coverage["adapter_question"])
         if coverage["excluded_total"]:

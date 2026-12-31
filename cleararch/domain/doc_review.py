@@ -163,7 +163,7 @@ def apply(ctx, rows):
         for n, row in enumerate(rows):
             if row["id"] == "BND-05" and leads["BND-05"]:
                 row, basis = _review(ctx, row, leads["BND-05"], False)
-                rows[n] = {**row, "doclang": basis}
+                rows[n] = {**row, "arch4docs": basis}
         return
     public = any(c.public for c in ctx.cfg.components)
     edges = [d for d in ctx.i.graph.deps if d.src in ctx.docs or d.dst in ctx.docs]
@@ -207,5 +207,5 @@ def apply(ctx, rows):
                 rule["counts"] = dependencies
             else:
                 rule["counts"] = observed
-        row["doclang"] = rule
+        row["arch4docs"] = rule
         rows[n] = row

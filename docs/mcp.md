@@ -51,25 +51,25 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 
 ### 3.1 `arch_context`
 
-项目含文档时，`architecture.documents` 提供定义、提及、已解析引用、待核对候选及反向影响。用 `paths` 选择文件或目录。`query` 可以是普通词句，或用 `:42` 定位包含第 42 行的单元。返回的 `units[].hash` 和指定代码路径的 `code[].hash` 可用于记录语义关系。用法见 [DocLang 指南](doclang.md)。
+项目含文档时，`architecture.documents` 提供定义、提及、已解析引用、待核对候选及反向影响。用 `paths` 选择文件或目录。`query` 可以是普通词句，或用 `:42` 定位包含第 42 行的单元。返回的 `units[].hash` 和指定代码路径的 `code[].hash` 可用于记录语义关系。用法见 [Arch4Docs 指南](arch4docs.md)。
 
 查询单份文档的具体行时，`unit_impact` 追踪相关单元和使用方，`impact` 保留整文件范围。将 `architecture.documents.next_offset` 作为 `doc_offset` 传回相同查询，可逐页获取文档结果。
 
-若该段包含可识别的限额、默认值、条件句或情态句，`architecture.documents.proposition_review` 提供原文字段、未解析范围和同主题候选。对照结果单独使用 `proposition_review.next_offset` 翻页。字段差异需要结合原文核实，见[按原句核对约束](doclang.md#按原句核对约束)。
+若该段包含可识别的限额、默认值、条件句或情态句，`architecture.documents.proposition_review` 提供原文字段、未解析范围和同主题候选。对照结果单独使用 `proposition_review.next_offset` 翻页。字段差异需要结合原文核实，见[按原句核对约束](arch4docs.md#按原句核对约束)。
 
-`proposition_review.items[].constraint` 比较同一适用范围内的数值约束。`relation` 从选中句指向对照句，`other_preserves_source` 反向检查对照句是否蕴含原数值限制。未知时该字段为 `null`，`reason` 给出原因。见[判断修改会放宽还是收紧数值约束](doclang.md#判断修改会放宽还是收紧数值约束)。
+`proposition_review.items[].constraint` 比较同一适用范围内的数值约束。`relation` 从选中句指向对照句，`other_preserves_source` 反向检查对照句是否蕴含原数值限制。未知时该字段为 `null`，`reason` 给出原因。见[判断修改会放宽还是收紧数值约束](arch4docs.md#判断修改会放宽还是收紧数值约束)。
 
-`selected[].role` 和 `items[].other.role` 标记事实、约束、承诺、默认值、示例或未判断用途。跨用途比较返回未知并列出类型差异。此类型不决定来源权威。见[识别句子的用途并判断数值限制](doclang.md#识别句子的用途并判断数值限制)。
+`selected[].role` 和 `items[].other.role` 标记事实、约束、承诺、默认值、示例或未判断用途。跨用途比较返回未知并列出类型差异。此类型不决定来源权威。见[识别句子的用途并判断数值限制](arch4docs.md#识别句子的用途并判断数值限制)。
 
 变更使依赖证据过期或明确的使用链接失效时，查看 `impact.review` 和 `unit_impact.review`。`additional` 给出有效依赖之外还需复核的文件数，`examples` 按离失效环节的步数展示路径。先核实失效位置，再沿路径检查下游。
 
 日常开发沿用普通查询和变更检查。针对当前路径的直接约束、待复核关系和标识符线索见 `architecture.documents.maintenance`，跨文件影响见 `impact`。`possible_use` 只用于定位原文，不能据此自动改写。Agent 默认一并维护已核实受影响的内容，遵守项目规则和用户限定范围。
 
-仅在规划整个知识库时传 `doc_plan=true`，省略 `query` 和 `doc_terms`。`architecture.documents.plan` 给出入口可达性、问题数量和按优先级排列的原文位置。用 `paths` 缩小范围，`doc_offset` 翻页。见[知识库规划](doclang.md#从整个知识库开始)。
+仅在规划整个知识库时传 `doc_plan=true`，省略 `query` 和 `doc_terms`。`architecture.documents.plan` 给出入口可达性、问题数量和按优先级排列的原文位置。用 `paths` 缩小范围，`doc_offset` 翻页。见[知识库规划](arch4docs.md#从整个知识库开始)。
 
-选中代码声明行时，例如 `paths=["api.py"]`、`query=":1"`，可通过 `architecture.documents.occurrences` 查看[可能遗漏的说明](doclang.md#从代码声明查找可能遗漏的说明)。同名声明数量和证据类型帮助判断是否值得追踪。
+选中代码声明行时，例如 `paths=["api.py"]`、`query=":1"`，可通过 `architecture.documents.occurrences` 查看[可能遗漏的说明](arch4docs.md#从代码声明查找可能遗漏的说明)。同名声明数量和证据类型帮助判断是否值得追踪。
 
-同一概念有多种表述时，可省略 `query` 并传 `doc_terms=[["免费用户","免费账号"],["导出","下载"]]`。每组至少一个词须出现在同一单元。用反引号精确查找行内标识符，例如 ``doc_terms=[["阻断","`blocking`"],["修复"]]``。匹配结果只供复核，使用范围、行号和分页方式见 [分组检索](doclang.md#查找同一问题的不同说法)。
+同一概念有多种表述时，可省略 `query` 并传 `doc_terms=[["免费用户","免费账号"],["导出","下载"]]`。每组至少一个词须出现在同一单元。用反引号精确查找行内标识符，例如 ``doc_terms=[["阻断","`blocking`"],["修复"]]``。匹配结果只供复核，使用范围、行号和分页方式见 [分组检索](arch4docs.md#查找同一问题的不同说法)。
 
 输入：
 
@@ -102,7 +102,7 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 - `file_cycles` 是源码文件的强连通分组，`cycle_edges` 给出组内引用位置。分组按文件名排列，列表顺序不代表调用顺序。插件推断的头文件路径保留 `inferred_include` 标记。
 - `component_edges` 每个方向给出一条引用证据，`component_cycles` 包含跨层的环。两者使用组件边界，不根据层级过滤。若全部跨组件依赖都落在同一层，`single_layer` 列出该层。此时层级顺序无法限制这些依赖，工具不会据此猜测哪个组件应当属于内层。
 - `coverage.recognized` 统计本次范围内插件能识别的文件，包括知识文档。对照 `files_checked` 和 `coverage.skipped` 查看覆盖缺口。跳过的源码会产生 `COVERAGE` 告警。`coverage.included` 记录从自动排除项中纳入检查的改动，`coverage.unowned` 列出没有所属组件的生产源码，触发 STR-04。没有插件支持的语言不在分母中。
-- 项目含文档时，完整评估中每项 `standard.assessment.rules[].doclang` 都说明该规则的适用依据。`DOC-LINK` 单独报告缺失、失效或歧义的目标。被引用文件、锚点或附件变化时，也会报告未修改文档中的相关问题。
+- 项目含文档时，完整评估中每项 `standard.assessment.rules[].arch4docs` 都说明该规则的适用依据。`DOC-LINK` 单独报告缺失、失效或歧义的目标。被引用文件、锚点或附件变化时，也会报告未修改文档中的相关问题。
 - `coverage.unsupported` 按语言提供项目文件数量、例子和本次范围内的路径。非空时，按 `coverage.adapter_question` 向用户询问是否制作适配器，同一任务合并询问。不等待回复，不影响开发和已有检查。用户未回复即不制作。只有未支持的源码时，MCP 正常返回，`passed` 和预检的 `allowed` 为 `null`，表示未检查。CLI 对此提示返回 0。
 - `coverage.complete` 标记本次范围是否存在已知缺口。`boundaries` 列出端点被排除、缺少组件或不在提取结果中的实际引用。`diagnostics` 保留插件诊断。静态依赖图无法证明运行时动态调用完整。
 - `policy.blocking_total` 和 `policy.debt` 分别为项目严格规则的阻断数和其中的基线条数。上下文只预览规则，不执行全部历史评估。检查时另看 `standard.meets_standard` 和 `standard.findings`。新增事实提示不改变 `passed` 和基线。
@@ -145,7 +145,7 @@ CMP-02 和 DEC-03 同时报告共同变更次数和当前生产依赖路径。�
 
 MET-05 结合窗口内变更和本次改动判断，无法读取历史时明确标记不确定性，`stable_exempt` 可豁免。DEC-03 对至少 3 次提交并且落入痛苦区、有至少 3 个其他组件的非工具类生产文件依赖或存在跨组件频繁共同变更的组件提示重构，优先列出痛苦区，再按提交数乘以依赖文件数排序。每个候选列出提交次数和调用文件数，有跨组件共同变更时还列出最频繁的一对文件。数字是工程启发式阈值。评估在调用检查时触发。
 
-内置 Python 和 DocLang 提取器共享进程内缓存，最多 8192 个文件、16 MiB 编码载荷。每次核对内容，文档引用会在当前项目清单上重新解析。决策索引保存在用户缓存目录的 `cleararch/decisions` 中，按日志重建。完整历史保留在项目中，查询时核对归档元数据。
+内置 Python 和 Arch4Docs 提取器共享进程内缓存，最多 8192 个文件、16 MiB 编码载荷。每次核对内容，文档引用会在当前项目清单上重新解析。决策索引保存在用户缓存目录的 `cleararch/decisions` 中，按日志重建。完整历史保留在项目中，查询时核对归档元数据。
 
 MCP 日常检查（`changed` 和 `files`）默认不改写 ADR。要保持此前的每次刷新行为，请传 `refresh_adr: true`。全量检查和 `full_assessment: true` 默认刷新，`refresh_adr: false` 可关闭。暂存区快照不写 ADR。CLI 保留原有刷新行为。
 
@@ -196,7 +196,7 @@ C/C++ 优先按项目根目录或 `build/` 中的 `compile_commands.json` 解析
 
 文档判断在一项决定中附 `doc_relations` 或 `retire_doc_relations`，合计最多 64 条，必须填写 `reason`。这类决定只覆盖指定关系。该规则下的其他证据仍需复核。历史风险凭据必须单独提交。
 
-文档端点默认用单元的 `hash` 校验整节。确认其他数值字段独立后，可在该端点传 `context="field"` 并把单元的 `field_hash` 用作 `hash`。需要反复比较同一参数时，`kind="scope"` 可将单项取值关联到一个分组标题，`partition` 指明互斥分组的依据。仅在契约明确时使用。详见 [DocLang 判断范围](doclang.md#多份契约反复出现同名参数)。
+文档端点默认用单元的 `hash` 校验整节。确认其他数值字段独立后，可在该端点传 `context="field"` 并把单元的 `field_hash` 用作 `hash`。需要反复比较同一参数时，`kind="scope"` 可将单项取值关联到一个分组标题，`partition` 指明互斥分组的依据。仅在契约明确时使用。详见 [Arch4Docs 判断范围](arch4docs.md#多份契约反复出现同名参数)。
 
 **历史风险需要单独复核。** CMP-02 和 DEC-03 超过阈值时，先逐项向用户报告。严格检查通过且分析完整、没有实际违规时，规则可能附带 `review_token`。逐对核对变更原因、依赖方向和共享协议，验证修复后，才可在 `decisions` 的对应条目中原样传回该值，并填写结论和 `reason` 中的验证依据。存在未解决风险时保留告警。普通备注、缺少验证依据或旧的凭据均不能关闭告警。
 
@@ -212,11 +212,11 @@ C/C++ 优先按项目根目录或 `build/` 中的 `compile_commands.json` 解析
 
 ### 3.9 `arch_organize`
 
-传 `project_root` 和相对路径 `path` 取得预览。默认动作包括相邻段落去重和术语加链。可用 `start_line`、`end_line` 限定行，或用 `output_dir` 指定全新导出目录。核对原文、`changes` 与 `resources` 后，在授权范围内用相同参数附上 `apply_token` 执行。令牌失效时重新预览。具体动作、章节顺序和保护边界见 [DocLang](doclang.md)。
+传 `project_root` 和相对路径 `path` 取得预览。默认动作包括相邻段落去重和术语加链。可用 `start_line`、`end_line` 限定行，或用 `output_dir` 指定全新导出目录。核对原文、`changes` 与 `resources` 后，在授权范围内用相同参数附上 `apply_token` 执行。令牌失效时重新预览。具体动作、章节顺序和保护边界见 [Arch4Docs](arch4docs.md)。
 
 文档或附件迁移后，单独使用 `actions=["repair"]`。`moves` 指定核实过的新旧路径映射，只处理本页内能定位且原目标已缺失的链接。
 
-跨文档去重时，先核实权威和适用范围。用 `actions=["centralize"]`、`start_line` 和 `canonical` 把一处普通副本替换为指向现有权威章节的引用。详见[集中维护](doclang.md#让重复规则只在一处维护)。
+跨文档去重时，先核实权威和适用范围。用 `actions=["centralize"]`、`start_line` 和 `canonical` 把一处普通副本替换为指向现有权威章节的引用。详见[集中维护](arch4docs.md#让重复规则只在一处维护)。
 
 ## 4. 资源与提示
 
@@ -225,7 +225,7 @@ C/C++ 优先按项目根目录或 `build/` 中的 `compile_commands.json` 解析
 | `cleararch://rules` | 规则文档全文 |
 | `cleararch://rules/{id}` | 单条规则，内容同 `arch_rule` |
 
-`doclang` 提示让当前 Agent 先核实信息范围和阅读顺序，再判断关系、预览和复检。可选的 `instructions` 用于补充本次整理约束。客户端不支持提示时，可直接向 Agent 描述任务并调用相同工具。
+`arch4docs` 提示让当前 Agent 先核实信息范围和阅读顺序，再判断关系、预览和复检。可选的 `instructions` 用于补充本次整理约束。客户端不支持提示时，可直接向 Agent 描述任务并调用相同工具。
 
 提示 `arch_self_review`：给出交付前自查的五个问题，并附上 `arch_check` 返回的相关规则。不支持 prompts 的客户端从 `arch_check` 的 `self_review` 字段拿到同样内容。
 

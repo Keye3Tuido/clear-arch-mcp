@@ -21,7 +21,7 @@ DECISIONS = Path(".cleararch") / "decisions.jsonl"
 
 
 def document_reviews(rules):
-    return {r["id"]: r["doclang"]["signature"] for r in rules if r.get("doclang", {}).get("signature")}
+    return {r["id"]: r["arch4docs"]["signature"] for r in rules if r.get("arch4docs", {}).get("signature")}
 
 
 def _decision_summary(root: Path, journal_root: Path, evidence: dict, *, write: bool = True,
@@ -67,7 +67,7 @@ def append_decisions(root: Path, entries: list[dict]) -> bool:
     path = root / DECISIONS
     head = history.journal_head(path)
     previous = history.decision_index(path, head, write=False)
-    current = previous.get("@doclang", {})
+    current = previous.get("@arch4docs", {})
     if entries and all(e.get("doc_relations") and not e.get("retire_doc_relations") for e in entries):
         # A retry on another day must not refresh the date of the original judgement.
         if all({**current.get(r["key"], {}), "date": r["date"]} == r

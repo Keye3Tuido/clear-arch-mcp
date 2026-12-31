@@ -37,9 +37,9 @@ def sources(root: Path) -> list[str]:
 
 def document_context(root: Path, cfg: Config) -> bool:
     """A selected asset, code declaration or heading can change an untouched document."""
-    if cfg.languages and "doclang" not in cfg.languages:
+    if cfg.languages and "arch4docs" not in cfg.languages:
         return False
-    adapter = ports.plugins().discover(root=_project(root)).get("doclang")
+    adapter = ports.plugins().discover(root=_project(root)).get("arch4docs")
     return bool(adapter and any(adapter.handles(f) and not cfg.is_ignored(f) for f in ports.inventory(root)))
 
 
@@ -66,12 +66,12 @@ def resolve(root: Path, cfg: Config, source: str, targets: list[str]) -> tuple[d
     if owner is None:
         return {}, []
     try:
-        if owner.name == "doclang":
+        if owner.name == "arch4docs":
             return documents.resolve(root, cfg, owner, source, targets), []
         return host.resolve(owner, root, source, targets), []
     except ports.PluginError as exc:
-        if owner.name == "doclang":
-            return {t: ports.Resolution(unverified="DocLang could not verify the destination")
+        if owner.name == "arch4docs":
+            return {t: ports.Resolution(unverified="Arch4Docs could not verify the destination")
                     for t in targets}, [str(exc)]
         return {}, [f"plugin {owner.name} could not resolve targets ({exc}); "
                     "they were judged as paths or library names"]
@@ -127,7 +127,7 @@ def _assemble(root: Path, cfg: Config, files: list[str] | None, policy: dict | N
     inventory = ports.inventory(root) if files is None else None
     is_document = None
     for plugin, assigned in _assign(host, root, cfg, files, inventory=inventory):
-        if plugin.name == "doclang":
+        if plugin.name == "arch4docs":
             is_document = plugin.handles
         if not assigned and policy is None:
             continue
@@ -144,7 +144,7 @@ def _assemble(root: Path, cfg: Config, files: list[str] | None, policy: dict | N
 
 def build(root: Path, cfg: Config, files: list[str] | None) -> tuple[Graph, list[Violation]]:
     graph, extra = _assemble(root, cfg, files, settings(cfg))
-    if files is None and (not cfg.languages or "doclang" in cfg.languages):
+    if files is None and (not cfg.languages or "arch4docs" in cfg.languages):
         # Even the last document's deletion must leave a reviewable record at a
         # surviving code endpoint. In staged checks use only the staged journal.
         doc_relations.restore(root, graph)

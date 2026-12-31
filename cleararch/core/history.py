@@ -54,7 +54,7 @@ def load(root: Path, version: str) -> dict[str, float | None]:
 # Publish the head last so a failed batch never becomes partially visible.
 PAGE_BYTES = 64 * 1024
 _DECISION_INDEX_CACHE: dict[Path, tuple[str, str, dict]] = {}
-_INDEX_FORMAT = 8  # Earlier readers rebuild a valid but incomplete index without scopes.
+_INDEX_FORMAT = 9  # Rebuild the renamed relation bucket from the unchanged journal.
 
 
 def _line(record: dict) -> bytes:
@@ -228,11 +228,11 @@ def add_evidence(index: dict, entries, *, appending: bool = False) -> None:
         files = entry.get("files")
         for key in entry.get("retire_doc_relations", []):
             if appending:
-                index.get("@doclang", {}).pop(key, None)
+                index.get("@arch4docs", {}).pop(key, None)
             else:
                 retired.add(key)
         for relation in relation_records(entry):
-            relations = index.setdefault("@doclang", {})
+            relations = index.setdefault("@arch4docs", {})
             if appending or (relation["key"] not in relations and relation["key"] not in retired):
                 relations[relation["key"]] = relation
         # Rebuild reads newest first. Appends arrive in chronological order.
@@ -267,7 +267,7 @@ def decision_index(path: Path, head: bytes, *, write: bool) -> dict:
                 isinstance(rows, dict) and all(isinstance(files, dict) for files in rows.values())
                 for rows in index.values()
             ):
-                for relation in index.get("@doclang", {}).values():
+                for relation in index.get("@arch4docs", {}).values():
                     validate_relation(relation)
                 _remember_index(cache, key, pages, index)
                 return index

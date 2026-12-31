@@ -13,9 +13,9 @@ ClearArch 帮助 Agent 维护代码和知识文档的依赖关系。它检查分
 
 ### 维护知识文档
 
-本分支提供 [DocLang](docs/doclang.md)。修改需求、实现或知识库时，当前 Agent 默认核对相关文档约束，并一并维护受影响的说明与示例。直接编辑 Markdown、纯文本和附件即可。只有明确的依赖和经核实的语义关系参与依赖检查。
+本分支提供 [Arch4Docs](docs/arch4docs.md)。修改需求、实现或知识库时，当前 Agent 默认核对相关文档约束，并一并维护受影响的说明与示例。直接编辑 Markdown、纯文本和附件即可。只有明确的依赖和经核实的语义关系参与依赖检查。
 
-试用 DocLang 时请从本分支源码启动 `python -m cleararch mcp`。以下发布包的安装说明适用于已发布版本。
+试用 Arch4Docs 时请从本分支源码启动 `python -m cleararch mcp`。以下发布包的安装说明适用于已发布版本。
 
 ## 安装
 
@@ -107,7 +107,7 @@ CI 中可用 `cleararch check --require-standard`，不达标即失败。
 | `arch_request_exception` | 申请文件 | 提交例外申请，人工批准后生效 |
 | `arch_organize` | 配置，执行时写文档 | 预览局部整理，核对后更新原件或导出副本 |
 
-服务提供规则资源 `cleararch://rules`、`cleararch://rules/{编号}` 和提示 `arch_self_review`、`doclang`。操作项目时传入绝对路径 `project_root`。本地服务使用进程缓存，版本检查可用 `CLEARARCH_NO_UPDATE=1` 关闭。详见 [MCP 服务](docs/mcp.md)。
+服务提供规则资源 `cleararch://rules`、`cleararch://rules/{编号}` 和提示 `arch_self_review`、`arch4docs`。操作项目时传入绝对路径 `project_root`。本地服务使用进程缓存，版本检查可用 `CLEARARCH_NO_UPDATE=1` 关闭。详见 [MCP 服务](docs/mcp.md)。
 
 ## 规则
 
@@ -128,7 +128,7 @@ CI 中可用 `cleararch check --require-standard`，不达标即失败。
 
 ## 文档
 
-- [DocLang 使用指南](docs/doclang.md) 涵盖知识文档的整理、依赖分析、变更复核与成本验证。
+- [Arch4Docs 使用指南](docs/arch4docs.md) 涵盖知识文档的整理、依赖分析、变更复核与成本验证。
 - [docs/how-it-works.md](docs/how-it-works.md) 介绍项目发现、检查范围和规则评估依据。
 - [docs/workflow.md](docs/workflow.md)：AI 编码时的检查流程、pre-commit、CI 和接入步骤
 - [docs/mcp.md](docs/mcp.md)：MCP 服务设计

@@ -149,7 +149,7 @@ def _plan(root, name, actions, start, end, destination, token, order, moves, can
     inventory = set(ports.inventory(root))
     if moves and any(target not in inventory for target in moves.values()):
         raise ValueError("a replacement target is missing from the project inventory")
-    adapter = ports.plugins().discover(root=root)["doclang"]
+    adapter = ports.plugins().discover(root=root)["arch4docs"]
     if moves and any(adapter.handles(target) and target not in digests for target in moves.values()):
         raise ValueError("a replacement document could not be verified")
     if changes:

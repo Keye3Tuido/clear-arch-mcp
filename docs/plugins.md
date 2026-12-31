@@ -46,7 +46,7 @@ cleararch/
 ├── infra/                     # frameworks：git、插件子进程、文件列表，实现 ports
 ├── integrations/              # frameworks：MCP 服务、安装、更新、客户端配置、git hook
 ├── plugins/
-│   └── languages/             # c、cpp、python、java、javascript、typescript、swift、doclang
+│   └── languages/             # c、cpp、python、java、javascript、typescript、swift、arch4docs
 ├── wiring.py、commands.py     # main：把 infra 接到 ports，把外层命令挂到 CLI
 └── __init__.py
 ```
@@ -81,7 +81,7 @@ requires:                       # 用户自行安装，插件只调用不打包
   - { tool: clang, min: "15" }
 ```
 
-可选的 `exclude` 是文件模式列表。带 `/` 的模式匹配项目相对路径，其他模式只匹配文件名。例如 DocLang 用它排除自动生成的评估报告、CMake 和依赖清单。
+可选的 `exclude` 是文件模式列表。带 `/` 的模式匹配项目相对路径，其他模式只匹配文件名。例如 Arch4Docs 用它排除自动生成的评估报告、CMake 和依赖清单。
 
 ## 3. 插件协议
 
@@ -157,15 +157,15 @@ extract 还可以输出两个可选字段：
 | `typescript` | `import`/`export from`/`require`/`import()`；`tsconfig.json` 的 `baseUrl` 和 `paths`；`.js` 说明符匹配同名 `.ts` | `interface`、`abstract class` | CLS-02 `instanceof`（告警） |
 | `javascript` | 同上，读 `jsconfig.json` | 无显式接口，A 值仅供参考 | CLS-02 `instanceof`（告警） |
 | `swift` | 模块导入，隐式跨文件类型引用需复核 | 依据插件返回的类型声明 | 见 Swift 插件 |
-| `doclang` | 文档单元、显式依赖、嵌入及经当前 Agent 确认的语义关系 | 缺少可测类型，A、D 不适用 | 合并后解析目标，报告 DOC-LINK |
+| `arch4docs` | 文档单元、显式依赖、嵌入及经当前 Agent 确认的语义关系 | 缺少可测类型，A、D 不适用 | 合并后解析目标，报告 DOC-LINK |
 
 ### 文档和代码如何关联
 
-DocLang 提取 `doc.file`、`doc.unit`、`doc.definition`、`doc.mention`、`doc.anchor` 和 `doc.link`。每条事实带项目相对路径和起始行。单元保存范围、类型、章节和摘要，正文仍在原文件中。
+Arch4Docs 提取 `doc.file`、`doc.unit`、`doc.definition`、`doc.mention`、`doc.anchor` 和 `doc.link`。每条事实带项目相对路径和起始行。单元保存范围、类型、章节和摘要，正文仍在原文件中。
 
 代码插件可输出 `declaration` 事实。`detail.name` 是可见名称，比较参数时可附 `aspect`（`default` 或 `definition`）和字符串形式的 `value`。Python 插件只读取公共模块函数的默认参数和大写常量中的数字、布尔字面量，不执行表达式。类型仍从 `symbols` 读取，参数不纳入类型指标。
 
-核心在图合并后绑定目标，生成 `doc.candidate` 和已记录的 `doc.relation`。候选项只提供核对位置。语义判断的输入、失效条件与整理方法见 [DocLang 指南](doclang.md)。
+核心在图合并后绑定目标，生成 `doc.candidate` 和已记录的 `doc.relation`。候选项只提供核对位置。语义判断的输入、失效条件与整理方法见 [Arch4Docs 指南](arch4docs.md)。
 
 ### 路径与插件选择
 

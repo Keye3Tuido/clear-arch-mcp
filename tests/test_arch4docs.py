@@ -1,4 +1,4 @@
-"""DocLang is exercised across the subprocess protocol and the normal project checks."""
+"""Arch4Docs is exercised across the subprocess protocol and the normal project checks."""
 import os
 import tempfile
 import unittest
@@ -37,6 +37,15 @@ class Documents(unittest.TestCase):
 
 
 class Adapter(Documents):
+    def test_legacy_language_selection_does_not_duplicate_documents(self):
+        self.write("guide.md", "# Guide\n")
+        for languages in ("doclang", "doclang, arch4docs", "arch4docs"):
+            self.write("arch.yml", f"version: 1\nlayers: [docs]\nlanguages: [{languages}]\n")
+            cfg = service._load(self.root)
+            self.assertEqual(cfg.languages, ["arch4docs"])
+            graph, _ = service.build_graph(self.root, cfg, None)
+            self.assertEqual([r["file"] for r in graph.facts if r["kind"] == "doc.file"], ["guide.md"])
+
     def test_link_visibility_in_containers_titles_and_html_attributes(self):
         asset = "![Plot](panel.png)"
         visible = [
@@ -188,7 +197,7 @@ class Adapter(Documents):
                 rows = {r["id"]: r for r in result["standard"]["assessment"]["rules"]}
                 for rule in ("DEP-08", "STR-02", "TST-01"):
                     self.assertEqual(rows[rule]["status"], "fail")
-                    self.assertEqual(rows[rule]["doclang"]["basis"], "shared")
+                    self.assertEqual(rows[rule]["arch4docs"]["basis"], "shared")
 
     def test_plain_preflight_checks_the_same_inventory_alone_or_with_anchors(self):
         self.write("domain/guide.md", "# Start\n")
@@ -457,14 +466,14 @@ example: [sample](schema.md)
         self.write("a.md", "# Guide\n[rule](b.md#x)\n")
         self.write("b.md", "# X\n")
         service.prepare(self.root)
-        plugin = plugins.discover()["doclang"]
+        plugin = plugins.discover()["arch4docs"]
         updates = []
         run = plugins._run
 
         def capture(*args):
             result = run(*args)
-            if "doclang_cache_updates" in result:
-                updates.append(sorted(result["doclang_cache_updates"]))
+            if "arch4docs_cache_updates" in result:
+                updates.append(sorted(result["arch4docs_cache_updates"]))
             return result
 
         with patch.object(plugins, "_FRAGMENTS", plugins._FragmentCache()), patch.object(plugins, "_run", capture):
@@ -483,7 +492,7 @@ example: [sample](schema.md)
     def test_cache_limit_and_direct_protocol(self):
         self.write("a.md", "A")
         self.write("b.md", "B")
-        plugin = plugins.discover()["doclang"]
+        plugin = plugins.discover()["arch4docs"]
         direct = plugins._run(plugin.extract, {"api": 1, "root": str(self.root), "files": ["a.md"]}, 30)
         self.assertEqual(direct["files"], ["a.md"])
         cache = plugins._FragmentCache()
@@ -508,7 +517,7 @@ example: [sample](schema.md)
 
         def capture(cmd, request, timeout):
             data = run(cmd, request, timeout)
-            parsed.extend(data.get("doclang_cache_updates", {}))
+            parsed.extend(data.get("arch4docs_cache_updates", {}))
             return data
 
         service.prepare(self.root)
@@ -537,13 +546,13 @@ example: [sample](schema.md)
                 self.assertEqual(self.graph(), (changed, issues))
 
     def test_invalid_facts_and_unverified_documents_cannot_enter_the_validated_cache(self):
-        plugin = plugins.discover()["doclang"]
+        plugin = plugins.discover()["arch4docs"]
         self.write("a.md", b"\xff")
         cache = plugins._FragmentCache()
         with patch.object(plugins, "_FRAGMENTS", cache):
             bad = {"files": ["a.md"], "facts": [{"file": "../out.md", "kind": "doc.file"}]}
             for fragment in (bad, bad["facts"]):
-                data = {"doclang_cache_updates": {"a.md": ["abc", 1, fragment]}}
+                data = {"arch4docs_cache_updates": {"a.md": ["abc", 1, fragment]}}
                 with patch.object(plugins, "_run", return_value=data), self.assertRaises(plugins.PluginError):
                     plugins.extract(plugin, self.root, ["a.md"])
                 self.assertFalse(cache._entries)
@@ -599,7 +608,7 @@ example: [sample](schema.md)
             result = self.check(include=include)
             self.assertIn(("DEP-01", "domain/rule.md"), [(w["rule"], w["file"]) for w in result["warnings"]])
             rule = next(r for r in result["standard"]["assessment"]["rules"] if r["id"] == "DEP-01")
-            self.assertEqual(rule["doclang"]["counts"], {"edges": 1, "cross_component": 1})
+            self.assertEqual(rule["arch4docs"]["counts"], {"edges": 1, "cross_component": 1})
 
     def test_preserving_metadata_does_not_fool_a_hot_cache(self):
         file = self.write("notes.txt", "Timeout: 5s\n")

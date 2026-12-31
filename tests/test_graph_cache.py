@@ -24,7 +24,7 @@ class PythonGraphCacheTests(unittest.TestCase):
                 plugins._cache_namespace(plugin, str(root.resolve())), files))
 
     def test_invalid_document_batch_does_not_cache_partial_results(self):
-        plugin = plugins.load_plugin(plugins.BUNDLED / "doclang")
+        plugin = plugins.load_plugin(plugins.BUNDLED / "arch4docs")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             files = ["a.md", "b.md"]
@@ -32,7 +32,7 @@ class PythonGraphCacheTests(unittest.TestCase):
             foreign = {"file": "a.md", "kind": "doc.file", "detail": {}}
             for bad in (None, valid, ["digest", True, {"files": ["b.md"]}],
                         ["digest", 1, {"files": ["b.md"], "facts": [foreign]}]):
-                response = {"doclang_cache_updates": {"a.md": valid, "b.md": bad}}
+                response = {"arch4docs_cache_updates": {"a.md": valid, "b.md": bad}}
                 with self.subTest(bad=bad), patch.object(plugins, "_run", return_value=response):
                     with self.assertRaises(plugins.PluginError):
                         plugins.extract(plugin, root, files)

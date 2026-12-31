@@ -8,8 +8,8 @@ from unittest.mock import patch
 from cleararch.adapters import reports
 from cleararch.core import service
 from cleararch.infra import storage
-from tests.test_doclang import Documents
-from tests.test_doclang_semantics import decision, unit
+from tests.test_arch4docs import Documents
+from tests.test_arch4docs_semantics import decision, unit
 from tests.test_core import git
 
 

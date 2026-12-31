@@ -58,7 +58,7 @@ def measure(root: Path, size: int, budget: int, *, sections: int = 0):
     def capture(*args):
         nonlocal parse_count
         response = run(*args)
-        parse_count += len(response.get("doclang_cache_updates", {}))
+        parse_count += len(response.get("arch4docs_cache_updates", {}))
         return response
 
     rows = []

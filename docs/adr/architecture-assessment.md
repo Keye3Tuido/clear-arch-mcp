@@ -22,7 +22,7 @@ Full project. 52 rules assessed: info 20, n/a 3, pass 17, review 7, warn 5.
 | DEP-10 | auto | pass | no framework base classes or annotations inside |
 | DEP-11 | semantic | review | 0 type or platform switches found in inner layers |
 | CMP-01 | semantic | review | 20 files with many types or methods in scope |
-| CMP-02 | measure | warn | 83 of 107 frequently co-changing file pairs cross component boundaries (4 direct, 13 indirect, 66... |
+| CMP-02 | measure | warn | 87 of 111 frequently co-changing file pairs cross component boundaries (4 direct, 14 indirect, 69... |
 | CMP-03 | measure | info | no interface has 8 or more methods |
 | CMP-04 | measure | info | release metadata: CHANGELOG.md, pyproject.toml |
 | CMP-05 | measure | info | 13 components; changes often span components: consider grouping by change (CCP) |
@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 20, n/a 3, pass 17, review 7, warn 5.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | info | compared with v1.0.0: 0 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 1 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 2 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | info | no module-level or static mutable state in inner layers |
@@ -67,7 +67,7 @@ Full project. 52 rules assessed: info 20, n/a 3, pass 17, review 7, warn 5.
 
 - **DEP-03** `{"inner_abstractions":24,"inner_abstractions_implemented_outside":0,"outward_dependencies":0}`
 - **DEP-06** `{"cross_component_dependencies_from_inner_layers":25,"on_concrete_only":0}`
-- **CMP-02** `{"co_changing_pairs":107,"cross_pairs_with_direct_dependency":4,"cross_pairs_with_indirect_dependency":13,"cross_pairs_without_path":66,"pairs_across_components":83,"pairs_within_components":24,"window_days":90}`
+- **CMP-02** `{"co_changing_pairs":111,"cross_pairs_with_direct_dependency":4,"cross_pairs_with_indirect_dependency":14,"cross_pairs_without_path":69,"pairs_across_components":87,"pairs_within_components":24,"window_days":90}`
 - **CMP-03** `{"interfaces":26,"max_methods":6,"wide_interfaces":0}`
 - **CMP-04** `{"change_log":true,"found":["CHANGELOG.md","pyproject.toml"],"version_file":true}`
 - **CMP-05** See full assessment for detailed metrics.
@@ -93,11 +93,11 @@ Full project. 52 rules assessed: info 20, n/a 3, pass 17, review 7, warn 5.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-01** [evidence matches] (2026-12-31, agent): 在现有导航查询中扩展组内备选项的匹配方式。 Reason: navigation.py 已负责 doc_terms 编译、按句段搜索和返回行号。显式名称复用现有解析偏移与同一分页、扫描限制。另加插件会重复解析并分裂同一查...
-- **CMP-06** [evidence matches] (2026-12-31, agent): 保留发布副本和每个 MCP 工具各自的输入标签。 Reason: 8 处规则与 7 处来源文字在 docs 和包内保持一致供离线分发，已有一致性测试。docs/mcp.md 第 62、74、100 行的输入标签各自说明不同工具的参数。新...
-- **CMP-01** [evidence matches] (2026-12-31, agent): 保留按调用者划分的职责。 Reason: 配置及图、端口服务于项目架构分析，领域模型和判定服务于规则维护者，MCP 面向 Agent，更新入口负责分发。测试按对应行为组织。此次仅 MCP 描述面向调用方，检索...
+- **CLS-01** [evidence matches] (2026-12-31, agent): 使用现有查询入口和适配器声明。 Reason: documents.describe 持有当前图快照，将它提供给 navigation 以使用已有声明。navigation 统一执行限定扫描、标记过滤、分页和定位。再次由语言插件查询会重复生成声...
+- **CMP-06** [evidence matches] (2026-12-31, agent): 保留规则、资料来源随包副本和示例输入标签。 Reason: docs 中 8 处规则和 7 处来源有离线发布副本，测试验证一致。mcp.md 第 64、76、102 行的输入标签分别引导独立工具。名称线索保留原文和同名歧义，...
+- **CMP-01** [evidence matches] (2026-12-31, agent): 各处仍由对应职责驱动。 Reason: 配置、图与端口服务于架构分析，领域对象和评估服务于规则作者，MCP 和更新分别面向 Agent 与分发维护者，测试对应各用例。导航负责选择检索证据，展示层只打印名...
+- **DEP-07** [evidence matches] (2026-12-31, agent): 实体留在核心与领域内部，MCP 接收普通检索数据。 Reason: 复核 baseline 的 split/prune/relevant、checks 的图和问题处理、documents.link、extraction 的 recheck/build、ports.checks 及 risk_review.apply。这些实体在检查或评...
 - **CLS-03** [evidence matches] (2026-12-31, agent): 保留插件协议名 checks 和 extract。 Reason: README 第 127 行和 docs/plugins.md 第 98、128、198、200 行说明多个语言插件共用的命令。五处均指协议，不指向单一实现。
-- **DEP-07** [evidence matches] (2026-12-31, agent): 检查结果仍在用例层转成普通数据供外层读取。 Reason: baseline 的 split、prune、relevant 和 checks 的 build_graph、inspect_layout、scoped 只在内部传递 Violation。ports.checks 与 extraction 的 recheck、build 及 documents.link 是...
 - **TST-02** [historical] (2026-12-31, agent): 用例直接驱动，协议进程与文件写入隔离测试。 Reason: 使用临时目录验证链接、顺序、原子替换失败、导出和语义变更。
 - **BND-02** [historical] (2026-12-31, agent): 查询结果来自同一份项目图，文本适配器只格式化。 Reason: 核实 reports.context 与 output 的证据和结构化结果。
 - **DEP-11** [historical] (2026-12-31, agent): 插件分派经既有目录和清单，链接问题与文档语义集中处理。 Reason: 增量范围和严格复核都需要文档反向引用，后续分别复核两种范围。

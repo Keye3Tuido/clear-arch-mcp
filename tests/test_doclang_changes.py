@@ -462,6 +462,76 @@ class Quantities(Knowledge):
         self.assertEqual([r["target"] for r in self.comparisons()], ["api.py", "api.py"])
 
 
+class DeclarationSearch(Knowledge):
+    def test_document_only_field_lookup_keeps_captions_and_code_examples_out(self):
+        self.write("spec.md", "fetch.timeout defaults to 30 s.\n\nPAGE_SIZE: 20\n")
+        self.write("usage.md", "Read `fetch.timeout`.\n\nSet `PAGE_SIZE`.\n\n"
+                   "[`PAGE_SIZE`](spec.md)\n\n`page_size`\n\n~~~\n`fetch.timeout`\n~~~\n")
+        for n, target in ((1, 1), (3, 3)):
+            view = self.view("spec.md", query=f":{n}")
+            self.assertEqual([(o["file"], o["line"]) for o in view["occurrences"]], [("usage.md", target)])
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_selected_public_signature_discovers_scoped_uses_without_keywords(self):
+        self.write("api.py", "def fetch(timeout=3): pass\n")
+        self.write("other.py", "def fetch(): pass\n")
+        self.write("guide.md", "请检查\nfetch.timeout 参数。\n\nCall `fetch` with `fetch.timeout`.\n")
+        self.write("elsewhere.md", "fetch data.\n\n`timeout`\n\n`Fetch`\n\nother.fetch.timeout\n\n"
+                   "fetch.timeout_ms\n\nfetch.timeout.more\n\n[fetch.timeout](other.md)\n\n"
+                   "<!-- fetch.timeout -->\n\n~~~\nfetch.timeout\n~~~\n")
+        self.write("secrets/key.md", "fetch.timeout\n")
+        v, summary = reports.context(self.root, ["api.py"], query=":1")
+        self.assertIn("Possible document uses", summary)
+        docs = v["architecture"]["documents"]
+        self.assertEqual(docs["search"]["kind"], "possible_code_usage")
+        self.assertEqual(docs["search"]["declarations"], {"fetch": 2, "fetch.timeout": 1})
+        self.assertTrue(docs["search"]["limited"])
+        self.assertEqual([(o["file"], o["match_line"]) for o in docs["occurrences"]],
+                         [("guide.md", 2), ("guide.md", 4)])
+        self.assertEqual([m["kind"] for m in docs["occurrences"][0]["matches"]], ["prose"])
+        self.assertEqual([m["declarations"] for m in docs["occurrences"][1]["matches"]], [2, 1])
+        self.assertEqual(docs["impact"]["dependencies"], 0)
+        self.assertFalse(self.graph()[0].deps)
+        self.assertNotIn("search", self.view("api.py", "other.py", query=":1"))
+        self.assertNotIn("search", self.view("api.py", query=":2"))
+
+    def test_parameter_on_another_line_needs_its_owner_in_the_same_unit(self):
+        self.write("api.py", "def fetch(\n    timeout=3,\n): pass\n")
+        self.write("manual.md", "`timeout` for `send`.\n\n`fetch`\n\n`timeout`\n\n"
+                   "For `fetch` set\n`timeout` in seconds.\n\nSet `fetch.timeout` to 10.\n")
+        data = self.view("api.py", query=":2")
+        self.assertEqual(data["search"]["declarations"], {"fetch.timeout": 1})
+        self.assertEqual([(o["match_line"], o["matches"][0]["kind"]) for o in data["occurrences"]],
+                         [(8, "co_mention"), (10, "inline_code")])
+
+    def test_confirmed_use_reopens_on_change_and_pages_do_not_repeat(self):
+        self.write("api.py", "PAGE_SIZE = 25\n")
+        self.write("guide.md", "\n\n".join(f"PAGE_SIZE controls page {n}." for n in range(13)))
+        first = self.view("api.py", query=":1")
+        self.assertEqual(first["next_offset"], 12)
+        last = self.view("api.py", query=":1", offset=12)
+        self.assertEqual([o["line"] for o in last["occurrences"]], [25])
+        dst = {"file": "api.py", "line": 1, "hash": first["code"][0]["hash"]}
+        service.record_decisions(self.root, [decision(unit(self.view("guide.md"), "guide.md", 1), dst)])
+        now = self.view("api.py", query=":1")
+        self.assertEqual([o["line"] for o in now["occurrences"]], list(range(3, 26, 2)))
+        self.assertFalse(now["search"]["more"])
+        self.write("api.py", "PAGE_SIZE = 50\n")
+        changed = self.view("api.py", query=":1")
+        self.assertEqual(changed["occurrences"][0]["line"], 1)
+        self.assertEqual(changed["relations"][0]["status"], "stale")
+
+    def test_many_names_are_bounded_and_hidden_sources_do_not_trigger_discovery(self):
+        self.write("api.py", "def save(" + ", ".join(f"opt{i}=0" for i in range(10)) + "): pass\n")
+        self.write("settings.py", "SECRET_KEY = 123\n")
+        self.write("guide.md", "save.opt0 and save.opt9.\n\nSECRET_KEY\n")
+        data = self.view("api.py", query=":1")
+        self.assertTrue(data["search"]["truncated"])
+        self.assertTrue(data["search"]["limited"])
+        self.assertEqual(len(data["search"]["declarations"]), 8)
+        self.assertNotIn("search", self.view("settings.py", query=":1"))
+
+
 class GroupedSearch(Knowledge):
     terms = [["免费用户", "免费账号"], ["导出", "下载"], ["每天", "一天"]]
 

@@ -83,6 +83,13 @@ def _architecture(data: dict) -> list[str]:
                     lookup = docs["search"]
                     lines.append(f"Possible uses of {lookup['term']} ({lookup['definitions']} definitions). "
                                  "Read the matched units to verify scope and meaning.")
+                elif docs.get("search", {}).get("kind") == "possible_code_usage":
+                    search = docs["search"]
+                    names = ", ".join(f"{term} ({count})" for term, count in search["declarations"].items())
+                    lines.append(f"Possible document uses, with declaration counts: {names}. "
+                                 "Check scope before recording a dependency.")
+                    if search["truncated"]:
+                        lines.append("Only eight names searched. Check remaining declarations separately.")
                 elif docs.get("search", {}).get("kind") == "grouped_terms":
                     search = docs["search"]
                     lines.append(f"Matching all {search['groups']} phrase groups within each unit. "

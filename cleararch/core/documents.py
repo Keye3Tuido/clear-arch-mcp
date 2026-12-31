@@ -162,7 +162,7 @@ def describe(root, graph, selected, lookup=None):
     if paths:
         prefixes = tuple(p.rstrip("/") + "/" for p in paths)
         focus.update(p for p in graph.files if p.startswith(prefixes) or "." in paths)
-    matches = (navigation.document_matches(root, facts, focus, query, offset=offset, groups=groups)
+    matches = (navigation.document_matches(root, facts, focus, query, offset=offset, groups=groups, graph=graph)
                if query or groups else {})
     points = {(r["file"], r["line"]) for r in matches["occurrences"]} if groups else None
     result = knowledge.describe(facts, focus, query, context=lookup is not None, deps=graph.deps, offset=offset,

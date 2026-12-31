@@ -195,6 +195,9 @@ class Semantics(Documents):
         self.write("web/notes.md", "# Policy\n\nRead `RateLimit` and `BillingRule`.\n\n"
                    "Uses: [contract](../core/rate.h#L1)\n")
         view = self.view("core/rate.h", "core/BillingRule.java", "web/notes.md")
+        for path, term in [("core/rate.h", "RateLimit"), ("core/BillingRule.java", "BillingRule")]:
+            hits = self.view(path, query=":1")["occurrences"]
+            self.assertEqual([(h["file"], h["matches"][0]["term"]) for h in hits], [("web/notes.md", term)])
         self.assertEqual([(m["target"], m["status"]) for m in view["mentions"]],
                          [("core/rate.h", "candidate"), ("core/BillingRule.java", "candidate")])
         self.assertEqual([(d.src, d.dst) for d in self.graph()[0].deps], [("web/notes.md", "core/rate.h")])
@@ -833,5 +836,10 @@ class Semantics(Documents):
                 docs = (await call("arch_context", doc_terms=fields))["architecture"]["documents"]
                 self.assertEqual([r["file"] for r in docs["occurrences"]], ["cli.md"])
                 self.assertEqual(docs["occurrences"][0]["matches"][0]["kind"], "inline_code")
+                self.write("jobs.py", "def job(limit=8): pass\n")
+                args = {"paths": ["jobs.py"], "query": ":1"}
+                docs = (await call("arch_context", **args))["architecture"]["documents"]
+                self.assertEqual(docs["search"]["kind"], "possible_code_usage")
+                self.assertEqual(docs["occurrences"][0]["matches"][0]["term"], "job.limit")
                 self.assertEqual(docs["totals"]["relation"], 3)
         asyncio.run(exercise())

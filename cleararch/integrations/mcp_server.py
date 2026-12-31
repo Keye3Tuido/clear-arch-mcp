@@ -294,6 +294,7 @@ def build() -> MCPServer:
     @srv.tool(annotations=MAINTAIN, description=(
         "Start here. Pass query with symbols or command names for definition, caller, test and doc locations. "
         "Optional paths for layer rules and DocLang units. Use paths plus query=':line' for an exact location. "
+        "Select one code declaration line to find possible document uses without supplying keywords. "
         "Read the source before using doc_relations. Candidates do not establish authority."))
     def arch_context(project_root: ProjectRoot,
                      paths: Annotated[list[str], Field(description="Files or directories, relative to project_root.")] = [],
@@ -442,6 +443,8 @@ def build() -> MCPServer:
             "units, conditions, instructions, links, attachments and unknown syntax. Keep sequences intact. "
             "Use doc_terms to look for alternate phrasings in the same unit. Verify every match in context. "
             "For a known field, include its exact backtick form alongside prose alternatives. "
+            "Select changed declaration lines with paths and query=':line'. Review possible_code_usage, "
+            "including ambiguous names and search limits, before proposing dependencies. "
             "Compare claims per fact and version. A code default, a specification and an example may differ "
             "deliberately. Use arch_record_decision with doc_relations for verified relationships. "
             "A dependency can violate its contract. Record uses and conflict under separate subjects, "

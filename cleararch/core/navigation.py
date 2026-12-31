@@ -221,18 +221,82 @@ def _definition_lookup(facts, focus, query):
     return term, _literal(term), definitions
 
 
-def document_matches(root: Path, facts: list[dict], focus: set[str], query: str, *, offset=0, groups=()) -> dict:
+def _declarations(graph):
+    for symbol in graph.symbols:
+        yield symbol.file, symbol.line, symbol.name
+    for fact in graph.facts:
+        if fact["kind"] == "declaration" and isinstance(fact["detail"], dict):
+            yield fact["file"], fact["line"], fact["detail"].get("name")
+
+
+def _code_lookup(graph, focus, query):
+    """Use only names supplied by language adapters at the requested location."""
+    if graph is None or len(focus) != 1 or not (m := re.fullmatch(r":([1-9]\d{0,8})", query.strip())):
+        return None
+    location = next(iter(focus)), int(m[1])
+    if not _candidate(Path(location[0])):
+        return None
+    names = {}
+    truncated = False
+    for path, line, term in _declarations(graph):
+        if ((path, line) != location or not isinstance(term, str) or not 2 <= len(term) <= 94
+                or not all(part.isidentifier() for part in term.split("."))):
+            continue
+        if len(names) == 8 and term not in names:
+            truncated = True
+            break
+        names[term] = set()
+    if not names:
+        return None
+    for path, line, term in _declarations(graph):
+        if isinstance(term, str) and term in names:
+            names[term].add((path, line))
+    # Ordinary verbs like "read" need code markup. Never expand a parameter to its bare suffix.
+    distinctive = [re.escape(t) for t in names if "." in t or "_" in t or any(c.isupper() for c in t)]
+    pattern = (re.compile(r"(?<![a-zA-Z0-9_.])(?:" + "|".join(distinctive) + r")(?![a-zA-Z0-9_]|\.\w)")
+               if distinctive else None)
+    return {t: len(places) for t, places in names.items()}, pattern, truncated
+
+
+def _code_hits(lookup, text, source, identifiers, start):
+    counts, pattern, _ = lookup
+    found = {term: ("inline_code", start + source.count("\n", 0, identifiers[term]))
+             for term in counts if term in identifiers}
+    # A manual can name the interface and its field separately. Keep this weaker
+    # witness distinguishable from a literal qualified name.
+    for term in counts:
+        owner, dot, field = term.rpartition(".")
+        if dot and owner in identifiers and field in identifiers and term not in found:
+            found[term] = ("co_mention", start + source.count("\n", 0, identifiers[field]))
+    if pattern:
+        for match in pattern.finditer(text):
+            if match[0] not in found or found[match[0]][0] == "co_mention":
+                found[match[0]] = ("prose", start + text.count("\n", 0, match.start()))
+    return [{"term": term, "kind": kind, "line": line, "declarations": counts[term]}
+            for term, (kind, line) in found.items()]
+
+
+def document_matches(root: Path, facts: list[dict], focus: set[str], query: str, *, offset=0, groups=(), graph=None) -> dict:
     """Look for unmarked text on demand. No prose index, implicit dependency or generated snippet."""
     terms = [s.casefold() for s in query.split()[:8] if 0 < len(s) <= 128]
     lookup = _definition_lookup(facts, focus, query)
-    inline = any(isinstance(t, str) for group in groups for t in group)
-    if not groups and (not terms or (not lookup and re.fullmatch(r":\d{1,9}", query.strip()))):
+    code = None if lookup else _code_lookup(graph, focus, query)
+    field = lookup and ("." in lookup[0] or "_" in lookup[0]) and all(
+        part.isidentifier() for part in lookup[0].split("."))
+    inline = code or field or any(isinstance(t, str) for group in groups for t in group)
+    if not groups and not lookup and not code and (not terms or re.fullmatch(r":\d{1,9}", query.strip())):
         return {}
+    reviewed = set()
     files_by_name, units = {}, defaultdict(list)
     for f in facts:
         name = f["file"]
-        if not lookup and focus and name not in focus:
+        if not lookup and not code and focus and name not in focus:
             continue
+        if code and len(code[0]) == 1 and not code[2] and f["kind"] == "doc.relation":
+            d = f["detail"]
+            if (d["target"] in focus and d["target_line"] == int(query.strip()[1:])
+                    and d["role"] == "uses" and d["status"] == "confirmed"):
+                reviewed.add((name, f["line"]))
         if f["kind"] == "doc.file":
             files_by_name[name] = f["detail"]["hash"]
         elif f["kind"] == "doc.unit":
@@ -256,7 +320,9 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
         for line, u in units[name]:
             if u["type"] in {"metadata", "comment", "literal", "opaque", "mixed", "destination"}:
                 continue
-            if groups or lookup:
+            if (name, line) in reviewed:
+                continue
+            if groups or lookup or code:
                 spans = u.get("prose_spans", ())
                 if spans is None:
                     skipped_units += 1
@@ -264,8 +330,9 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
                 source = "\n".join(lines[line - 1:u["end"]])
                 identifiers = {} if inline else None
                 text = _prose(source, spans, captions=bool(groups), identifiers=identifiers)
-            if groups:
-                evidence = _group_hits(text, line, groups, source, identifiers)
+            if groups or code:
+                evidence = (_code_hits(code, text, source, identifiers, line) if code
+                            else _group_hits(text, line, groups, source, identifiers))
                 if not evidence:
                     continue
                 hit = min(row["line"] for row in evidence) - 1
@@ -273,6 +340,10 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
                 _, pattern, definitions = lookup
                 hit = next((i for i, value in enumerate(text.split("\n"), line - 1)
                             if (name, i + 1) not in definitions and pattern.search(value)), None)
+                if hit is None and field and lookup[0] in identifiers:
+                    at = line + source.count("\n", 0, identifiers[lookup[0]])
+                    if (name, at) not in definitions:
+                        hit = at - 1
             else:
                 hit = next((i for i in range(line - 1, u["end"])
                             if any(t in lines[i].casefold() for t in terms)), None)
@@ -285,13 +356,16 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
                     break
                 matches.append({"file": name, "line": line, "end": u["end"], "hash": u["hash"],
                                 "match_line": hit + 1, "type": u["type"]})
-                if groups:
+                if groups or code:
                     matches[-1]["matches"] = evidence
     search = {"scanned": scanned, "skipped": skipped, "limited": bool(skipped or skipped_units or more), "more": more}
     if skipped_units:
         search["skipped_units"] = skipped_units
     if lookup:
         search.update(term=lookup[0], definitions=len(lookup[2]), kind="possible_usage")
+    elif code:
+        search.update(kind="possible_code_usage", declarations=code[0], truncated=code[2])
+        search["limited"] |= code[2]
     elif groups:
         search.update(kind="grouped_terms", groups=len(groups))
     return {"occurrences": matches, "search": search}

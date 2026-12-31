@@ -174,7 +174,7 @@ class AssessmentTest(unittest.TestCase):
         self.assertEqual(entries[1:], [large, *reversed(legacy), old])
         self.assertTrue(all(p.stat().st_size <= history.PAGE_BYTES for p in log.parent.rglob("*.jsonl")))
         self.assertNotIn("CLS-01", service.check(root)["self_review"])
-        adr = (root / "docs/adr/architecture-assessment.md").read_text()
+        adr = (root / "docs/adr/architecture-assessment.md").read_text(encoding="utf-8")
         self.assertIn("最新", adr)
         self.assertNotIn("old 199", adr)
         self.assertLessEqual(len(adr.encode()), assessment.ADR_BYTES)

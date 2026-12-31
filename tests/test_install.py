@@ -27,7 +27,7 @@ def bundle(version: str, extra: dict | None = None) -> bytes:
         z.writestr("cleararch/VERSION", version + "\n")
         for p in (REPO / "cleararch").rglob("*.py"):
             if "__pycache__" not in p.parts:
-                text = p.read_text()
+                text = p.read_text(encoding="utf-8")
                 if p.name == "version.py" and p.parent.name == "domain":
                     text = text.replace(cleararch.__version__, version)
                 z.writestr(f"cleararch/{p.relative_to(REPO).as_posix()}", text)
@@ -179,7 +179,7 @@ def wheel(version: str) -> bytes:
     with zipfile.ZipFile(buf, "w") as z:
         for p in (REPO / "cleararch").rglob("*.py"):
             if "__pycache__" not in p.parts:
-                text = p.read_text()
+                text = p.read_text(encoding="utf-8")
                 if p.name == "version.py" and p.parent.name == "domain":
                     text = text.replace(cleararch.__version__, version)
                 z.writestr(p.relative_to(REPO).as_posix(), text)

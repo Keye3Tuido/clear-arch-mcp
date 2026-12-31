@@ -167,6 +167,8 @@ python -m unittest discover -s tests -t .
 
 ### Arch4Docs 的测试语料
 
+[独立发行说明片段复测](docs/arch4docs.md#独立发行说明片段复测) 使用 pipx [8107f75](https://github.com/pypa/pipx/commit/8107f7531cb01a41ed78090df7d0ef7d4320084d) 及父版本（[MIT](https://github.com/pypa/pipx/blob/8107f7531cb01a41ed78090df7d0ef7d4320084d/LICENSE)）。测试从本地 Git 读取配置、贡献指南、源码、测试及片段，核对安装和升级两种操作的测试位置。只解析文件，不运行或分发上游程序及资料。将 `ARCH4DOCS_HISTORY` 指向包含 `pipx` 的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_pipx_release_fragments_locate_both_commands_and_contributor_guide`。
+
 [新函数的返回值与例外条件](docs/arch4docs.md#新函数的返回值与例外条件) 用 p-map [a05fd50](https://github.com/sindresorhus/p-map/commit/a05fd50f318e68712769a8042fa26fda1e300a92) 和父版本（[MIT](https://github.com/sindresorhus/p-map/blob/a05fd50f318e68712769a8042fa26fda1e300a92/license)）验证新增函数、仅补部分说明和完整修订。测试只从本地 Git 读取声明和手册，不执行或分发上游文件。将 `ARCH4DOCS_HISTORY` 指向包含 `p-map` 的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_p_map_export_contract_keeps_result_and_stop_rules_visible`。
 
 [声明列表与导出函数复测](docs/arch4docs.md#声明列表与导出函数复测) 选用 p-map 的三个提交及其父版本，分别核对同一属性的多处变更 [cada71d](https://github.com/sindresorhus/p-map/commit/cada71d3fd121d84be7d1d387e476dd50d82ff39)、并发策略列表 [d9cd930](https://github.com/sindresorhus/p-map/commit/d9cd930fe93c2b2d39314fe7b73cf3a89460b51c) 和迭代器释放说明 [1051ec7](https://github.com/sindresorhus/p-map/commit/1051ec70aa1b0f5e7cafe15c85311729386370c6)。三版均采用 [MIT 许可](https://github.com/sindresorhus/p-map/blob/1051ec70aa1b0f5e7cafe15c85311729386370c6/license)。测试只从本地 Git 读取 `index.d.ts` 和 `readme.md`，不执行上游代码，也不随项目分发这两个文件。将 `ARCH4DOCS_HISTORY` 指向包含 `p-map` 仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_p_map_property_prose_tracks_lists_functions_and_multiple_edits`。

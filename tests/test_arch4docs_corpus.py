@@ -954,6 +954,33 @@ class HistoricalChanges(Documents):
                 self.write("readme.md", read(rev, "readme.md"))
                 self.assertFalse(hits())
 
+    def test_pipx_release_fragments_locate_both_commands_and_contributor_guide(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "pipx"
+        if not repo.is_dir() or sys.version_info < (3, 11):
+            self.skipTest("requires pipx and standard TOML support")
+        rev = "8107f7531cb01a41ed78090df7d0ef7d4320084d"
+        tests = {"tests/test_install.py": 1332, "tests/test_upgrade.py": 50}
+        fragment = "changelog.d/2153.bugfix.md"
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        self.write("README.md", "# API\n")
+        for path in ("pyproject.toml", "docs/contributing.rst", "src/pipx/venv.py", *tests):
+            self.write(path, read(rev + "^", path))
+        self.commit()
+        for path in ("src/pipx/venv.py", *tests):
+            self.write(path, read(rev, path))
+        info = service.context(self.root)["architecture"]["documents"]["release_fragments"]
+        self.assertEqual(info["directory"], "changelog.d")
+        self.assertEqual(info["guide"], {"file": "docs/contributing.rst", "line": 23})
+        self.assertIn("bugfix", info["types"])
+        self.assertEqual({t["file"]: t["line"] for t in info["tests"]}, tests)
+        self.assertNotIn("changed_paths", info)
+        self.write(fragment, read(rev, fragment))
+        updated = service.context(self.root)["architecture"]["documents"]["release_fragments"]
+        self.assertEqual(updated, {**info, "changed_paths": [fragment]})
+
     def test_hatch_release_notes_follow_imported_test_command(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "hatch"
         if not repo.is_dir():

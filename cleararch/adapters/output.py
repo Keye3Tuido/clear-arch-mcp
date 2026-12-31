@@ -146,6 +146,21 @@ def _architecture(data: dict) -> list[str]:
                     if note.get("revision_line"):
                         state = f" (section edited at line {note['revision_line']}, verify scope)"
                     lines.append(f"{note['file']}:{note['line']}-{note['end']}{state}")
+            if any(k.startswith("fragment_") for k in docs.get("discovery_limits", ())):
+                lines.append("Partial release fragment discovery. Check repository conventions and changed tests.")
+            if fragments := docs.get("release_fragments"):
+                lines.append(f"Optional release fragments for user-visible changes: {fragments['directory']}/ "
+                             f"({fragments['config']}, tool.towncrier). Check affected commands, triggers and "
+                             "platform differences. Skip internal-only edits.")
+                if fragments["types"]:
+                    lines.append("Configured types: " + ", ".join(fragments["types"]))
+                if guide := fragments.get("guide"):
+                    lines.append(f"Check naming and format at {guide['file']}:{guide['line']}.")
+                if fragments.get("changed_paths"):
+                    lines.append("Review fragment changes: " + ", ".join(fragments["changed_paths"]))
+                for field, label in (("conditions", "Check conditions"), ("tests", "Check changed cases")):
+                    if field in fragments:
+                        lines.append(label + ": " + ", ".join(f"{r['file']}:{r['line']}" for r in fragments[field]))
             if site := docs.get("site_navigation"):
                 lines.append(f"Site navigation: {site['file']}:{site['line']}-{site['end']}. "
                              "Check where related guides and reference pages belong.")

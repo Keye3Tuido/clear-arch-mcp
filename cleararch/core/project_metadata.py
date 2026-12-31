@@ -18,6 +18,130 @@ _NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}")
 _FLOOR = re.compile(r">=\s*(\d{1,2}\.\d{1,3})")
 
 
+def release_fragments(root, sources, dirty, public, limits):
+    """Only report explicit project conventions. The rendered log is not a naming template."""
+    packages = {p.removeprefix("src/").partition("/")[0] for p in sources
+                if p.endswith(".py") and "/" in p.removeprefix("src/")}
+    if not packages:
+        return
+    raw = ports.storage().source(root, Path(_FILE), 65536)
+    if b"towncrier" not in raw:
+        return
+    if not tomllib:
+        limits.add("fragment_config_unverified")
+        return
+    try:
+        tool = tomllib.loads(raw.decode("utf-8-sig")).get("tool")
+    except (ValueError, RecursionError):
+        limits.add("fragment_config_unverified")
+        return
+    cfg = tool.get("towncrier") if isinstance(tool, dict) else None
+    if not isinstance(cfg, dict) or not isinstance(cfg.get("package"), str) or cfg["package"] not in packages:
+        return
+    folder, types = cfg.get("directory"), cfg.get("type", [])
+    if (not isinstance(folder, str) or len(folder) > 120 or not all(_NAME.fullmatch(k) for k in folder.split("/"))
+            or not public(folder) or not isinstance(types, list) or "section" in cfg):
+        return
+    keys = [entry.get("directory") for entry in types if isinstance(entry, dict)]
+    if (len(keys) != len(types) or len(keys) > 16 or not all(isinstance(k, str) and _NAME.fullmatch(k) for k in keys)
+            or len(set(keys)) != len(keys)):
+        limits.add("fragment_config_unverified")
+        return
+    result = {"config": _FILE, "directory": folder, "package": cfg["package"], "types": keys}
+    changed = []
+    for path in dirty:
+        parent, _, name = path.rpartition("/")
+        if parent != folder or not re.fullmatch(r"\+?[\w-]{1,80}\.[\w-]{1,64}\.(?:md|rst)", name):
+            continue
+        if not public(path):
+            limits.add("fragment_path_unverified")
+        else:
+            changed.append(path)
+    if changed:
+        result["changed_paths"] = sorted(changed)[:4]
+        if len(changed) > 4:
+            limits.add("fragment_budget")
+    # Point to the project's own instructions, including guides outside the Markdown index.
+    reference = re.compile(rb"(?<![\w./-])(?:\./)?" + re.escape(folder.encode()) + rb"/")
+    for path in ("CONTRIBUTING.md", "CONTRIBUTING.rst", "docs/contributing.md", "docs/contributing.rst"):
+        body = ports.storage().source(root, Path(path), 65536)
+        for at, row in enumerate(body.splitlines(), 1):
+            if reference.search(row):
+                result["guide"] = {"file": path, "line": at}
+                return result
+    return result
+
+
+def _changed_cases(root, path, added, definitions, limits):
+    # Parameter data can change far above the function that exercises it.
+    raw = ports.storage().source(root, Path(path), 65536)
+    try:
+        if not raw:
+            raise ValueError
+        tree = ast.parse(raw.decode("utf-8-sig"))
+    except (SyntaxError, ValueError, RecursionError):
+        limits.add("fragment_tests_unverified")
+        return []
+    hits = []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or (path, node.lineno) not in definitions:
+            continue
+        for decorator in node.decorator_list:
+            if (isinstance(decorator, ast.Call) and isinstance(decorator.func, ast.Attribute)
+                    and decorator.func.attr == "parametrize" and decorator.end_lineno
+                    and (matches := added.intersection(range(decorator.lineno, decorator.end_lineno + 1)))):
+                hits.append(min(matches))
+    return sorted(set(hits))
+
+
+def fragment_tests(root, base, paths, facts, limits):
+    """Keep only changed test locations, never inputs, names or assertion text."""
+    names = sorted(paths)
+    if not names or not base or base.startswith("-"):
+        return []
+    if len(names) > 4 or sum(map(len, names)) > 1024:
+        limits.add("fragment_budget")
+        return []
+    definitions = {(f["file"], f["line"]) for f in facts if f["kind"] == "declaration" and f["file"] in names
+                   and isinstance(f["detail"], dict) and str(f["detail"].get("name")).split(".")[-1].startswith("test_")}
+    if not definitions:
+        return []
+    try:
+        diff = ports.vcs().run(root, "-c", "core.quotePath=false", "--literal-pathspecs", "diff",
+                               "--relative", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
+                               "--diff-filter=AM", "--dst-prefix=b/", "-U0", base, "--", *names)
+    except (ports.VcsError, OSError):
+        limits.add("fragment_tests_unverified")
+        return []
+    if len(diff) > 131072:
+        limits.add("fragment_budget")
+        return []
+    locations, additions = {}, {}
+    page = at = None
+    for row in diff.split("\n"):
+        if row.startswith("diff --git "):
+            page = at = None
+        elif page is None and row.startswith("+++ b/"):
+            page = row[6:].rstrip("\t")
+        elif page in names and row.startswith("@@ -"):
+            at = int(row.split(" ", 3)[2][1:].partition(",")[0])
+        elif at and row.startswith("+"):
+            if row[1:].strip() and not row[1:].lstrip().startswith("#"):
+                additions.setdefault(page, set()).add(at)
+            if (page, at) in definitions and re.match(r"\+\s*(?:async\s+)?def\s+test_\w+\s*\(", row[:256]):
+                locations.setdefault(page, []).append(at)
+            at += 1
+    for path in sorted(additions.keys() - locations.keys()):
+        first = min(additions[path])
+        if any(p == path and first < n for p, n in definitions):
+            locations[path] = _changed_cases(root, path, additions[path], definitions, limits)
+    # Show one case per file before additional cases from the same suite.
+    rows = sorted((i, p, n) for p, lines in locations.items() for i, n in enumerate(lines))
+    if len(rows) > 4:
+        limits.add("fragment_budget")
+    return [{"file": p, "line": n} for _, p, n in rows[:4]]
+
+
 def _project(body):
     if tomllib:
         project = tomllib.loads(body).get("project")

@@ -220,6 +220,7 @@ class Changes:
         self.contracts = {}
         self.property_locations = {}
         self.export_locations = {}
+        self.release_conditions = {}
         self.constructors = {}
         self.public_options = {}
         self.manual_edits = set()
@@ -229,6 +230,10 @@ class Changes:
         self.limited = False
 
     def add(self, path, number, line):
+        if path.endswith(".py") and len(line) <= 512 and re.match(
+                r"\s*(?:except\s+\w+|#\s+.*(?:\b(?:if|when|because|unless|inside|while|without)\b|如果|除非|当.+时))",
+                line, re.I):
+            self.release_conditions.setdefault(path, number)
         if line.lstrip().startswith(("/", "#", "*")) and _COMMENT.match(line):
             self.has_comment = True
         if len(self.hunk) >= 128 or len(line) > 512:

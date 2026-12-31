@@ -801,6 +801,86 @@ class OrdinaryMaintenance(Knowledge):
         self.write("api.d.ts", source.replace(lead, lead + block * 5))
         self.assertIn("property_prose_budget", self.view()["discovery_limits"])
 
+    def test_release_fragments_show_local_guidance_conditions_and_changed_test_definitions(self):
+        if sys.version_info < (3, 11):
+            self.skipTest("requires standard TOML support")
+        manifest = ('[tool.towncrier]\npackage="demo"\ndirectory="news.d"\nfilename="log.rst"\n'
+                    'type=[{directory="fix"}, {directory="change"}]\n')
+        self.write("pyproject.toml", manifest)
+        self.write("README.md", "# Project\n")
+        self.write("CONTRIBUTING.md", "Old entries live in old-news.d/ and archive/news.d/.\n")
+        self.write("docs/contributing.rst", "Notes\n=====\n\nUse news.d/123.fix.md for patches.\n")
+        self.write("src/demo/run.py", "pass\n")
+        self.write("src/other/pkg.py", "pass\n")
+        self.write("tests/test_run.py", "def test_old(): pass\n")
+        self.commit()
+        self.write("tests/test_run.py", 'def test_old(): pass\ns="""\ndef test_fake(): pass\n"""\n'
+                   'def test_temporary_marker(): pass\n')
+        self.write("src/other/pkg.py", "# If other, ignore\npass\n")
+        self.assertNotIn("release_fragments", self.view())
+        self.write("src/demo/run.py", "# 如果输入为空，取消操作。\npass\n")
+        data, text = reports.context(self.root, ())
+        compact, summary = reports.for_mcp(reports.context, data, text, compact=True)
+        self.assertIn("docs/contributing.rst:4", summary)
+        self.assertIn("tests/test_run.py:5", summary)
+        self.assertNotIn("test_temporary_marker", summary)
+        expected = {"directory": "news.d", "package": "demo", "config": "pyproject.toml", "types": ["fix", "change"],
+                    "guide": {"file": "docs/contributing.rst", "line": 4},
+                    "tests": [{"file": "tests/test_run.py", "line": 5}],
+                    "conditions": [{"file": "src/demo/run.py", "line": 1}]}
+        for docs in (compact["architecture"]["documents"], self.check(scope="changed")["architecture"]["documents"]):
+            self.assertEqual(docs["release_fragments"], expected)
+            self.assertNotIn("maintenance", docs)
+        self.assertNotIn("release_fragments", self.view(query="demo"))
+        self.assertNotIn("release_fragments", self.view("src/demo/run.py"))
+        self.assertNotIn("release_fragments", self.view(offset=12))
+        self.write("news.d/123.fix.md", "Changed.\n")
+        self.write("news.d/+new.change.rst", "Changed.\n")
+        self.write("news.d/+private-secrets.fix.rst", "Private.\n")
+        result = self.view()
+        self.assertIn("fragment_path_unverified", result["discovery_limits"])
+        self.assertEqual(result["release_fragments"]["changed_paths"], ["news.d/+new.change.rst", "news.d/123.fix.md"])
+
+    def test_release_fragments_locate_added_parameter_cases_without_publishing_values(self):
+        if sys.version_info < (3, 11):
+            self.skipTest("requires standard TOML support")
+        self.write("README.md", "# Package\n")
+        self.write("src/demo/run.py", "pass\n")
+        self.write("pyproject.toml", '[tool.towncrier]\npackage="demo"\ndirectory="news"\n')
+        cases = '@pytest.mark.parametrize("item", [\n    "old",\n])\ndef test_modes(item):\n    pass\n'
+        self.write("tests/test_modes.py", cases)
+        self.commit()
+        self.write("src/demo/run.py", "value = 1\n")
+        self.write("tests/test_modes.py", cases.replace("])", '    "hidden_case",\n])'))
+        result, summary = reports.context(self.root, ())
+        fragments = result["architecture"]["documents"]["release_fragments"]
+        self.assertEqual(fragments["tests"], [{"file": "tests/test_modes.py", "line": 3}])
+        self.assertNotIn("hidden_case", summary + str(fragments))
+        self.write("tests/test_modes.py", cases.replace("pass", "assert item"))
+        self.assertNotIn("tests", self.view()["release_fragments"])
+        self.write("tests/test_modes.py", cases.replace("old", "new") + "#" * 65536)
+        self.assertIn("fragment_tests_unverified", self.view()["discovery_limits"])
+
+    def test_release_fragments_reject_unsafe_directories_and_limit_test_review(self):
+        if sys.version_info < (3, 11):
+            self.skipTest("requires standard TOML support")
+        self.write("README.md", "# Package\n")
+        self.write("src/demo/run.py", "pass\n")
+        self.commit()
+        self.write("src/demo/run.py", "value = 1\n")
+        config = '[tool.towncrier]\npackage="demo"\ndirectory="news"\n'
+        for path in ("../news", "secrets", "/tmp/news", ".hidden/docs"):
+            self.write("pyproject.toml", config.replace("news", path))
+            self.assertNotIn("release_fragments", self.view())
+        self.write("pyproject.toml", config + 'type=[{directory="fix"}, {directory="fix"}]\n')
+        self.assertIn("fragment_config_unverified", self.view()["discovery_limits"])
+        self.write("pyproject.toml", config)
+        for i in range(5):
+            self.write(f"tests/test_case{i}.py", "def test_case(): pass\n")
+        docs = self.view()
+        self.assertIn("fragment_budget", docs["discovery_limits"])
+        self.assertNotIn("tests", docs["release_fragments"])
+
     def test_release_notes_point_to_the_pending_section_without_requiring_edits(self):
         path = "CHANGELOG.md"
         body = "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- Prior change\n\n## 1.0\n\n- Old entry\n"

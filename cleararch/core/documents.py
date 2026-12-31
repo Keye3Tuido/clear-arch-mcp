@@ -371,6 +371,19 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
                                                        navigation.public_document, limits)
             if notes:
                 result["release_notes"] = notes
+            fragments = project_metadata.release_fragments(root, sources, dirty, navigation.public_document, limits)
+            if fragments:
+                tests = navigation.test_paths((dirty & graph.files) - sources)
+                cases = project_metadata.fragment_tests(root, doc_base, tests, graph.facts, limits)
+                if cases:
+                    fragments["tests"] = cases
+                conditions = sorted((p, at) for p, at in changes.release_conditions.items()
+                                    if p in sources and p.removeprefix("src/").partition("/")[0] == fragments["package"])
+                if conditions:
+                    fragments["conditions"] = [{"file": p, "line": n} for p, n in conditions[:3]]
+                    if len(conditions) > 3:
+                        limits.add("fragment_budget")
+                result["release_fragments"] = fragments
         extras = {}
         metadata = (project_metadata.changes(root, doc_base, limits, extras, dirty)
                     if ordinary and dirty.intersection({"pyproject.toml", "setup.py"}) else ({}, set()))

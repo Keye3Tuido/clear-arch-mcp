@@ -633,6 +633,46 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_edited_heading_gap_precedes_old_breakage_and_rechecks_the_new_entry(self):
+        toc = "- [Alpha](#alpha)\n- [Beta](#beta)\n- [Gamma](#gamma)\n"
+        old = "# Guide\n\n" + toc + "\n## Alpha\n\n## Beta\n\n## Gamma\n\n"
+        old += "\n\n".join(f"[old](missing{n}.pdf)" for n in range(15))
+        self.write("guide.md", old)
+        self.commit()
+        draft = old.replace("## Beta", "## Billing\n\n[Setup](missing-setup.md)\n\n## Beta")
+        self.write("guide.md", draft)
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            work = docs["maintenance"]
+            self.assertEqual(work["total"], 17)
+            first, gap = work["items"][:2]
+            self.assertEqual((first["action"], first["line"]), ("repair_reference", 11))
+            self.assertEqual((gap["action"], gap["line"], gap["toc_before"], gap["toc_after"]),
+                             ("review_navigation", 9, 3, 4))
+        rest = self.view(offset=12)["maintenance"]["items"]
+        self.assertEqual(len(rest), 5)
+        self.write("guide.md", draft.replace("- [Beta]", "- [Billing](#billing)\n- [Beta]"))
+        self.assertEqual(self.view()["maintenance"]["total"], 16)
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_navigation_gap_requires_edited_peer_and_consistent_authored_list(self):
+        toc = "- [Alpha](#alpha)\n- [Beta](#beta)\n- [Gamma](#gamma)\n"
+        old = "# Guide\n\n" + toc + "\n## Alpha\n\n## Beta\n\n## Gamma\n"
+        pages = {"unrelated": old.replace("## Beta", "## Billing\n\n## Beta"),
+                 "other_level": old, "history": old.replace("# Guide", "# History"),
+                 "short": old.replace("- [Gamma](#gamma)\n", ""),
+                 "broken": old.replace("(#beta)", "(#gone)"),
+                 "reverse": old.replace("(#alpha)", "(#tmp)").replace("(#beta)", "(#alpha)").replace("(#tmp)", "(#beta)"),
+                 "duplicate": toc + "\n" + old, "secrets": old, "CHANGELOG": old}
+        for name, text in pages.items():
+            self.write(name + ".md", text)
+        self.commit()
+        for name, text in pages.items():
+            new = "### Billing" if name == "other_level" else "## Billing"
+            self.write(name + ".md", text + "\nNew text." if name == "unrelated"
+                       else text.replace("## Beta", new + "\n\n## Beta"))
+        self.assertFalse(any(r["action"] == "review_navigation"
+                             for r in self.view().get("maintenance", {}).get("items", [])))
+
     def test_behavior_uses_code_and_comment_from_one_hunk_only(self):
         self.write("billing.js", "function submit() {\n  return;\n}\n")
         claim = "A shipment can be cancelled after the invoice is issued."
@@ -1761,6 +1801,16 @@ class DeclarationSearch(Knowledge):
 
 
 class GroupedSearch(Knowledge):
+    def test_grouped_navigation_collapses_contents_and_body_hits_without_changing_evidence(self):
+        self.write("guide.md", "# Guide\n\n- [Alpha](#alpha)\n- [Billing](#billing)\n- [Gamma](#gamma)\n\n"
+                   "## Alpha\n\n## Billing\n\nBilling is monthly.\n\n### Gamma\n")
+        view = self.find(terms=[["Billing"]])
+        self.assertEqual([r["line"] for r in view["occurrences"]], [4, 9, 11])
+        self.assertEqual(view["sections"], [{"file": "guide.md", "heading_line": 9,
+                                            "next_heading_line": 13, "toc_line": 4, "hits": [4, 9, 11]}])
+        self.assertFalse(self.view(query="Billing").get("sections"))
+        self.assertFalse(self.find(terms=[["missing"]]).get("sections"))
+
     def test_exact_api_reading_context_preserves_links_offsets_and_scope(self):
         body = ("# Query\n\nUse `.fetch()` to retry.\n\n示例：[文件](client.js)、[说明](guide.md)\n\n"
                 "~~~js\nclient.fetch(123);\n~~~\n\n```console\nretrying\n```\n")

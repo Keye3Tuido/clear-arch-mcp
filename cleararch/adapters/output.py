@@ -124,7 +124,9 @@ def _architecture(data: dict) -> list[str]:
                     if target and row.get("target_line"):
                         target += f":{row['target_line']}"
                     marker = " [touches edit]" if row.get("touches_edit") else ""
-                    if row["action"] == "review_addition":
+                    if row["action"] == "review_navigation":
+                        marker += f" [check contents entries at lines {row['toc_before']}-{row['toc_after']}]"
+                    elif row["action"] == "review_addition":
                         marker += f" [possible section for {row['edited_name']} via {row['match']}, verify before adding]"
                     elif row.get("match") == "behavior":
                         marker += " [shared terms in code and comment, verify the behavior and exceptions]"
@@ -223,6 +225,10 @@ def _architecture(data: dict) -> list[str]:
                     lines.append("Common quantity. Narrow with doc_terms before reviewing more results.")
                 for row in review["items"][:6]:
                     lines.append(f"{row['file']}:{row['line']} {row['literal']} {row['measure']} ({row['window']})")
+            for section in docs.get("sections", []):
+                if "toc_line" in section:
+                    lines.append(f"{section['file']}:{section['heading_line']} section for lines "
+                                 f"{','.join(map(str, section['hits']))}, contents at {section['toc_line']}.")
             for row in docs.get("occurrences", [])[:6]:
                 lines.append(f"{row['file']}:{row['match_line']} text match in unit {row['line']} {row['hash']}")
             for row in docs.get("occurrences", []):

@@ -851,6 +851,12 @@ class Semantics(Documents):
                 self.assertEqual(docs["search"]["scope"], "project_documents")
                 self.assertEqual([r["file"] for r in docs["occurrences"]], ["client.md"])
                 self.assertEqual(docs["occurrences"][0]["example_context"], {"line": 3, "end": 5})
+                self.write("topics.md", "- [First](#first)\n- [Second](#second)\n- [Last](#last)\n\n"
+                           "## First\n\n## Second\n\nCheck invoices.\n\n## Last\n")
+                docs = (await call("arch_context", paths=["topics.md"],
+                                   doc_terms=[["invoices"]]))["architecture"]["documents"]
+                self.assertEqual(docs["sections"], [{"file": "topics.md", "hits": [9], "heading_line": 7,
+                                                      "toc_line": 2, "next_heading_line": 11}])
                 self.write("limits.md", "Members may borrow 3 books daily.\n")
                 self.write("terms.md", "Guests may reserve 3 books every 24 hours.\n")
                 args = {"paths": ["limits.md"], "query": ":1"}

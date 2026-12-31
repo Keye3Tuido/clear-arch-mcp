@@ -609,6 +609,7 @@ class CommanderHistory(Documents):
 
     def measure_tasks(self, samples):
         totals = [0] * 9
+        navigation = [0] * 5
         for rev, task, api in samples:
             with self.subTest(revision=rev):
                 case = CommanderHistory()
@@ -618,12 +619,15 @@ class CommanderHistory(Documents):
                 case.commit()
                 manual = case.root / "Readme.md"
                 before = manual.read_bytes()
-                pages = []
+                pages, sections = [], {}
                 for terms in (task, api):
                     data = service.context(case.root, ["lib/command.js"], doc_terms=terms)
                     docs = data["architecture"]["documents"]
                     self.assertEqual(docs["search"]["scope"], "project_documents")
                     pages.append([row for row in docs["occurrences"] if row["file"] == "Readme.md"])
+                    for section in docs.get("sections", []):
+                        if section["file"] == "Readme.md":
+                            sections[section["heading_line"]] = section
                 self.assertEqual(manual.read_bytes(), before)
                 diff = self.git("diff", "-U0", rev + "^", rev, "--", "Readme.md").decode()
                 spans = [(int(n), int(k or 1)) for n, k in re.findall(r"^@@ -(\d+)(?:,(\d+))? ", diff, re.M)]
@@ -649,14 +653,62 @@ class CommanderHistory(Documents):
                 print(rev[:7], "task, combined, old hunks, insertions, with context, extra lines, changed, "
                       "without transcript, extra lines without transcript", counts)
                 totals = [a + b for a, b in zip(totals, counts)]
+                additions = case.review_placement(rev, sections, contexts, spans)
+                navigation = [a + b for a, b in zip(navigation, additions)]
                 if rev.startswith("6e00f44"):
                     row, = pages[1]
                     case.review_value_source(rev, row, before)
                 if rev.startswith("1d27078"):
                     row, = pages[1]
                     case.review_example_links(rev, row["example_context"], before)
+        print("placement: section pairs, prose, transcripts, sections reviewed, paired coordinates", navigation)
+        self.assertEqual(navigation[:3], [2, 2, 3] if samples == self.tasks else [1, 0, 2])
         print("panel totals", totals)
         return totals
+
+    def review_placement(self, rev, sections, contexts, spans):
+        # Count reading boundaries, never claim that these coordinates choose an edit.
+        # A new section must match BOTH adjacent coordinates on the same result.
+        insertions = [n for n, size in spans if not size]
+        paired = [(n, row["toc_line"]) for n, row in sections.items() if "toc_line" in row]
+        counts = [0, 0, 0, len(sections), len(paired)]
+        if rev[:7] in {"cc2db5b", "7a59df4", "082717f"}:
+            entry, heading = insertions
+            counts[0] = int((heading + 1, entry + 1) in paired)
+            self.check_contents_gap(rev, entry)
+        elif rev[:7] in {"772eb53", "91ccfd5", "4663597"}:
+            counts[1] = sum(any(s.get("next_heading_line") == n + 1 for s in sections.values())
+                            for n in insertions)
+        elif rev[:7] in {"fc4fd41", "9a56cc7", "8571a75"}:
+            counts[2] = sum(any(c.get("transcript_line", n + 1) <= n < c["end"] for c in contexts)
+                            for n in insertions)
+        else:
+            self.assertFalse(insertions)
+        return counts
+
+    def check_contents_gap(self, rev, entry):
+        # Start with the new body but withhold the new contents line. Rebuild it
+        # from the heading and list indentation, then verify the actual anchor.
+        expected = self.git("show", rev + ":Readme.md")
+        lines = expected.splitlines(keepends=True)
+        del lines[entry]
+        self.write("Readme.md", b"".join(lines))
+        data = service.context(self.root)["architecture"]["documents"]
+        gap, = [r for r in data["maintenance"]["items"] if r["action"] == "review_navigation"]
+        self.assertEqual((gap["file"], gap["toc_before"], gap["toc_after"]), ("Readme.md", entry, entry + 1))
+        heading = next(f["detail"] for f in self.graph()[0].facts if f["file"] == gap["file"]
+                       and f["kind"] == "doc.unit" and f["line"] == gap["line"])
+        pos = gap["toc_after"] - 1
+        prefix = lines[pos].split(b"[", 1)[0]
+        lines.insert(pos, prefix + f"[{heading['title']}](#{heading['section']})\n".encode())
+        path = self.write(gap["file"], b"".join(lines))
+        self.assertEqual(path.read_bytes(), expected)
+        reviewed = self.check(scope="changed")["architecture"]["documents"]
+        self.assertFalse(any(row["action"] == "review_navigation"
+                             for row in reviewed.get("maintenance", {}).get("items", [])))
+        link, = [f["detail"] for f in self.graph()[0].facts if f["file"] == gap["file"]
+                 and f["kind"] == "doc.link" and f["line"] == pos + 1]
+        self.assertEqual((link["status"], link["target_line"]), ("resolved", gap["line"] + 1))
 
     def review_example_links(self, revision, context, before):
         # The agent selects source paths explicitly after reading the caption.

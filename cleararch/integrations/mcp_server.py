@@ -81,6 +81,8 @@ INSTRUCTIONS = (
     "When the task changes documented behavior, derive doc_terms from the request and existing API. "
     "Search for the operation and its scope, with alternatives for older wording. For additions look up "
     "the related existing interface, not just the new name. Check the enclosing section and examples. "
+    "Read sections for heading and contents locations. For review_navigation verify whether the edited "
+    "heading belongs between the two listed peers, then recheck anchors. Preserve intentional omissions. "
     "Use example_context to inspect nearby links, examples and output. Verify which behavior they illustrate. "
     "If matches are absent or historical, try the existing operation alone. "
     "When priority_total is present, review that many leading maintenance items across pages first. "

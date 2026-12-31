@@ -281,6 +281,7 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         leads = navigation.proposition_leads(facts, scope, edited) if ordinary else ()
         if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file, leads=leads,
                                         edited=edited, mentions=mentions, evidence=evidence,
+                                        gaps=navigation.navigation_gaps(facts, edited),
                                         resources=dirty - graph.files if ordinary else ()):
             result["maintenance"] = work
             if work["total"] > offset + len(work["items"]):

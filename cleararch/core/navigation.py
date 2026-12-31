@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-from cleararch.domain import doc_plan
+from cleararch.domain import doc_outline, doc_plan
 
 from . import additions, behavior, config_growth, example_context, withdrawn
 from .ports import files, storage
@@ -450,6 +450,16 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             limits.add("behavior_budget")
 
 
+def navigation_gaps(facts, edited):
+    if not edited:
+        return
+    pages = {f["file"] for f in facts if f["kind"] == "doc.unit" and f["detail"]["type"] == "heading"
+             and (f["file"], f["line"]) in edited}
+    pages = {name for name in pages if not _private(Path(name)) and not doc_plan.is_archive(name)}
+    if pages:
+        yield from doc_outline.gaps(facts, pages, edited)
+
+
 def edited_mentions(facts, edited):
     """Follow documented definitions, including those paired with an edited code value."""
     definitions = {(f["file"], f["detail"]["value_line"]) for f in facts
@@ -890,4 +900,7 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
         for row in matches:
             if doc_plan.is_archive(row["file"]):
                 row["archive"] = True
-    return {"occurrences": matches, "search": search}
+    result = {"occurrences": matches, "search": search}
+    if groups and (sections := doc_outline.sections(facts, matches)):
+        result["sections"] = sections
+    return result

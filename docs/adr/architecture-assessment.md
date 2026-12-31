@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 1 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 3 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -66,7 +66,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 ## 3. Metrics
 
 - **DEP-03** `{"inner_abstractions":28,"inner_abstractions_implemented_outside":0,"outward_dependencies":0}`
-- **DEP-06** `{"cross_component_dependencies_from_inner_layers":27,"on_concrete_only":0}`
+- **DEP-06** `{"cross_component_dependencies_from_inner_layers":28,"on_concrete_only":0}`
 - **CMP-02** `{"co_changing_pairs":124,"cross_pairs_with_direct_dependency":8,"cross_pairs_with_indirect_dependency":14,"cross_pairs_without_path":74,"pairs_across_components":96,"pairs_within_components":28,"window_days":90}`
 - **CMP-03** `{"interfaces":30,"max_methods":7,"wide_interfaces":0}`
 - **CMP-04** `{"change_log":true,"found":["CHANGELOG.md","pyproject.toml"],"version_file":true}`
@@ -93,10 +93,10 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-01** [evidence matches] (2026-12-31, agent): 分开表达精确命中和示例上下文 Reason: 只为行内名称命中补充坐标。保留正文命中范围、分页和哈希，示例与输出分开阅读，不形成依赖。
-- **CMP-01** [evidence matches] (2026-12-31, agent): 隔离示例阅读范围判定 Reason: example_context 只处理已校验的行和语法单元。链接说明、代码围栏和终端片段按同一章节与邻接条件判断，没有新增文件扫描或缓存。
+- **CLS-01** [evidence matches] (2026-12-31, agent): 目录缺口只提示核对 Reason: 仅对已编辑标题且两侧为已列出的同级邻居提示。直接编辑的风险优先，旧风险保留分页。
+- **CMP-01** [evidence matches] (2026-12-31, agent): 集中判定页内目录与章节归属 Reason: doc_outline 共享同页列表判定，不新增扫描缓存，检索与维护分别按需调用。
+- **DEP-07** [evidence matches] (2026-12-31, agent): 复用文档单元和链接事实 Reason: 领域层只用已解析坐标，不调用文件系统或新增跨层实体参数。
 - **CMP-06** [evidence matches] (2026-12-31, agent): 保留打包副本和局部操作标签 Reason: 规则文档和包内资源比对一致，MCP 多处重复的输入标签属于各自操作。新增范围说明与协议和用户手册一致。
-- **DEP-07** [evidence matches] (2026-12-31, agent): 保持检索边界的输入为路径与命中坐标 Reason: 复用图内生产源码集合验证范围，领域层按命中位置顺序取回单元。未新增跨层实体参数。
 - **CLS-03** [evidence matches] (2026-12-31, agent): 维持语言无关的候选协议 Reason: 既有 checks 和 extract 是插件约定。模块切换通过已有 match 字段提供依据，不向内层接口添加 JavaScript 解析器。
 - **CLS-04** [evidence matches] (2026-12-31, agent): 限制单份快照的句子摘要 Reason: 沿用按 Git 对象和工作树摘要校验的单份不可变结果，每次最多保留 16 条摘要及名称，手册位置重新计算。
 - **TST-02** [historical] (2026-12-31, agent): 保留纯函数与项目测试两层验证。 Reason: 集合运算直接调用比较函数，ExemptionScope 使用隔离项目核对原文坐标及增量失效。

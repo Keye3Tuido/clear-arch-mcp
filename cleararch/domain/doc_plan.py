@@ -18,15 +18,15 @@ def is_archive(name):
 
 
 def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edited=(), mentions=(),
-                evidence=(), resources=()):
+                evidence=(), resources=(), gaps=()):
     """Direct evidence for an ordinary change. Never promote spelling matches to edges."""
     terms = {word.strip("`").casefold() for word in query.split()[:8]
              if 2 <= len(word) <= 100 and word.strip("`").replace(".", "_").isidentifier()}
     if not focus and not terms:
         return None
-    buckets = {k: [] for k in ("repair_reference", "recheck_relation", "resolve_conflict", "disambiguate",
-                               "module_format", "direct", "review_resource", "review_addition", "related_name", "heading", "option",
-                               "behavior", "constraint",
+    buckets = {k: [] for k in ("edited_risk", "review_navigation", "repair_reference", "recheck_relation",
+                               "resolve_conflict", "disambiguate", "module_format", "direct", "review_resource",
+                               "review_addition", "related_name", "heading", "option", "behavior", "constraint",
                                "compare", "sync", "possible_use", "review_proposition", "other_mentions", "archive")}
     priority = 0
     seen = set()
@@ -76,7 +76,9 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
         archived = action == "possible_use" and not terms and name not in focus and is_archive(name)
         priority += not archived and (urgent or direct or changed_name or action == "review_resource")
         bucket = buckets[action]
-        if not urgent and (direct or changed_name):
+        if urgent and direct:
+            bucket = buckets["edited_risk"]
+        elif not urgent and (direct or changed_name):
             bucket = buckets["direct" if direct else "related_name"]
         if archived:
             bucket = buckets["archive"]
@@ -92,6 +94,13 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                 if k in data:
                     row[k] = data[k]
             bucket.append(row)
+    for name, heading, first, last in gaps:
+        seen.add((name, heading, "review_navigation", name, last, None))
+        priority += 1
+        bucket = buckets["review_navigation"]
+        if len(bucket) < offset + _PAGE:
+            bucket.append({"file": name, "line": heading, "action": "review_navigation",
+                           "toc_before": first, "toc_after": last, "touches_edit": True})
     for (name, line), (target, at) in leads:
         identity = (name, line, "review_proposition", target, at, None)
         if identity not in seen:
@@ -140,7 +149,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
     if seen:
         rows = [r for group in buckets.values() for r in group]
         result = {"total": len(seen), "items": rows[offset:offset + _PAGE]}
-        cues = ("module_format", "direct", "review_resource", "review_addition",
+        cues = ("edited_risk", "review_navigation", "module_format", "direct", "review_resource", "review_addition",
                 "related_name", "heading", "option", "behavior")
         if priority and any(buckets[k] for k in cues):
             result["priority_total"] = priority

@@ -31,7 +31,8 @@ def is_archive(name):
 
 
 def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edited=(), mentions=(),
-                evidence=(), resources=(), gaps=(), unlisted=(), options=(), reviews=(), lost_anchors=None):
+                evidence=(), resources=(), gaps=(), unlisted=(), options=(), reviews=(), lost_anchors=None,
+                base_missing=()):
     """Direct evidence for an ordinary change. Never promote spelling matches to edges."""
     terms = {word.strip("`").casefold() for word in query.split()[:8]
              if 2 <= len(word) <= 100 and word.strip("`").replace(".", "_").isidentifier()}
@@ -40,8 +41,8 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
     buckets = {k: [] for k in ("edited_risk", "remaining_copy", "review_navigation", "repair_reference", "recheck_relation",
                                "resolve_conflict", "disambiguate", "module_format", "direct", "review_resource",
                                "review_addition", "related_name", "heading", "option", "behavior", "constraint",
-                               "compare", "sync", "possible_use", "review_proposition", "other_mentions", "archive")}
-    priority = 0
+                               "compare", "sync", "possible_use", "review_proposition", "other_mentions", "archive", "base_missing")}
+    priority = deferred = 0
     seen = set()
     for f in facts:
         name, line, kind, data = f["file"], f["line"], f["kind"], f["detail"]
@@ -89,9 +90,14 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
         direct = bool(former) or (name, line) in edited or (target, data.get("target_line")) in edited
         urgent = action in {"repair_reference", "recheck_relation", "resolve_conflict", "disambiguate"}
         archived = action == "possible_use" and not terms and name not in focus and is_archive(name)
-        priority += not archived and (urgent or direct or changed_name or action == "review_resource")
+        existing = (action == "repair_reference" and status == "missing-file" and target not in focus
+                    and (name, line, target, role) in base_missing)
+        priority += not (archived or existing) and (urgent or direct or changed_name or action == "review_resource")
         bucket = buckets[action]
-        if urgent and direct:
+        if existing:
+            deferred += 1
+            bucket = buckets["base_missing"]
+        elif urgent and direct:
             bucket = buckets["edited_risk"]
         elif not urgent and (direct or changed_name):
             bucket = buckets["direct" if direct else "related_name"]
@@ -99,6 +105,8 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
             bucket = buckets["archive"]
         if len(bucket) < offset + _PAGE:
             row = {"file": name, "line": line, "action": action}
+            if existing:
+                row["base_missing_file"] = True
             if archived:
                 row["archive"] = True
             if direct:
@@ -227,7 +235,9 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
         result = {"total": len(seen), "items": rows[offset:offset + _PAGE]}
         cues = ("edited_risk", "remaining_copy", "review_navigation", "module_format", "direct", "review_resource", "review_addition",
                 "related_name", "heading", "option", "behavior")
-        if priority and any(buckets[k] for k in cues):
+        if deferred:
+            result["base_missing_total"] = deferred
+        if deferred or (priority and any(buckets[k] for k in cues)):
             result["priority_total"] = priority
             result["offset"] = offset
         return result

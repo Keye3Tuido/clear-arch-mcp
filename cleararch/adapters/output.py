@@ -138,8 +138,15 @@ def _architecture(data: dict) -> list[str]:
             if work := docs.get("maintenance"):
                 lines.append(f"Related document evidence ({work['total']}). Verify scope before editing. "
                              "Possible uses alone do not establish dependencies.")
+                if work.get("base_missing_total"):
+                    lines.append(f"Link locations with targets also absent at Git base: {work['base_missing_total']}. "
+                                 "Check generated paths before editing.")
                 first = work.get("priority_total", 0)
                 rows = work["items"]
+                if work.get("base_missing_total") and not work["offset"] and not first:
+                    lines.append("No priority items. See maintenance.items for paged evidence.")
+                    rows = [row for row in rows if not row.get("base_missing_file")
+                            and not (row["action"] == "possible_use" and row.get("status") == "candidate")]
                 if first and not work["offset"]:
                     lines.append(f"Priority items: {first} (risks and edit matches).")
                     if first < len(rows):
@@ -151,6 +158,8 @@ def _architecture(data: dict) -> list[str]:
                     if target and row.get("target_line"):
                         target += f":{row['target_line']}"
                     marker = " [touches edit]" if row.get("touches_edit") else ""
+                    if row.get("base_missing_file"):
+                        marker += " [also absent at Git base]"
                     if row.get("archive"):
                         marker += " [historical reference]"
                     if "base_target_line" in row:

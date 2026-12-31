@@ -2072,6 +2072,47 @@ class OrdinaryMaintenance(Knowledge):
         historical = self.check(scope="changed", base="HEAD~1")["architecture"]["documents"]
         self.assertEqual(historical["maintenance"]["items"], [row])
 
+    def test_preexisting_targets_follow_new_breakage_and_keep_page_offsets(self):
+        old = "".join(f"[Read](generated/{i}.html)\n" for i in range(14))
+        self.write("guide.md", old + "\n[More][next]\n\n[next]: topic.html\n\n"
+                   "[Download](drop.md)\n\n![Diagram](plot.png)\n")
+        self.write("drop.md", "# Details\n")
+        self.commit()
+        (self.root / "drop.md").unlink()
+        self.write("guide.md", "[New](new.md)\n" + (self.root / "guide.md").read_text(encoding="utf8"))
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            work = docs["maintenance"]
+            self.assertEqual((work["total"], work["priority_total"], work["base_missing_total"]), (19, 3, 16))
+            self.assertEqual({x["target"] for x in work["items"][:3]}, {"new.md", "drop.md", "plot.png"})
+        all_rows = work["items"] + self.view(offset=12)["maintenance"]["items"]
+        self.assertEqual(len({x["line"] for x in all_rows}), 19)
+        self.assertTrue(all(x.get("base_missing_file") for x in all_rows[3:]))
+        self.assertFalse(any(x.get("base_missing_file") for x in all_rows[:3]))
+
+    def test_label_change_keeps_old_link_but_retargeting_is_urgent(self):
+        self.write("guide.md", "[Read](doc.html)\n")
+        self.commit()
+        self.write("guide.md", "[Review](doc.html)\n")
+        work = self.view()["maintenance"]
+        self.assertEqual((work["priority_total"], work["base_missing_total"]), (0, 1))
+        self.assertTrue(work["items"][0]["touches_edit"])
+        _, summary = reports.context(self.root, ())
+        self.assertIn("No priority items.", summary)
+        self.write("guide.md", "[Review](other.html)\n")
+        work = self.view()["maintenance"]
+        self.assertNotIn("base_missing_total", work)
+        self.assertTrue(any(x.get("target") == "other.html" for x in work["items"]))
+
+    def test_unverified_navigation_never_loses_priority_under_path_budget(self):
+        old = "".join(f"[Read](generated/{i}.html)\n" for i in range(129))
+        self.write("guide.md", old)
+        self.commit()
+        self.write("guide.md", "New introduction\n\n" + old)
+        work = self.view()["maintenance"]
+        self.assertEqual(work["total"], 129)
+        self.assertNotIn("base_missing_total", work)
+        self.assertFalse(any(r.get("base_missing_file") for r in work["items"]))
+
     def test_namespace_on_wrapped_line_does_not_define_a_term(self):
         self.write("guide.md", "Call `storage::read`.\n")
         self.write("other.md", "Use `storage` and `cache`.\n")

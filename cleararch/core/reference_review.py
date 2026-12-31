@@ -4,7 +4,7 @@ from cleararch.domain import documents
 from . import ports
 
 
-def previous(root, base, paths):
+def previous(root, base, paths, *, missing=None):
     """Read bounded historical document facts without writing to the parse cache."""
     if not paths:
         return {}
@@ -12,11 +12,23 @@ def previous(root, base, paths):
         return None
     try:
         run = ports.vcs().run
-        listing = run(root, "--literal-pathspecs", "ls-tree", "-lz", base or "HEAD", "--", *sorted(paths))
+        # Query paths only. Never read the target blobs as part of link ranking.
+        args = "--literal-pathspecs", "ls-tree", "-lz", base or "HEAD", "--"
+        try:
+            listing = run(root, *args, *sorted(set(paths).union(missing or ())))
+        except (ports.VcsError, OSError, ValueError):
+            if not missing:
+                raise
+            missing.clear()
+            listing = run(root, *args, *sorted(paths))
         objects = []
         remaining = 1024 * 1024
         for item in filter(None, listing.split("\0")):
             meta, path = item.split("\t", 1)
+            if missing is not None:
+                missing.discard(path)
+            if path not in paths:
+                continue
             mode, kind, oid, size = meta.split()
             if kind != "blob" or mode == "120000" or int(size) > remaining:
                 return None
@@ -63,6 +75,32 @@ def _position(line, hunks, length):
     return max(1, min(length, line + shift))
 
 
+def _base_missing(prior, current, hunks, lengths, missing):
+    """Defer only links with the same destination and no tracked file at the base."""
+    matches = set()
+    for name, links in current.items():
+        if not links or name not in hunks or len(hunks[name]) > 128 or len(prior[name]) > 8192:
+            continue
+        candidates = {(f["line"], d["raw"], d["syntax"], d["role"]): d["target"] for f in links
+                      if (d := f["detail"]).get("status") == "missing-file"
+                      and d["role"] in ("navigation", "destination")
+                      and d["syntax"] != "wiki" and d.get("target") in missing}
+        if not candidates or len(candidates) > 256 or len(links) > 512:
+            continue
+        for f in prior[name]:
+            d = f["detail"]
+            if f["kind"] != "doc.link" or d["role"] not in ("navigation", "destination"):
+                continue
+            # Don't conflate a deleted link with a new occurrence on a nearby line.
+            if any(at <= f["line"] < at + count and (count != 1 or size != 1)
+                   for at, count, _, size in hunks[name]):
+                continue
+            line = _position(f["line"], hunks[name], lengths[name])
+            if target := candidates.get((line, d["raw"], d["syntax"], d["role"])):
+                matches.add((name, line, target, d["role"]))
+    return matches
+
+
 def review(root, base, facts, names, hunks, limits, replacements):
     # Deleting a heading can break a link whose own line never changed.
     removed = replacements.anchor_pages
@@ -73,15 +111,35 @@ def review(root, base, facts, names, hunks, limits, replacements):
             if (f["kind"] == "doc.link" and d.get("status") == "missing-anchor"
                     and d.get("target") in removed):
                 broken.setdefault(d["target"], []).append(f)
-    if not names and not broken:
+    # Optional ranking must never consume the budget for removed resources or anchors.
+    if not hunks and not broken:
         return
+    optional = not names and not broken
+    missing, pages = set(), set()
+    for f in facts:
+        if f["file"] not in hunks or f["kind"] != "doc.link":
+            continue
+        d = f["detail"]
+        if (d.get("status") == "missing-file" and d["role"] in ("navigation", "destination")
+                and d["syntax"] != "wiki" and d.get("target") and "\0" not in d["target"]):
+            missing.add(d["target"])
+            pages.add(f["file"])
+            if len(missing) > 128:
+                break
+    if len(missing) > 128 or sum(map(len, missing)) > 4096:
+        missing.clear()
+    if optional:
+        if not missing or len(pages) > 4:
+            return
+        names = pages
     extra = sorted(broken.keys() - names)
     if len(names) + len(extra) > 4:
         limits.add("reference_unverified")
     names = names.union(extra[:max(0, 4 - len(names))])
-    prior = previous(root, base, names)
+    prior = previous(root, base, names, missing=missing)
     if prior is None or names != prior.keys():
-        limits.add("reference_unverified")
+        if not optional:
+            limits.add("reference_unverified")
         return
     current = {name: [] for name in names}
     lengths = {}
@@ -91,6 +149,10 @@ def review(root, base, facts, names, hunks, limits, replacements):
                 lengths[f["file"]] = f["detail"]["lines"]
             elif f["kind"] == "doc.link":
                 current[f["file"]].append(f)
+    if missing:
+        replacements.base_missing = _base_missing(prior, current, hunks, lengths, missing)
+    if optional:
+        return
     for name in sorted(names):
         if name in broken:
             index = documents.Index(prior[name], {name})

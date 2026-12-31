@@ -77,6 +77,7 @@ class Replacements:
         self.addresses = {}
         self.anchor_pages = set()
         self.lost_anchors = {}
+        self.base_missing = set()
         self.skipped = set()
         self.excluded = {}
 

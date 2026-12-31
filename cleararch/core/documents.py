@@ -361,7 +361,7 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
                                                    limits))
         if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file, leads=leads,
                                         edited=edited, mentions=mentions, evidence=evidence, reviews=reviews,
-                                        lost_anchors=replacements.lost_anchors,
+                                        lost_anchors=replacements.lost_anchors, base_missing=replacements.base_missing,
                                         gaps=navigation.navigation_gaps(facts, edited), unlisted=unlisted,
                                         options=option_lists.additions(root, doc_base, dirty, facts, limits)
                                         if ordinary else (),

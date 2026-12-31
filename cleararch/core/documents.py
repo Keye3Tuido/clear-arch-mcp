@@ -166,6 +166,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     lines = set()
     references, hunks = set(), {}
     notices, contracts, forwarded = [], [], {}
+    property_rows = []
     page = None
     in_hunk = False
     if len(patch) > 2_000_000:
@@ -192,6 +193,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
             number = first
             removed_one = row.split(" ", 3)[1].partition(",")[2] in ("", "1")
             single = size == 1 and removed_one
+            inserted = row.split(" ", 3)[1].endswith(",0")
             old_return = None
             if page in manuals:
                 old, _, deleted = row.split(" ", 3)[1][1:].partition(",")
@@ -216,6 +218,9 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
             if row.startswith("-") and removed_one and 1 < size <= 128 and len(row) <= 1025 and "@return" in row:
                 old_return = row[1:]
             if row.startswith("+"):
+                if (single and previous.startswith("-")) or (inserted and number == first):
+                    return_contracts.property_change(property_rows, page, number, previous[1:] if single else "",
+                                                     row[1:], limits)
                 if single and previous.startswith("-"):
                     replacements.source_address(page, number, previous[1:], row[1:], limits)
                     return_contracts.observe(contracts, page, number, previous[1:], row[1:], limits)
@@ -267,6 +272,8 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
         changes.constructors = call_examples.bind(forwarded, files, read_contract, limits)
     if any(p.endswith("/__init__.py") for p in code):
         changes.public_options = public_options.bind(graph, lines, code, files, read_contract, limits)
+    changes.property_locations = return_contracts.property_locations(
+        property_rows, facts, read_contract, files, navigation.current_manual, limits)
     replacements.bind(facts, reviews, limits)
     reviews.extend(reference_review.review(root, base, facts, references, hunks, limits, replacements))
     if removed_read:
@@ -276,7 +283,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     if not lines:
         return set()
     # Keep exact added lines separate from unit starts inferred for semantic ranking.
-    if hints and manuals:
+    if (hints or changes.property_locations) and manuals:
         changes.manual_edits = {(p, n) for p, n in lines if p in manuals}
     for f in facts:
         if f["kind"] != "doc.unit" or f["file"] not in pages:

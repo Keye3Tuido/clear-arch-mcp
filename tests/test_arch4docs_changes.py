@@ -736,6 +736,79 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_property_prose_needs_a_shared_sentence_and_matching_field(self):
+        old = "A failed upload counts as a completed operation for quota purposes."
+        new = "A failed upload is excluded when calculating the available quota."
+        source = "export interface Options {\n/**\n * " + old + "\n */\nreadonly quota: number;\n}\n"
+        body = "## quota\n\n" + old + "\n"
+        self.write("api.d.ts", source)
+        self.write("guide.md", body + "\n## history\n\n" + old)
+        self.write("item.md", "- `quota` - Details. " + old)
+        self.write("other.md", "## count\n\n" + old + "\n\n- `count` - See `quota`. " + old)
+        self.write("code.md", "## quota\n\n```text\n" + old + "\n```\n")
+        self.write("weak.md", body.replace("failed", "successful"))
+        for path in ("CHANGELOG.md", "tests/guide.md", "config.md"):
+            self.write(path, body)
+        self.commit()
+        self.write("api.d.ts", source.replace(old, new))
+        data, summary = reports.context(self.root, ())
+        self.assertIn("shared wording", summary)
+        for docs in (data["architecture"]["documents"], self.check(scope="changed")["architecture"]["documents"]):
+            rows = [r for r in docs["maintenance"]["items"] if r.get("match") == "property_prose"]
+            self.assertCountEqual([(r["file"], r["line"], r["target_line"]) for r in rows],
+                                  [("guide.md", 3, 3), ("item.md", 1, 3)])
+            self.assertNotIn(new, str(rows))
+        self.write("guide.md", body.replace(old, new))
+        self.write("item.md", "- `quota` - Details. " + new)
+        self.assertNotIn("property_prose", str(self.view()))
+
+    def test_property_prose_uses_an_anchor_for_insertions_and_respects_limits(self):
+        old = "当服务器正在处理上一次请求时，客户端会等待连接释放。"
+        added = "如果连接已关闭，客户端会直接退出并返回错误。"
+        source = "export interface Config {\n/**\n * " + old + "\n */\nwait: boolean;\n}\n"
+        body = "## wait\n\n" + old
+        self.write("api.d.ts", source)
+        self.write("guide.md", body)
+        self.commit()
+        self.write("api.d.ts", source.replace(old, old + "\n * " + added))
+        self.assertIn("property_prose", str(self.view()))
+        self.write("guide.md", body + "\n\n连接关闭时会报错并退出。")
+        self.write("other.md", body)
+        rows = [r for r in self.view()["maintenance"]["items"] if r.get("match") == "property_prose"]
+        self.assertEqual([(r["file"], r.get("manual_revision_line")) for r in rows],
+                         [("other.md", None), ("guide.md", 5)])
+        self.write("other.md", "# Other\n")
+        self.write("guide.md", body + "\n\n" + added)
+        self.assertNotIn("property_prose", str(self.view()))
+        self.write("guide.md", body + "\n\n" + added.replace("客户端", "[客户端](#wait)"))
+        self.assertNotIn("property_prose", str(self.view()))
+        self.write("guide.md", body + "\n\n## second\n\n" + body)
+        self.assertNotIn("property_prose", str(self.view()))
+        self.write("guide.md", body)
+        self.write("api.d.ts", source.replace(old, old.replace("服务器", "`服务器`")))
+        self.assertNotIn("property_prose", str(self.view()))
+        self.write("api.d.ts", source.replace(old, added))
+        self.write("guide.md", body + "\n\n" + ("Short.\n\n" * 260))
+        self.assertIn("property_prose_budget", self.view()["discovery_limits"])
+
+    def test_property_prose_excludes_examples_private_and_ambiguous_members(self):
+        old = "Only active accounts are eligible for the automatic discount."
+        source = "export interface Policy {\n/**\n" + old + "\n*/\nactive: boolean;\n}\n"
+        names = ("api.d.ts", "other.d.ts", "config.d.ts", "api.test-d.ts")
+        for p in names:
+            self.write(p, source)
+        self.write("guide.md", "## active\n\n" + old)
+        self.commit()
+        new = source.replace("active accounts", "verified accounts")
+        for p in names[2:]:
+            self.write(p, new)
+        for start in ("/** @internal", "/** @example", "/** @private", "/**\n```"):
+            self.write("api.d.ts", new.replace("/**", start))
+            self.assertNotIn("property_prose", str(self.view()))
+        for p in names[:2]:
+            self.write(p, new)
+        self.assertNotIn("property_prose", str(self.view()))
+
     def test_count_scope_checks_public_text_only(self):
         path = "config.py"
         self.write(path, "MAX_RECORDS = 12\n")

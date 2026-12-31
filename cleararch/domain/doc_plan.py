@@ -41,7 +41,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
         return None
     buckets = {k: [] for k in ("edited_risk", "remaining_copy", "review_navigation", "repair_reference", "recheck_relation",
                                "resolve_conflict", "disambiguate", "module_format", "direct", "review_resource",
-                               "review_addition", "related_name", "heading", "option", "behavior", "constraint",
+                               "revised_contract", "review_addition", "related_name", "heading", "option", "behavior", "constraint",
                                "compare", "sync", "possible_use", "review_proposition", "other_mentions",
                                "edited_names", "archive", "base_missing")}
     priority = deferred = deferred_anchors = deferred_labels = edited_names = 0
@@ -205,7 +205,8 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                 buckets["direct"].append({"file": name, "line": line, "action": "possible_use",
                                           "target": target, "match": origin, "example_context": context})
             continue
-        if origin in ("count_scope", "behavior", "return_contract", "property_note", "previous_text", "previous_link",
+        if origin in ("property_prose", "count_scope", "behavior", "return_contract", "property_note",
+                      "previous_text", "previous_link",
                       "source_address", "public_option", "constructor_arity", "build_command",
                       "package_version", "package_context", "package_api"):
             key = (name, line, "possible_use", *option, origin)
@@ -215,12 +216,19 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                 # A likely external move should not hide broken internal links or conflicts.
                 group = {"count_scope": "direct", "public_option": "direct", "constructor_arity": "direct", "behavior": "behavior",
                          "source_address": "direct", "package_api": "behavior", "package_context": "option",
-                         "return_contract": "direct", "property_note": "direct"}.get(origin, "remaining_copy")
+                         "return_contract": "direct", "property_note": "direct",
+                         "property_prose": "direct"}.get(origin, "remaining_copy")
+                if origin == "property_prose" and option[3]:
+                    group = "revised_contract"
                 bucket = buckets[group]
                 if len(bucket) < offset + _PAGE:
                     row = {"file": name, "line": line, "action": "possible_use",
                            "target": option[0], "target_line": option[1], "match": origin}
-                    if origin == "count_scope":
+                    if origin == "property_prose":
+                        row.update(edited_name=option[2], status="candidate")
+                        if option[3]:
+                            row["manual_revision_line"] = option[3]
+                    elif origin == "count_scope":
                         row.update(edited_name=option[2], limit_line=option[3], status="candidate")
                     elif origin == "public_option":
                         row.update(edited_name=option[2], base_class=option[3], parameter=option[4], option_type=option[5])
@@ -269,7 +277,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
         rows = [r for group in buckets.values() for r in group]
         result = {"total": len(seen), "items": rows[offset:offset + _PAGE]}
         cues = ("edited_risk", "remaining_copy", "review_navigation", "module_format", "direct", "review_resource", "review_addition",
-                "related_name", "heading", "option", "behavior")
+                "related_name", "heading", "option", "behavior", "revised_contract")
         if deferred:
             result["base_missing_total"] = deferred
         if deferred_labels:

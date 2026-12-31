@@ -156,6 +156,7 @@ class Changes:
         self.changed_sources = set()
         self.events = {}
         self.contracts = {}
+        self.property_locations = {}
         self.constructors = {}
         self.public_options = {}
         self.manual_edits = set()

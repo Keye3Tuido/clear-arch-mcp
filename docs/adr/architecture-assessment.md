@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 4 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 5 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 不把计数疑问标为事实冲突 Reason: 文件变化无法证明计数逻辑变化。中英文反例、历史回放和已经明确计数的段落验证提示条件。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 单独限制计数线索的扫描范围 Reason: 按引用与段落分别限额，重复内容仅提供一处过滤提示，保留全部常规声明引用。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 区分语句识别和清单展示 Reason: 核心层按唯一声明和正文证据定位过滤条件，领域层保留声明和限制行，展示层说明如何复核。
-- **DEP-07** [evidence matches] (2027-01-01, agent): 计数范围核对沿用现有读取端口 Reason: 只对公开手册复用摘要校验和示例读取预算，受保护源码保持原差异读取限制。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 区分新条件、旧句残留与人工改写 Reason: 插入按相邻句定位，替换按撤回句定位，编辑行只能辅助复核，不能证明条件已覆盖。两库实测人工改写仍有五处候选。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 以属性名和共享完整句共同约束匹配 Reason: 同名同引言无法消歧的插入不归属任一重载。历史、示例与私密路径受保护，预算到达时明确提示。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 按注释、正文定位和复核顺序划分职责 Reason: 核心层识别属性、同名标题及旧句，领域层把已编辑段落放在未改命中后，适配层显示目标行和复核要求。
+- **DEP-07** [evidence matches] (2027-01-01, agent): 声明和手册沿用现有受限读取 Reason: 新增属性注释复用四文件缓存和手册摘要核对，旧句和新句仅在本次分析中使用。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 缓存仅增加有界的不可变旧声明位置 Reason: 保留单项替换策略，不存储源码、文档正文或语法树。超额或核验失败时不发布快照。并发调用仍可能降低命中率。

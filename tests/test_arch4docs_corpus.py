@@ -896,6 +896,28 @@ class HistoricalChanges(Documents):
         self.assertEqual((row["file"], row["line"], row["detail"]["target"], row["detail"]["target_line"]),
                          ("reference.md", 5, "readme.md", 45))
 
+    def test_retry_property_prose_finds_changed_and_inserted_conditions(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "p-retry"
+        if not repo.is_dir():
+            self.skipTest("requires p-retry under ARCH4DOCS_HISTORY")
+        rev = "ece57b2920f5185d60e755fa516133411af1c938"
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        def hits():
+            work = service.context(self.root)["architecture"]["documents"]["maintenance"]
+            return [(row["line"], row["target_line"]) for row in work["items"]
+                    if row.get("match") == "property_prose" and row["target"] == "index.d.ts"]
+
+        for path in ("index.d.ts", "readme.md"):
+            self.write(path, read(rev + "^", path))
+        self.commit()
+        self.write("index.d.ts", read(rev, "index.d.ts"))
+        self.assertEqual(hits(), [(115, 89), (165, 141), (181, 157), (193, 169), (202, 180), (228, 209)])
+        self.write("readme.md", read(rev, "readme.md"))
+        self.assertFalse(hits())
+
     def test_pydantic_count_scope_follows_a_public_manual_reference(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "pydantic-settings"
         if not repo.is_dir():

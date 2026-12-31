@@ -126,6 +126,7 @@ INSTRUCTIONS = (
     "For count_scope check which items count toward the limit, even if skipped later. Verify before editing. "
     "For option_requirement check whether the changed option also needs the methods in the existing rule. "
     "Trace each call path, including sync and async variants, before extending a condition. "
+    "For property_prose review shared wording and newly added conditions against the changed declaration. "
     "For property_note check the changed option comment against the old manual note. Preserve the original "
     "constraints and link to the related section when it explains a new exception or workaround. "
     "For return_contract compare the old manual sentence with the changed return annotation. "

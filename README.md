@@ -167,6 +167,8 @@ python -m unittest discover -s tests -t .
 
 ### Arch4Docs 的测试语料
 
+[类型声明与手册复测](docs/arch4docs.md#类型声明与手册复测) 用 [p-retry ece57b2](https://github.com/sindresorhus/p-retry/commit/ece57b2920f5185d60e755fa516133411af1c938)（[MIT](https://github.com/sindresorhus/p-retry/blob/ece57b2920f5185d60e755fa516133411af1c938/license)）核对改写和新增的条件，用 [globby b807852](https://github.com/sindresorhus/globby/commit/b8078522e0d5895b9cb7be74253161d9d5bc1cb3)、[19e1fce](https://github.com/sindresorhus/globby/commit/19e1fce28f0fd2cf95b973d772009ba9a74786c6) 和 [51555b2](https://github.com/sindresorhus/globby/commit/51555b26d780002f2fe7b2aaddc45f36d8ad339d)（[MIT](https://github.com/sindresorhus/globby/blob/b8078522e0d5895b9cb7be74253161d9d5bc1cb3/license)）核对带链接的措辞和同名属性。上游文件只作为本地输入，不执行或分发。将 `ARCH4DOCS_HISTORY` 指向包含 `p-retry` 的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_retry_property_prose_finds_changed_and_inserted_conditions` 可复现六处定位。
+
 [Pydantic Settings 计数范围复测](docs/arch4docs.md#pydantic-settings-计数范围复测) 只从本地 Git 读取 [fead37e](https://github.com/pydantic/pydantic-settings/commit/fead37e6dadb22b3e48d6f8c7de6f1b079e41211) 及父版本的源码与手册（[MIT](https://github.com/pydantic/pydantic-settings/blob/fead37e6dadb22b3e48d6f8c7de6f1b079e41211/LICENSE)）。测试验证能否从公开手册发现计数范围不明确的段落，不执行或分发上游程序。将 `ARCH4DOCS_HISTORY` 指向包含 `pydantic-settings` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_pydantic_count_scope_follows_a_public_manual_reference`。
 
 [语料测试和历史回放](tests/test_arch4docs_corpus.py) 从本地 Git 仓库读取指定版本。下表列出语料快照或历史选样起点，自动化回放提交见测试文件。p-queue 和 Starlette 用于[跨仓维护评测](docs/arch4docs.md#跨仓维护评测)，分别检验事件与类型说明、请求手册与历史归档。完整文档和附件不随 ClearArch 分发。

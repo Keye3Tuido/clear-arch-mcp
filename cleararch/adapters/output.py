@@ -107,6 +107,8 @@ def _architecture(data: dict) -> list[str]:
                     lines.append("Some cross-option requirements could not be checked.")
                 if any(v.startswith("property_note_") for v in limits):
                     lines.append("Some option notes could not be checked against the manual.")
+                if any(v.startswith("property_prose_") for v in limits):
+                    lines.append("Partial comparison of declaration comments and manual wording.")
                 if any(v.startswith("return_contract_") for v in limits):
                     lines.append("Some return contracts could not be verified. Check declarations and overloads.")
                 if any(v.startswith("option_case_") for v in limits):
@@ -265,6 +267,10 @@ def _architecture(data: dict) -> list[str]:
                                    f"at manual line {row['limit_line']}. Target is the declaration]")
                     elif row.get("match") == "option_requirement":
                         marker += f" [check whether {row['edited_name']} also needs these existing methods]"
+                    elif row.get("match") == "property_prose":
+                        marker += " [compare the shared wording with the changed declaration, including exceptions]"
+                        if row.get("manual_revision_line"):
+                            marker += f" [manual edited at line {row['manual_revision_line']}, verify coverage]"
                     elif row.get("match") == "property_note":
                         marker += " [compare the option note with its declaration and check related sections]"
                     elif row.get("match") == "return_contract":

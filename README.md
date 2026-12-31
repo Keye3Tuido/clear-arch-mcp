@@ -223,6 +223,8 @@ Commander.js 的 [选项存储方式变更](https://github.com/tj/commander.js/c
 
 [p-limit 和 HTTP Core 的首次修订评测](docs/arch4docs.md#p-limit-和-http-core-的首次修订评测) 对照单页 API 说明、使用示例和多页手册的同步范围。使用下列 Git 版本的历史文件在临时目录评测，不执行上游代码，不分发上游文档。
 
+[HTTP Core 构造参数复测](docs/arch4docs.md#http-core-构造参数复测) 使用 [80d21ee](https://github.com/encode/httpcore/commit/80d21eefe5bcd7f5e8ee333e7ec043dec5e168bd) 和父版本的源码与手册作为测试输入（[BSD-3-Clause](https://github.com/encode/httpcore/blob/80d21eefe5bcd7f5e8ee333e7ec043dec5e168bd/LICENSE.md)）。Arch4Docs 独立实现参数转发和示例调用的静态比较。将 `ARCH4DOCS_HISTORY` 指向包含 `httpcore` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_httpcore_forwarding_reaches_incompatible_constructor_example`。
+
 [Ora 和 python-dotenv 的独立评测](docs/arch4docs.md#ora-和-python-dotenv-的独立评测) 用终端交互、配置加载和工具迁移检验首次修订。评测只读取下列版本及其历史中的文件，不执行上游程序。
 
 | 来源 | 版本 | 该版本的上游许可 |

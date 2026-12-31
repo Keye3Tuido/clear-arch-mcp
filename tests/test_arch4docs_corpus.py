@@ -896,6 +896,33 @@ class HistoricalChanges(Documents):
         self.assertEqual((row["file"], row["line"], row["detail"]["target"], row["detail"]["target_line"]),
                          ("reference.md", 5, "readme.md", 45))
 
+    def test_httpcore_forwarding_reaches_incompatible_constructor_example(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "httpcore"
+        if not repo.is_dir():
+            self.skipTest("requires httpcore under ARCH4DOCS_HISTORY")
+        rev = "80d21eefe5bcd7f5e8ee333e7ec043dec5e168bd"
+        source = "httpcore/_models.py"
+        manual = "docs/extensions.md"
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        def hits():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [(v["file"], v["line"], v["target_line"], v["signature_line"], v["positional_limit"],
+                     v["positional_count"]) for v in docs.get("maintenance", {}).get("items", [])
+                    if v.get("match") == "constructor_arity" and v["target"] == source]
+
+        for path in (source, "httpcore/__init__.py", manual, "docs/requests-responses-urls.md"):
+            self.write(path, read(rev + "^", path))
+        self.commit()
+        self.write(source, read(rev, source))
+        self.assertEqual(hits(), [(manual, 218, 361, 255, 1, 4)])
+        self.write(manual, b"# Introduction\n\n" + read(rev + "^", manual))
+        self.assertEqual(hits(), [(manual, 220, 361, 255, 1, 4)])
+        self.write(manual, read(rev, manual))
+        self.assertFalse(hits())
+
     def test_book_install_pin_reaches_other_chapters(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "book"
         if not repo.is_dir():

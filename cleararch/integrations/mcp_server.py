@@ -95,6 +95,7 @@ INSTRUCTIONS = (
     "Preserve local history, links and attachments. Check redirects and repair relative links when moving a page. "
     "An external destination alone does not prove that old content was migrated. For review_site_navigation "
     "check the suggested group and any intentional exclusions before listing a new page. "
+    "For constructor_arity verify the example against the signature and the intended behavior of the forwarded option. "
     "For build_command compare the whole command block with the changed Make target and dependencies. "
     "Check related developer and documentation workflows separately. Do not assume the same runner for end users. "
     "For review_behavior_limit inspect the source through evidence_line and nearby tests. Verify user-visible "

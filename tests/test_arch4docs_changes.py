@@ -736,6 +736,69 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_forwarded_keyword_checks_only_unambiguous_positional_overflow(self):
+        path = "src/inbox/_types.py"
+        source = ("class Envelope:\n    def __init__(self, body='', *, color=None): pass\n\n"
+                  "def wrap(data):\n    return Envelope()\n")
+        revised = source.replace("Envelope()", "Envelope(color=data['color'])")
+        self.write(path, source)
+        self.write("src/inbox/__init__.py", "from ._types import Envelope\n")
+        block = ("```python\nimport inbox\ninbox.Envelope(\n  'a', 'red')\n"
+                 "inbox.Envelope('a', color='red')\ninbox.Envelope()\nother.Envelope('a', 'b')\n"
+                 "inbox.Envelope(*items, 'b')\n# inbox.Envelope('a', 'b')\n"
+                 "raise RuntimeError('must not execute')\n```\n")
+        self.write("docs/use.md", block + block.replace("import inbox", "from other import inbox")
+                   + block.replace("python", "javascript") + "\n## History\n\n" + block)
+        self.write("tests/input.md", block)
+        self.write("CHANGELOG.md", block)
+        self.commit()
+        self.write(path, revised)
+        data, summary = reports.context(self.root, ())
+        self.assertIn("2 positional arguments, limit 1", summary)
+        for docs in (data["architecture"]["documents"], self.check(scope="changed")["architecture"]["documents"]):
+            row, = [v for v in docs["maintenance"]["items"] if v.get("match") == "constructor_arity"]
+            self.assertEqual((row["file"], row["line"], row["target"], row["target_line"], row["signature_line"]),
+                             ("docs/use.md", 3, path, 5, 2))
+        for change in (revised.replace("*,", "*rest,"), revised.replace("*, ", ""),
+                       revised.replace("def __init__", "@classmethod\n    def __init__"),
+                       revised + "Envelope = factory()\n", revised.replace("['color']", "['other']")):
+            self.write(path, change)
+            self.assertNotIn("constructor_arity", str(self.view()))
+        self.write(path, revised)
+        self.write("src/inbox/__init__.py", "from ._other import Envelope\n")
+        self.assertNotIn("constructor_arity", str(self.view()))
+
+    def test_constructor_example_scan_reports_incomplete_comparison(self):
+        self.write("post.py", "class Tag:\n    def __init__(self, *, label): pass\n")
+        self.write("guide.md", "```py\npost.Tag(1)\n#" + "x" * 16500 + "\n```\n")
+        self.commit()
+        self.write("post.py", "class Tag:\n    def __init__(self, *, label): pass\n"
+                   "def read(values): return Tag(label=values['label'])\n")
+        self.assertIn("constructor_budget", self.view()["discovery_limits"])
+        self.write("guide.md", "```py\npost.Tag(1\n```\n")
+        self.assertIn("constructor_unverified", self.view()["discovery_limits"])
+        self.write("guide.md", "```py\n>>> read(values)\npost.Tag(1)\n>>> post.Tag(\n...  2)\n```\n")
+        docs = self.view()
+        self.assertNotIn("constructor_unverified", str(docs))
+        self.assertEqual([r["line"] for r in docs["maintenance"]["items"]
+                          if r.get("match") == "constructor_arity"], [4])
+        self.write("guide.md", "```py\npost.Tag(label=1)\n```\n")
+        self.assertNotIn("constructor_", str(self.view()))
+
+    def test_constructor_scan_shares_the_manual_read_budget(self):
+        old = "class Tag:\n    def __init__(self, *, label): pass\n"
+        self.write("post.py", old)
+        for i in range(75):
+            self.write(f"docs/n{i:02}.md", f"# Guide {i}\n\n```py\npost.Tag({i})\n```\n")
+        self.commit()
+        self.write("post.py", old + "def wrap(options): return Tag(label=options['label'])\n")
+        data, summary = reports.context(self.root, ())
+        docs = data["architecture"]["documents"]
+        self.assertIn("example_budget", docs["discovery_limits"])
+        self.assertIn("Partial example search", summary)
+        self.assertEqual(docs["maintenance"]["total"], 64)
+        self.assertEqual(self.view(offset=63)["maintenance"]["items"][0]["file"], "docs/n63.md")
+
     def test_runner_migration_preserves_existing_commands_and_skips_unrelated_examples(self):
         old = "test:\n\tpip install -e .\n\tpytest tests\nlint:\n\truff check .\n"
         self.write("Makefile", old)

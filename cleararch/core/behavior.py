@@ -78,6 +78,7 @@ class Changes:
         self.boundaries = []
         self.events = {}
         self.contracts = {}
+        self.constructors = {}
         self.requirements = {}
         self.hunk = []
         self.has_comment = False

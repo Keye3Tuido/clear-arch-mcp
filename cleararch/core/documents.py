@@ -6,8 +6,8 @@ from pathlib import Path
 from cleararch.domain import doc_plan, documents, knowledge
 from cleararch.domain.model import Violation
 
-from . import (additions, behavior, deprecations, doc_relations, document_edits, navigation, option_lists, option_scope,
-               ports, project_metadata, reference_review, return_contracts, site_navigation)
+from . import (additions, behavior, call_examples, deprecations, doc_relations, document_edits, navigation,
+               option_lists, option_scope, ports, project_metadata, reference_review, return_contracts, site_navigation)
 from .graph import Dep, Graph
 
 
@@ -164,7 +164,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
         return incomplete()
     lines = set()
     references, hunks = set(), {}
-    notices, contracts = [], []
+    notices, contracts, forwarded = [], [], {}
     page = None
     in_hunk = False
     if len(patch) > 2_000_000:
@@ -228,6 +228,8 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
                     deprecations.observe(notices, page, number, row[1:], previous[1:] if single else "", limits)
                 return_contracts.requirement(contracts, page, number, row[1:], limits)
                 return_contracts.function_options(contracts, page, number, row[1:], limits)
+                if page.endswith(".py"):
+                    call_examples.observe(forwarded, page, number, row[1:], limits)
                 changes.add(page, number, row[1:])
                 number += 1
             navigation.option_names(row[1:], hints, removed=row.startswith("-"))
@@ -260,6 +262,8 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     if lines:
         reviews.extend(return_contracts.callback_types(graph, facts, code, lines, navigation.current_manual,
                                                        read_contract, files, limits))
+    if forwarded and any(f["kind"] == "doc.unit" and f["detail"]["type"] == "literal" for f in facts):
+        changes.constructors = call_examples.bind(forwarded, files, read_contract, limits)
     replacements.bind(facts, reviews, limits)
     reviews.extend(reference_review.review(root, base, facts, references, hunks, limits, replacements))
     if removed_read:

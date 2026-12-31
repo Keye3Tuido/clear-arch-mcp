@@ -111,6 +111,8 @@ def _architecture(data: dict) -> list[str]:
                     lines.append("Some return contracts could not be verified. Check declarations and overloads.")
                 if any(v.startswith("option_case_") for v in limits):
                     lines.append("Partial coverage of command option tests. Check other changed cases.")
+                if any(v.startswith("constructor_") for v in limits):
+                    lines.append("Partial constructor comparison. Check remaining signatures and examples.")
                 if "behavior_budget" in limits:
                     lines.append("Partial comparison of behavior limits, comments and manual paragraphs. Check remaining scope.")
                 if "document_edit_budget" in limits:
@@ -232,6 +234,9 @@ def _architecture(data: dict) -> list[str]:
                         if "caption_links" in context:
                             marker += f" [shared caption with {context['caption_links']} links]"
                         marker += f" [verify linked example and output at lines {context['line']}-{context['end']}]"
+                    elif row.get("match") == "constructor_arity":
+                        marker += (f" [verify {row['edited_name']}: {row['positional_count']} positional arguments, "
+                                   f"limit {row['positional_limit']} at line {row['signature_line']}]")
                     elif row.get("match") == "option_requirement":
                         marker += f" [check whether {row['edited_name']} also needs these existing methods]"
                     elif row.get("match") == "property_note":

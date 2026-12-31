@@ -632,6 +632,29 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_runtime_change_only_reviews_current_project_requirements(self):
+        manifest = '[project]\nname = "demo"\nrequires-python = ">=3.9"\n'
+        self.write("pyproject.toml", manifest)
+        self.write("demo.py", "pass\n")
+        self.write("README.md", "Demo requires Python 3.9+.\n\n需要 Python 3.9 或以上版本。\n\n"
+                                "Old versions required Python 3.9+.\n\nDemo requires Python 3.90+.\n\n"
+                                "Demo requires Python 3.9.1+.\n\n```\nDemo requires Python 3.9+.\n```\n\n"
+                                "## Examples\n\nDemo requires Python 3.9+.\n")
+        self.write("secrets.md", "Demo requires Python 3.9+.\n")
+        self.write("tools/README.md", "Other requires Python 3.9+.\n")
+        self.write("old.md", "# Release notes\n\n## Version 1\n\nDemo requires Python 3.9+.\n")
+        self.commit()
+        self.write("pyproject.toml", manifest.replace("3.9", "3.10"))
+        for data in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            self.assertEqual([(r["file"], r["line"], r["match"]) for r in data["maintenance"]["items"]],
+                             [("README.md", 1, "runtime"), ("README.md", 3, "runtime")])
+        self.assertNotIn("maintenance", self.view("demo.py"))
+        self.assertFalse(self.graph()[0].deps)
+        self.write("pyproject.toml", manifest.replace("[project]", "[tool.docs]\n# [project]").replace("3.9", "3.10"))
+        self.assertNotIn("maintenance", self.view())
+        self.write("pyproject.toml", manifest + '[tool.docs]\nrequires-python = ">=3.10"\n')
+        self.assertNotIn("maintenance", self.view())
+
     def test_option_behavior_stays_with_exact_heading_and_visible_prose(self):
         self.write("api.py", "pass\n")
         original = ("# `in_scope`\n\nNOTE: This option does *not* hide pages.\n\n"

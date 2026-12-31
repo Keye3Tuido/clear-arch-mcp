@@ -116,7 +116,9 @@ def _architecture(data: dict) -> list[str]:
                     if target and row.get("target_line"):
                         target += f":{row['target_line']}"
                     marker = " [touches edit]" if row.get("touches_edit") else ""
-                    if row.get("match") == "option_behavior":
+                    if row.get("match") == "runtime":
+                        marker += f" [previous runtime requirement: {row['edited_name']}]"
+                    elif row.get("match") == "option_behavior":
                         marker += f" [possible reference to section option: {row['edited_name']}]"
                     elif row.get("edited_name"):
                         marker += f" [name match only: {row['edited_name']}]"

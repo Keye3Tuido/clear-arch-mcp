@@ -103,7 +103,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
         if identity in seen:
             continue
         seen.add(identity)
-        group = "heading" if origin in ("heading", "predicate", "return_value", "option_behavior") else "option"
+        group = "heading" if origin in ("heading", "predicate", "return_value", "option_behavior", "runtime") else "option"
         if origin == "inline":
             if (name, option) in inline_seen:
                 group = "other_mentions"

@@ -152,7 +152,7 @@ def link(root: Path, graph: Graph, inventory: list[str] | None = None, *, is_doc
     return issues
 
 
-def _edited_units(root, facts, scope, base, hints, returns):
+def _edited_units(root, facts, scope, base, hints, returns, runtime):
     """Rank only. Keep file-level evidence on missing history, deletion or large changes."""
     pages = {f["file"] for f in facts if f["kind"] == "doc.file" and f["file"] in scope}
     # Include already bound endpoints even for languages outside symbol search.
@@ -160,9 +160,11 @@ def _edited_units(root, facts, scope, base, hints, returns):
                  if f["kind"] in ("doc.candidate", "doc.relation", "doc.mention")
                  and f["detail"].get("target") in scope)
     code = navigation.code_paths(scope)
+    manifest = scope & {"pyproject.toml"}
     # Optional discovery must not displace existing document endpoints in large edits.
-    if len(pages | code) <= 32 and sum(map(len, pages | code)) <= 4096:
-        pages.update(code)
+    optional = code | manifest
+    if len(pages | optional) <= 32 and sum(map(len, pages | optional)) <= 4096:
+        pages.update(optional)
     if not pages or len(pages) > 32 or sum(map(len, pages)) > 4096 or base.startswith("-"):
         return set()
     try:
@@ -189,9 +191,12 @@ def _edited_units(root, facts, scope, base, hints, returns):
             if len(lines) + size > 8192:
                 hints.clear()
                 returns.clear()
+                runtime.clear()
                 return set()
             lines.update((page, n) for n in range(first, first + size))
             in_hunk = True
+        elif in_hunk and page == "pyproject.toml" and row.startswith("+") and previous.startswith("-"):
+            navigation.runtime_change(root, previous[1:], row[1:], runtime)
         elif in_hunk and page in code and row.startswith(("+", "-")):
             navigation.option_names(row[1:], hints, removed=row.startswith("-"))
             if (row.startswith("+") and previous.startswith("-") and page.endswith((".py", ".pyi"))
@@ -239,12 +244,13 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
             cross_file = any(p in graph.files and p not in pages for p in focus)
         ordinary = scope and not query.strip()
         dirty = scope & lookup[5] if lookup and len(lookup) > 5 else scope
-        hints, returns = {}, {}
-        edited = (_edited_units(root, facts, dirty & graph.files, doc_base, hints, returns)
+        hints, returns, runtime = {}, {}, {}
+        tracked = (dirty & graph.files) | (dirty & {"pyproject.toml"}) if ordinary else set()
+        edited = (_edited_units(root, facts, tracked, doc_base, hints, returns, runtime)
                   if ordinary and dirty and doc_base else set())
         limits = set()
         paths_changed = navigation.code_paths(dirty, limits) if ordinary else ()
-        evidence = navigation.option_evidence(root, facts, hints, returns, limits, paths_changed)
+        evidence = navigation.option_evidence(root, facts, hints, returns, limits, paths_changed, runtime)
         mentions = navigation.edited_mentions(facts, edited) if edited else set()
         leads = navigation.proposition_leads(facts, scope, edited) if ordinary else ()
         if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file, leads=leads,

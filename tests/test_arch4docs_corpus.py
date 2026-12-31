@@ -193,6 +193,33 @@ class HistoricalChanges(Documents):
         self.assertEqual(before, {p: (self.root / p).read_bytes() for p in before})
         return points
 
+    def test_httpx_python_floor(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "httpx"
+        revision = "b40c04dfa604db0a5f9b48c12268c0a0c63c71d2"
+        expected = {"README.md": 106, "README_chinese.md": 104, "docs/index.md": 147}
+
+        def read(rev, name):
+            return subprocess.check_output(["git", "-C", str(repo), "show", rev + ":" + name])
+
+        sources = ["pyproject.toml", "httpx/_compat.py"]
+        for name in [*expected, *sources]:
+            self.write(name, read(revision + "^", name))
+        self.commit()
+        for name in sources:
+            self.write(name, read(revision, name))
+            for report in (service.context(self.root), self.check(scope="changed")):
+                work = report["architecture"]["documents"]["maintenance"]
+                self.assertEqual({(r["file"], r["line"]) for r in work["items"] if r.get("match") == "runtime"},
+                                 set(expected.items()))
+        for name, line in expected.items():
+            doc = self.root / name
+            original = doc.read_bytes().splitlines(keepends=True)
+            original[line - 1] = original[line - 1].replace(b"3.7+", b"3.8+")
+            doc.write_bytes(b"".join(original))
+            self.assertEqual(doc.read_bytes(), read(revision, name))
+        work = service.context(self.root)["architecture"]["documents"].get("maintenance", {})
+        self.assertFalse(any(r.get("match") == "runtime" for r in work.get("items", ())))
+
     def test_httpx_transport(self):
         rows = [("docs/advanced/transports.md", 60, "Client(app="), ("docs/async.md", 216, "AsyncClient(app=")]
         hits = self.replay("httpx", "cabd1c095e52e2f67ab63ec17941d3a539d7c877", rows)

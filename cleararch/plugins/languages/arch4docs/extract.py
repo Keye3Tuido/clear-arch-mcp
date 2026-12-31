@@ -17,7 +17,9 @@ import markup
 _INERT = {"metadata", "comment", "literal", "opaque"}
 _OPTION_SUBJECT = re.compile(
     r"(?:(?:note|warning|注意|警告)[:：]\s*)?(?:this (?:option|setting|parameter)\b|[此该本](?:选项|设置|参数))", re.I)
-
+_RUNTIME = re.compile(
+    r"(?:(?P<project>[\w.-]{1,64})[ \t]+)?(?:requires?|needs?|要求|需要)[ \t]+Python[ \t]+"
+    r"(?P<version>\d{1,2}\.\d{1,3})(?:\+|[ \t]*或以上)(?:[ \t]*版本)?[。.]?", re.I)
 
 
 def _prose(body, kind, detail):
@@ -88,6 +90,7 @@ def _facts(path, digest, content):
     contexts, ordinal, parsed, shapes = _scopes(lines, parts, refs)
     heading_path = []
     option = None
+    history_level = None
     scopes = []
     lead = None
     pending_limits = {} if claims.EXEMPT_CUE.search(content) else None
@@ -128,12 +131,18 @@ def _facts(path, digest, content):
             if condition := claims.premise(lines[start], start + 1, title):
                 conditions = (*conditions, condition)
             scopes.append((example, claims.heading_actor(title, lines[start], start + 1, parent), conditions))
+            if history_level is None or level <= history_level:
+                history_level = level if re.match(
+                    r"(?:history|changelog|release notes|previous versions)\b|历史|发布记录|更新日志", title, re.I) else None
             label = title.strip("\x60")
             option = label if not example and re.fullmatch(r"[a-zA-Z]\w{2,63}", label) else None
             unit.update(title=title[:256], level=level)
         elif option and kind in {"paragraph", "warning"} and _OPTION_SUBJECT.match(body):
             # Preserve only the nearest heading, never a resolved pronoun binding.
             unit["option_subject"] = option
+        if (kind == "paragraph" and history_level is None and (not scopes or not scopes[-1][0])
+                and (runtime := _RUNTIME.fullmatch(body))):
+            unit["runtime"] = [runtime["version"], (runtime["project"] or "").casefold()]
         unit["section"] = stack[-1][1] if stack else ""
         # A moved paragraph may still belong to the same section. The same words
         # under a different heading are not sufficient to reuse a semantic decision.

@@ -12,15 +12,16 @@ _BROKEN = {"missing-file", "missing-anchor", "missing-definition", "unverified-a
            "ambiguous-anchor", "ambiguous"}
 
 
-def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edited=(), mentions=(), evidence=()):
+def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edited=(), mentions=(),
+                evidence=(), resources=()):
     """Direct evidence for an ordinary change. Never promote spelling matches to edges."""
     terms = {word.strip("`").casefold() for word in query.split()[:8]
              if 2 <= len(word) <= 100 and word.strip("`").replace(".", "_").isidentifier()}
     if not focus and not terms:
         return None
     buckets = {k: [] for k in ("repair_reference", "recheck_relation", "resolve_conflict", "disambiguate",
-                               "direct", "related_name", "heading", "option", "constraint", "compare", "sync",
-                               "possible_use", "review_proposition", "other_mentions")}
+                               "direct", "review_resource", "related_name", "heading", "option", "constraint",
+                               "compare", "sync", "possible_use", "review_proposition", "other_mentions")}
     priority = 0
     seen = set()
     for f in facts:
@@ -35,6 +36,9 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                 action = "disambiguate" if status == "ambiguous" else "repair_reference"
             elif status == "resolved" and role in ("uses", "embed"):
                 action = "constraint"
+            elif status == "resolved" and role in ("asset", "navigation") and target in resources:
+                # A valid link can still have an outdated caption or download description.
+                action = "review_resource"
         elif kind == "doc.relation" and (related or any(
                 data.get(k, {}).get("file") in focus for k in ("source_candidate", "target_candidate"))):
             if status == "stale":
@@ -63,7 +67,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
         seen.add(identity)
         direct = (name, line) in edited or (target, data.get("target_line")) in edited
         urgent = action in {"repair_reference", "recheck_relation", "resolve_conflict", "disambiguate"}
-        priority += urgent or direct or changed_name
+        priority += urgent or direct or changed_name or action == "review_resource"
         bucket = buckets[action]
         if not urgent and (direct or changed_name):
             bucket = buckets["direct" if direct else "related_name"]
@@ -112,7 +116,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
     if seen:
         rows = [r for group in buckets.values() for r in group]
         result = {"total": len(seen), "items": rows[offset:offset + _PAGE]}
-        if priority and any(buckets[k] for k in ("direct", "related_name", "heading", "option")):
+        if priority and any(buckets[k] for k in ("direct", "review_resource", "related_name", "heading", "option")):
             result["priority_total"] = priority
             result["offset"] = offset
         return result

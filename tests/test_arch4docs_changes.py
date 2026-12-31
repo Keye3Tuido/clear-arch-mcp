@@ -632,6 +632,29 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_only_replaced_resources_prompt_review_of_unchanged_captions(self):
+        guide = self.write("guide.md", "![Panel](img/p.png)\n\n[Download](v1.pdf)\n\n"
+                                       "[Source](api.py) [Guide](other.md) ![Else](else/p.png)\n")
+        for name in ("img/p.png", "else/p.png", "v1.pdf", "api.py", "other.md"):
+            self.write(name, "before")
+        self.commit()
+        before = guide.read_bytes()
+        self.graph()
+        for name in ("img/p.png", "v1.pdf", "api.py", "other.md"):
+            self.write(name, "after")
+        for report in (service.context(self.root), self.check(scope="changed")):
+            work = report["architecture"]["documents"]["maintenance"]
+            self.assertEqual(work["priority_total"], 2)
+            self.assertEqual([(r["file"], r["line"], r["target"]) for r in work["items"]
+                              if r["action"] == "review_resource"],
+                             [("guide.md", 1, "img/p.png"), ("guide.md", 3, "v1.pdf")])
+        self.assertNotIn("maintenance", self.view("else/p.png"))
+        self.assertFalse(self.graph()[0].deps)
+        self.assertEqual(before, guide.read_bytes())
+        (self.root / "v1.pdf").unlink()
+        rows = self.view("v1.pdf")["maintenance"]["items"]
+        self.assertEqual([r["action"] for r in rows], ["repair_reference"])
+
     def test_option_hints_are_bounded_to_public_changes_and_examples(self):
         self.write("api.py", "def run(): pass\n")
         self.write("settings.py", "pass\n")

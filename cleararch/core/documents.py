@@ -240,7 +240,8 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         mentions = navigation.edited_mentions(facts, edited) if edited else set()
         leads = navigation.proposition_leads(facts, scope, edited) if ordinary else ()
         if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file, leads=leads,
-                                        edited=edited, mentions=mentions, evidence=evidence):
+                                        edited=edited, mentions=mentions, evidence=evidence,
+                                        resources=dirty - graph.files if ordinary else ()):
             result["maintenance"] = work
             if work["total"] > offset + len(work["items"]):
                 result["next_offset"] = offset + len(work["items"])

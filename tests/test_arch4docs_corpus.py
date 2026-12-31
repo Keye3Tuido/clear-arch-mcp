@@ -218,6 +218,25 @@ class HistoricalChanges(Documents):
                 finally:
                     case.doCleanups()
 
+    def test_mkdocs_replaced_screenshot(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "mkdocs"
+        revision = "fa52d3ae71251ae1c760cbe9b31caced816573d1"
+        asset = "docs/img/readthedocs.png"
+        data = subprocess.check_output(["git", "-C", str(repo), "archive", "--format=zip", revision + "^", "docs"])
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            for member in archive.namelist():
+                if member.startswith("docs/") and ".." not in Path(member).parts and not member.endswith("/"):
+                    self.write(member, archive.read(member))
+        self.commit()
+        self.graph()
+        self.write(asset, subprocess.check_output(["git", "-C", str(repo), "show", revision + ":" + asset]))
+        expected = {("docs/getting-started.md", 137), ("docs/user-guide/choosing-your-theme.md", 117)}
+        for report in (service.context(self.root), self.check(scope="changed")):
+            work = report["architecture"]["documents"]["maintenance"]
+            self.assertEqual(work["total"], 2)
+            self.assertEqual({(r["file"], r["line"]) for r in work["items"]
+                              if r["target"] == asset and r["action"] == "review_resource"}, expected)
+
     def test_httpx_status_reference_round_trip(self):
         revision = "18d7721c385bd06516d91b3e6e8c55c8af9ca7b6"
         row = ("docs/quickstart.md", 288, "https://httpstatuses.com/404")

@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 19, n/a 3, pass 18, review 7, warn 5.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 9 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 2 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | info | no module-level or static mutable state in inner layers |
@@ -93,11 +93,11 @@ Full project. 52 rules assessed: info 19, n/a 3, pass 18, review 7, warn 5.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
+- **CLS-01** [evidence matches] (2026-12-31, agent): 将变更资源的引用列入文档复核 Reason: 核心传递本次选择范围的非源码路径，领域按已解析引用生成弱复核提示，不读取附件内容，不生成架构依赖。
+- **CMP-01** [evidence matches] (2026-12-31, agent): 沿用按职责组织的模块 Reason: 在普通维护及历史回放测试中验证附件变更，未增加新类型。
+- **DEP-07** [evidence matches] (2026-12-31, agent): 保留领域诊断类型 Reason: 现有内层接口使用 Violation，共享诊断语义。附件复核只消费解析后的路径，不改变端口类型。
 - **CLS-03** [evidence matches] (2026-12-31, agent): 保留协议术语及公开工具名 Reason: checks 与 extract 是插件协议字段，文档提及它们用于说明调用方式，不形成技术相关的内层接口。
-- **CLS-01** [evidence matches] (2026-12-31, agent): 统一 Arch4Docs 标识并兼容旧项目选择 Reason: 适配器、评估和决策索引使用统一标识。配置解析归一化旧名称，索引从原始日志重建。
 - **CMP-06** [evidence matches] (2026-12-31, agent): 保留安装包与仓库各自的规则文本 Reason: 规则同时供离线安装和源码阅读使用，文档适配器使用指南统一在 arch4docs.md。
-- **CMP-01** [evidence matches] (2026-12-31, agent): 沿用按职责组织的模块 Reason: 配置兼容逻辑集中于配置解析，插件和测试仅更名，没有增加新类型。
-- **DEP-07** [evidence matches] (2026-12-31, agent): 保留领域诊断类型 Reason: 现有内层接口使用 Violation，共享诊断语义。改名不改变端口类型。
 - **TST-02** [historical] (2026-12-31, agent): 保留纯函数与项目测试两层验证。 Reason: 集合运算直接调用比较函数，ExemptionScope 使用隔离项目核对原文坐标及增量失效。
 - **BND-02** [historical] (2026-12-31, agent): 输出层只格式化结果。 Reason: 输出仅展示作用域状态、总数和行号，数值判断留在领域层。
 - **DEP-11** [historical] (2026-12-31, agent): 维持语言插件边界。 Reason: 中英文语句模式由 DocLang 提取，内层按用途和数值谓词判断，没有增加平台分支。

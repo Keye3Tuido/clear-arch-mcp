@@ -845,6 +845,32 @@ class HistoricalChanges(Documents):
         self.assertTrue(any(f["kind"] == "doc.link" and f["line"] == 833 and f["detail"]["status"] == "resolved"
                             and f["detail"].get("fragment") == "hooksbeforeretry" for f in self.graph()[0].facts))
 
+    def test_markdown_release_pages_follow_current_api_evidence(self):
+        if not (Path(os.environ["ARCH4DOCS_HISTORY"]) / "markdown").is_dir():
+            self.skipTest("requires Python-Markdown under ARCH4DOCS_HISTORY/markdown")
+        rev = "6f825aa753d672ec2d8ec5bc7b70d14b919d2fe1"
+        git = self.restore_site("markdown", rev)
+        files = ("markdown/core.py", "markdown/extensions/legacy_em.py", "markdown/inlinepatterns.py")
+        for path in files:
+            self.write(path, git("show", rev + "^:" + path))
+        self.commit()
+        for path in files:
+            self.write(path, git("show", rev + ":" + path))
+        docs = service.context(self.root)["architecture"]["documents"]
+        work = docs["maintenance"]
+        rows = list(work["items"])
+        self.assertIn("docs/extensions/api.md", {r["file"] for r in rows[:work["priority_total"]]})
+        while len(rows) < work["total"]:
+            page = service.context(self.root, doc_offset=len(rows))["architecture"]["documents"]
+            items = page["maintenance"]["items"]
+            self.assertTrue(items)
+            rows.extend(items)
+        self.assertEqual(len(rows), work["total"])
+        self.assertEqual(rows, sorted(rows, key=lambda r: bool(r.get("archive"))))
+        history = {(r["file"], r["line"]) for r in rows if r.get("archive")}
+        self.assertIn(("docs/change_log/index.md", 128), history)
+        self.assertIn(("docs/change_log/release-2.2.md", 35), history)
+
     def test_uvicorn_option_scope_points_to_both_protocols_and_manuals(self):
         if not (Path(os.environ["ARCH4DOCS_HISTORY"]) / "uvicorn").is_dir():
             self.skipTest("requires uvicorn under ARCH4DOCS_HISTORY")

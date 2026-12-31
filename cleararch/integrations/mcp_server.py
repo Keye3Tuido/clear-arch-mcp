@@ -120,6 +120,7 @@ INSTRUCTIONS = (
     "engines.node range before revising compatibility statements. "
     "For linked_example verify every manual linked to the changed source, including translated output. "
     "Use example_context to inspect nearby links, examples and output. Verify which behavior they illustrate. "
+    "Treat archive=true as historical context. Preserve past behavior unless correcting the record. "
     "If matches are absent or historical, try the existing operation alone. "
     "When priority_total is present, review that many leading maintenance items across pages first. "
     "Other evidence still matters for deletions, untracked files and changes beyond the edited lines. "

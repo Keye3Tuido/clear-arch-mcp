@@ -1184,6 +1184,38 @@ class OrdinaryMaintenance(Knowledge):
         rows = work["items"] + self.view(offset=12)["maintenance"]["items"]
         self.assertEqual({r["line"] for r in rows if r["file"] == "CHANGELOG.md"}, set(range(2, 16)))
 
+    def test_release_history_marks_only_unselected_uses_and_keeps_repairs(self):
+        self.write("api.py", "def run(timeout: int = 2): pass\n")
+        history = ["docs/change_log/index.md", "docs/change_log/release-2.2.md",
+                   "docs/release-notes/v1.2.md", "CHANGE_LOG.md", "CHANGELOG.md"]
+        current = ["docs/change_log/writing.md", "docs/release-2.2.md", "docs/changes/index.md",
+                   "docs/change_log/release-next.md", "guide.md"]
+        example = "```python\nrun(timeout=2)\n```\n"
+        for path in history + current:
+            self.write(path, example)
+        self.commit()
+        self.write("api.py", "def run(timeout: int = 3): pass\n")
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            work = docs["maintenance"]
+            self.assertEqual(work["priority_total"], len(current))
+            self.assertEqual([r.get("archive", False) for r in work["items"]], [False] * 5 + [True] * 5)
+            self.assertEqual({r["file"] for r in work["items"] if r.get("archive")}, set(history))
+        self.write(history[0], example + "\n[details](gone.md)\n")
+        selected = self.view(history[0])["maintenance"]["items"]
+        self.assertEqual(selected[0]["action"], "repair_reference")
+        self.assertFalse(any(row.get("archive") for row in selected))
+
+    def test_history_only_matches_are_labeled_and_searchable(self):
+        self.write("api.py", "def run(timeout: int = 2): pass\n")
+        self.write("docs/change_log/release-v2.1.md", "Use `timeout` here.\n")
+        self.commit()
+        self.write("api.py", "def run(timeout: int = 3): pass\n")
+        data, summary = reports.context(self.root, ())
+        row, = data["architecture"]["documents"]["maintenance"]["items"]
+        self.assertTrue(row["archive"])
+        self.assertIn("historical reference", summary)
+        self.assertTrue(self.view(query="timeout")["occurrences"][0]["archive"])
+
     def test_delegated_navigation_requires_one_unambiguous_public_list(self):
         site = ("nav:\n  - home.md\n  - News: news.md\n  - Guides: guides/\n"
                 "plugins:\n  - literate-nav:\n      nav_file: README.md\n")

@@ -13,12 +13,21 @@ _BROKEN = {"missing-file", "missing-anchor", "missing-definition", "unverified-a
 
 
 def is_archive(name):
-    stem = posixpath.splitext(posixpath.basename(name))[0].casefold().replace("_", "-")
-    base, _, version = stem.rpartition("-")
-    if base in {"changelog", "changes", "release-notes"} and all(
-            part.isdecimal() for part in version.removeprefix("v").split(".")):
+    folder, leaf = posixpath.split(name)
+    stem = posixpath.splitext(leaf)[0].casefold().replace("_", "-")
+    if stem in {"history", "changelog", "change-log", "changes", "release-notes", "更新日志", "变更记录"}:
         return True
-    return stem in {"history", "changelog", "changes", "release-notes", "更新日志", "变更记录"}
+    base, _, version = stem.rpartition("-")
+    if base in {"changelog", "change-log", "changes", "release-notes"}:
+        return all(part.isdecimal() for part in version.removeprefix("v").split("."))
+    # A changelog directory may also contain current contributor guides.
+    if not folder or posixpath.basename(folder).casefold().replace("_", "-") not in {
+            "changelog", "change-log", "changelogs", "release-notes", "更新日志", "变更记录"}:
+        return False
+    if stem in {"index", "readme"}:
+        return True
+    version = stem.removeprefix("release-").removeprefix("v")
+    return all(part.isdecimal() for part in version.split("."))
 
 
 def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edited=(), mentions=(),
@@ -90,6 +99,8 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
             bucket = buckets["archive"]
         if len(bucket) < offset + _PAGE:
             row = {"file": name, "line": line, "action": action}
+            if archived:
+                row["archive"] = True
             if direct:
                 row["touches_edit"] = True
             if former:
@@ -185,8 +196,10 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
         priority += group not in ("other_mentions", "archive")
         bucket = buckets[group]
         if len(bucket) < offset + _PAGE:
-            bucket.append({"file": name, "line": line, "action": action,
-                           "edited_name": option, "match": origin})
+            row = {"file": name, "line": line, "action": action, "edited_name": option, "match": origin}
+            if group == "archive":
+                row["archive"] = True
+            bucket.append(row)
     if seen:
         rows = [r for group in buckets.values() for r in group]
         result = {"total": len(seen), "items": rows[offset:offset + _PAGE]}

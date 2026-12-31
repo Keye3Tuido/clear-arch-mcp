@@ -111,25 +111,24 @@ components:
         for key in ("file_cycles", "component_cycles", "component_edges"):
             self.assertEqual(a[key], b[key])
 
-    def test_automatic_filter_runs_policy_and_identifies_unowned_source(self):
+    def test_external_source_has_owner_in_file_and_staged_checks(self):
         (self.root / "arch.yml").unlink()
-        src = "External/feature/entry.cpp"
-        write(self.root, src, '#include "../../right/b.h"\n')
+        src = "src/external/InAppPurchase/iap_controller.cpp"
+        write(self.root, src, '#include "../../../right/b.h"\n')
         data, text = reports.check(self.root, scope="files", files=[src], compact=True)
         self.assertEqual(data["files_checked"], 1)
-        self.assertFalse(data["passed"])
-        self.assertEqual(data["architecture"]["coverage"]["unowned"], [src])
-        self.assertIn(("STR-04", src), [(v["rule"], v["file"]) for v in data["blocking"]])
-        self.assertFalse(data["architecture"]["coverage"]["complete"])
+        self.assertEqual(data["architecture"]["coverage"]["unowned"], [])
+        owner = service._load(self.root).component_of(src)
+        self.assertIsNotNone(owner)
+        self.assertIn(("STR-04", src), [(v["rule"], v["file"]) for v in data["warnings"]])
+        self.assertNotIn("external/**", (self.root / "arch.yml").read_text())
         self.assertIn(src, text)
-        self.assertIn("External/**", (self.root / "arch.yml").read_text())
-        self.assertIn("report", data["guidance"])
-        self.assertIn("right/b.h", [d["target"] for d in data["architecture"]["boundaries"]])
-        self.assertIn(src, reports.context(self.root, [src])[1])
+        service.layout(self.root, updates=[{"component": owner.name, "layer": "adapters"}])
+        self.assertEqual(service._load(self.root).component_of(src).layer, "adapters")
         git(self.root, "add", "arch.yml", src)
         write(self.root, src, "int changed_after_staging;\n")
         staged = service.check(self.root, scope="staged")["architecture"]
-        self.assertTrue(any(d["file"] == src for d in staged["boundaries"]))
+        self.assertTrue(any(d["file"] == src and d["target"] == "right/b.h" for d in staged["component_edges"]))
 
     def test_unidirectional_edges_are_evidence_not_a_guessed_layer_violation(self):
         write(self.root, "right/b.h", "// leaf")
@@ -227,10 +226,10 @@ components:
             with (root / "arch.yml").open("a") as f:
                 f.write("ignore: [scripts/**]\n")
             legacy = service.check(root)
-            self.assertEqual(legacy["architecture"]["coverage"]["included"], ["scripts/task.py"])
+            self.assertTrue(any("removed legacy ignore scripts/**" in n for n in legacy["notes"]))
             self.assertEqual(legacy["files_checked"], 1)
 
-    def test_restore_legacy_scripts_only_on_explicit_layer_update(self):
+    def test_restore_legacy_scripts_before_layer_update(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             git(root, "init", "-q")
@@ -242,7 +241,7 @@ components:
             git(root, "add", "-A")
             git(root, "commit", "-qm", "legacy layout")
             before = service.check(root, scope="full")
-            self.assertEqual(before["files_checked"], 1)
+            self.assertEqual(before["files_checked"], 2)
             self.assertFalse(before["standard"]["meets_standard"])
             service.layout(root, updates=[{"component": "scripts", "layer": "main"}])
             after = service.check(root, scope="full")

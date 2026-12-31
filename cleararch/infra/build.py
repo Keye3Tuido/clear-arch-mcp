@@ -46,7 +46,7 @@ def links(root: Path, files: list[str]) -> tuple[list[dict], int]:
     pkgs: dict[str, str] = {}
     manifests = []
     for f in files:
-        if PurePosixPath(f).name == "package.json" and "/" in f and "node_modules" not in f:
+        if PurePosixPath(f).name == "package.json" and "/" in f:
             try:
                 data = json.loads((root / f).read_text(encoding="utf-8"))
             except (OSError, ValueError):

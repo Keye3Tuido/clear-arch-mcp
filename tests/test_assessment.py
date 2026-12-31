@@ -71,7 +71,7 @@ class AssessmentTest(unittest.TestCase):
         self.assertEqual(rules["BND-03"]["status"], "fail")      # SQL text in an inner layer
         self.assertEqual(rules["CLS-03"]["status"], "fail")      # technology in an interface name
         self.assertEqual(rules["CLS-04"]["status"], "warn")      # module-level mutable list
-        self.assertEqual(rules["TST-04"]["status"], "fail")      # test support inside production
+        self.assertEqual(rules["TST-04"]["status"], "review")  # a name is not proof
         self.assertEqual(rules["DEP-03"]["status"], "fail")      # outward dependency not inverted
 
     def test_semantic_rules_ask_the_agent(self):
@@ -425,12 +425,13 @@ class AssessmentTest(unittest.TestCase):
             res = service.can_depend(root, src, [dst])["results"][0]
             self.assertEqual((res["allowed"], res.get("rule")), (False, "STR-04"))
 
-    def test_hand_written_legacy_test_ignore_means_tests(self):
+    def test_hand_written_ignore_stays_an_ignore(self):
         root = mk({"src/domain/a.py": "x = 1\n", "tests/t.py": "x = 1\n",
                    "arch.yml": "version: 1\nlayers: [entities]\ncomponents:\n"
                                "  - { name: d, layer: entities, path: src/domain }\nignore: [tests/**]\n"})
         r = service.check(root, scope="full")
-        self.assertFalse(any("tests/**" in w for w in r["standard"]["weakened_settings"]))
+        self.assertFalse(service._load(root).is_test("tests/t.py"))
+        self.assertTrue(any("tests/**" in w for w in r["standard"]["weakened_settings"]))
         self.assertEqual([v for v in r["blocking"] if v["file"].startswith("tests/")], [])
 
     def test_code_in_a_component_without_layer_blocks_after_confirmation(self):
@@ -458,13 +459,20 @@ class AssessmentTest(unittest.TestCase):
         y.write_text(y.read_text() + "ignore: [tests/**]\n")
         service.check(root)
         text = y.read_text()
-        self.assertIn("tests: [tests/**]", text)
+        self.assertNotIn("tests: [tests/**]", text)
+        self.assertIsNotNone(service._load(root).component_of("tests/test_a.py"))
         self.assertNotIn("ignore: [tests/**]", text)
+
+    def test_platform_name_does_not_grant_an_exemption(self):
+        root = mk({"platform/logic.c": "#include <stm32f4xx.h>\n"})
+        rule = rules_of(service.check(root, scope="full"))["EMB-01"]
+        self.assertEqual(rule["status"], "review")
+        self.assertIn("platform/logic.c", rule["evidence"][0])
 
     def test_embedded_rules(self):
         root = mk({
             "src/hal/gpio.c": "#include <stm32f4xx.h>\nvoid gpio(void) {}\n",
-            "src/domain/logic.c": "#include <stm32f4xx.h>\n#include <pthread.h>\n__attribute__((interrupt)) void isr(void) {}\n",
+            "src/domain/platform/logic.c": "#include <stm32f4xx.h>\n#include <pthread.h>\n__attribute__((interrupt)) void isr(void) {}\n",
         })
         text = ("version: 1\nlayers: [entities, frameworks]\ncomponents:\n"
                 "  - { name: domain, layer: entities, path: src/domain }\n"
@@ -472,7 +480,7 @@ class AssessmentTest(unittest.TestCase):
         (root / "arch.yml").write_text(text)
         rules = rules_of(service.check(root, scope="full"))
         self.assertEqual([rules[k]["status"] for k in ("EMB-01", "EMB-02", "EMB-04")], ["fail", "fail", "fail"])
-        self.assertTrue(all("src/domain/logic.c" in rules[k]["evidence"][0] for k in ("EMB-01", "EMB-02", "EMB-04")))
+        self.assertTrue(all("src/domain/platform/logic.c" in rules[k]["evidence"][0] for k in ("EMB-01", "EMB-02", "EMB-04")))
 
     def test_no_false_positives_on_prose_constants_and_domain_names(self):
         root = mk({

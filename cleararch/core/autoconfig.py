@@ -10,7 +10,7 @@ that depend on inferred layers are reported as warnings (see ``LAYER_RULES``); r
 that do not depend on layers (cycles, tests, unregistered files) keep their severity.
 
 How components are found: every top-level directory that holds source files is a
-source root, except third-party and build directories. Test code is not recognised by
+source root. Test code is not recognised by
 name: the agent marks it with ``arch_layout(tests=[...])``, which moves it out of the
 component list into ``tests``. A root whose name is a
 layer keyword (``platform``, ``domain``...) is one component. Otherwise single-child
@@ -41,7 +41,8 @@ KEYWORDS = {
                    "drivers", "driver", "rendering", "render", "network", "net", "http", "io"},
     "main": {"main", "cmd", "bootstrap", "startup", "entry", "launcher", "composition"},
 }
-SKIP_ROOTS = {"third_party", "thirdparty", "3rdparty", "vendor",
+_OLD_TESTS = {"tests", "test", "spec", "specs", "__tests__"}
+_OLD_ROOTS = {"scripts", "third_party", "thirdparty", "3rdparty", "vendor",
               "vendors", "external", "externals", "deps", "dependencies", "node_modules", "build", "builds",
               "dist", "out", "target", "bin", "obj", "generated", "gen", "docs", "doc", "examples", "example",
               "samples", "sample", "tools", "ref", "benchmarks", "bench"}
@@ -84,14 +85,9 @@ def layer_of(name: str) -> str | None:
     return None
 
 
-# Below the top level only names that are clearly not first-party code are skipped:
-# "tools", "bin", "docs" or "scripts" inside src/ are usually real modules.
-SKIP_NESTED = {"third_party", "thirdparty", "3rdparty", "vendor",
+# Migration only. These names never determine whether a new source is checked.
+_OLD_NESTED = {"third_party", "thirdparty", "3rdparty", "vendor",
                "vendors", "external", "externals", "node_modules", "generated", "__pycache__"}
-
-
-def _skip(part: str, nested: bool = False) -> bool:
-    return part.startswith(".") or part.lower() in (SKIP_NESTED if nested else SKIP_ROOTS)
 
 
 def source_dirs(files: Iterable[str]) -> set[str]:
@@ -102,25 +98,21 @@ def source_dirs(files: Iterable[str]) -> set[str]:
     return out
 
 
-def _skipped_directory(file: str) -> str | None:
-    parts = file.split("/")[:-1]
-    for index, part in enumerate(parts):
-        if _skip(part, nested=index > 0):
-            return "/".join(parts[:index + 1])
-    return None
+def legacy_patterns(files: Iterable[str]) -> set[str]:
+    """Exact generated patterns across releases, including overlapping old filters."""
+    patterns = set()
+    for file in files:
+        parts = file.split("/")[:-1]
+        for index, part in enumerate(parts):
+            names = _OLD_NESTED if index else _OLD_ROOTS
+            if part.startswith(".") or part.lower() in names or part.lower() in _OLD_TESTS:
+                patterns.add("/".join(parts[:index + 1]) + "/**")
+    return patterns
 
 
 def infer(files: list[str]) -> tuple[list[dict], list[str]]:
     """(components, ignore patterns) for the given source files."""
-    ignore_set, keep = set(), []
-    for f in files:
-        skipped = _skipped_directory(f)
-        if skipped is None:
-            keep.append(f)
-        else:
-            ignore_set.add(skipped + "/**")
-    ignore = sorted(p for p in ignore_set if not any(p != q and p.startswith(q[:-2] + "/") for q in ignore_set))
-    dirs = source_dirs(keep)
+    dirs = source_dirs(files)
     comps: list[dict] = []
 
     def has_sources(d: str) -> bool:
@@ -132,7 +124,7 @@ def infer(files: list[str]) -> tuple[list[dict], list[str]]:
         for x in dirs:
             if x.startswith(prefix) and x != d:
                 rest = x[len(prefix):].split("/")[0]
-                if rest and not rest.startswith("."):
+                if rest:
                     out.add(prefix + rest)
         return sorted(out)
 
@@ -140,8 +132,8 @@ def infer(files: list[str]) -> tuple[list[dict], list[str]]:
         comps.append({"name": re.sub(r"[\W_]+", "-", path).strip("-").lower() or "root",
                       "layer": layer or UNCLASSIFIED, "path": path or "."})
 
-    roots = sorted({f.split("/")[0] for f in keep if "/" in f})
-    if any("/" not in f for f in keep):
+    roots = sorted({f.split("/")[0] for f in files if "/" in f})
+    if any("/" not in f for f in files):
         add("", None)  # files in the project root
     for root in roots:
         if layer_of(root):
@@ -150,7 +142,7 @@ def infer(files: list[str]) -> tuple[list[dict], list[str]]:
         d = root
         while d not in dirs and len(children(d)) == 1:
             d = children(d)[0]
-        kids = [k for k in children(d) if has_sources(k) and not _skip(k.rsplit("/", 1)[-1], nested=True)]
+        kids = [k for k in children(d) if has_sources(k)]
         if d in dirs or not kids:  # loose files here, or nothing to split
             add(d, layer_of(d.rsplit("/", 1)[-1]) if d != root else None)
         for k in kids:
@@ -167,7 +159,7 @@ def infer(files: list[str]) -> tuple[list[dict], list[str]]:
         if c["name"] in seen:
             c["name"] = unique_name(c["name"], c["path"], seen)
         seen.add(c["name"])
-    return comps, ignore
+    return comps, []
 
 
 def insert_layer(layers: list[str], new: str) -> list[str]:
@@ -209,11 +201,6 @@ def generate(files: list[str]) -> dict:
     return data
 
 
-# Versions before 0.5 ignored these directories by name. Their ignore patterns are moved to
-# ``tests`` once, so code that was treated as test code stays test code.
-from .config import LEGACY_TEST_DIRS as _OLD_TEST_DIRS  # noqa: E402
-
-
 def mark_tests(data: dict, paths: list[str]) -> list[str]:
     """Move ``paths`` (directories or patterns) into ``tests`` and drop components inside them."""
     from .config import matches_tests
@@ -231,24 +218,27 @@ def refresh(data: dict, files: list[str]) -> tuple[dict, list[str]]:
     if not data.get("auto"):
         return data, []
     from .config import matches_ignore, matches_tests
-    migrated = [p for p in data.get("ignore") or []
-                if p.endswith("/**") and p[:-3].rsplit("/", 1)[-1].lower() in _OLD_TEST_DIRS]
-    if migrated:
-        data = dict(data)
-        data["ignore"] = [p for p in data.get("ignore") or [] if p not in migrated]
-        if not data["ignore"]:
-            data.pop("ignore")
-        mark_tests(data, migrated)
     user_ignore = list(data.get("ignore") or [])
     tests = list(data.get("tests") or [])
     sources = [f for f in files if not matches_tests(f, tests)]
+    legacy = legacy_patterns(sources) if user_ignore else set()
+    restored = sorted(legacy.intersection(user_ignore))
+    if restored:
+        data = dict(data)
+        user_ignore = [p for p in user_ignore if p not in legacy]
+        if user_ignore:
+            data["ignore"] = user_ignore
+        else:
+            data.pop("ignore")
     visible = [f for f in sources if not matches_ignore(f, user_ignore)]
-    inferred, ignore = infer(visible)
+    inferred, _ = infer(visible)
     # A local ignore limits discovery. It does not delete the reviewed owner needed
     # by the strict check, which still sees these sources.
-    dirs = source_dirs(f for f in sources if _skipped_directory(f) is None)
+    dirs = source_dirs(sources)
     current = [c for c in data.get("components") or [] if isinstance(c, dict)]
-    changes = [f"marked {p} as test code (it was ignored by name before)" for p in migrated]
+    changes = []
+    changes.extend(f"removed legacy ignore {p} to restore source discovery. Review this change "
+                   "if the same pattern was added manually." for p in restored)
 
     def live(path: str, directories: set[str]) -> bool:
         return path == "." and "" in directories or any(x == path or x.startswith(path + "/") for x in directories)
@@ -284,7 +274,7 @@ def refresh(data: dict, files: list[str]) -> tuple[dict, list[str]]:
     names = {c.get("name") for c in kept}
     layers = list(data.get("layers") or [])
     for c in inferred:
-        if c["path"] == "." or covered(c["path"]):
+        if c["path"] in paths or covered(c["path"]):
             continue
         old = retired.pop(c["path"], None)
         how = ""
@@ -301,7 +291,7 @@ def refresh(data: dict, files: list[str]) -> tuple[dict, list[str]]:
         paths.append(c["path"])
         layers = insert_layer(layers, c["layer"])
         changes.append(f"added component {c['name']} ({c['path']}) as {c['layer']}{how}")
-    if not changes and set(ignore) <= set(data.get("ignore") or []):
+    if not changes:
         return data, []
     out = dict(data)
     out["components"] = kept
@@ -311,8 +301,6 @@ def refresh(data: dict, files: list[str]) -> tuple[dict, list[str]]:
     else:
         out.pop("retired", None)
     add_forbidden(out)
-    if ignore:
-        out["ignore"] = sorted(set(data.get("ignore") or []) | set(ignore))
     return out, changes
 
 

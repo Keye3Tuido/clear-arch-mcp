@@ -108,6 +108,9 @@ class MetricPolicy(Layout, TrendPolicy, Protocol):
 
 class AssessmentPolicy(MetricPolicy, Protocol):
     @property
+    def confirmed(self) -> bool: ...
+
+    @property
     def layers(self) -> Sequence[str]: ...
 
     def layer_rank(self, layer: str) -> int: ...

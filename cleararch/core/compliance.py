@@ -97,12 +97,6 @@ def _config_at(root: Path, commit: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def first_config(root: Path) -> dict | None:
-    out = _git(root, "log", "--format=%H", "--reverse", "--", _config.CONFIG_NAME)
-    commits = [c for c in (out or "").split() if c]
-    return _config_at(root, commits[0]) if commits else None
-
-
 def logged_changes(root: Path) -> set[str]:
     """Change lines arch_layout recorded in layout-log.jsonl ("name: old -> new", "name public -> ...")."""
     return {str(c) for entry in history.newest(root / ".cleararch" / "layout-log.jsonl")

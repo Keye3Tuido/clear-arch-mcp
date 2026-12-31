@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from .config import matches_tests
 from .ports import files, storage
 
 _SOURCE_SUFFIXES = frozenset("""
@@ -11,8 +12,7 @@ _SOURCE_SUFFIXES = frozenset("""
     .swift .java .kt .go .rs .rb .cs .php .lua .sh .bash .zsh
 """.split())
 _SKIP_PARTS = frozenset("""
-    node_modules vendor vendored third_party build dist target out coverage
-    venv __pycache__ site-packages fixtures secrets credentials
+    secrets credentials
 """.split())
 _PRIVATE_NAME = re.compile(r"(?:^|[-_.])(?:secrets?|credentials?|passwords?|config|settings)(?:$|[-_.])")
 _TERM = re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,63}")
@@ -24,7 +24,7 @@ _DEFINITION = re.compile(
 )
 
 
-def _candidate(relative: Path) -> str | None:
+def _candidate(relative: Path, tests) -> str | None:
     if relative.is_absolute() or any(
         part.startswith(".") or part.lower() in _SKIP_PARTS for part in relative.parts
     ):
@@ -39,11 +39,7 @@ def _candidate(relative: Path) -> str | None:
     ):
         return "docs"
     if relative.suffix.lower() in _SOURCE_SUFFIXES:
-        if (
-            any(part.lower() in {"test", "tests", "__tests__", "spec"} for part in relative.parts[:-1])
-            or name.startswith(("test_", "test-"))
-            or relative.stem.endswith(("_test", ".test", ".spec"))
-        ):
+        if matches_tests(relative.as_posix(), tests):
             return "test"
         return "use"
     return None
@@ -64,7 +60,7 @@ def _pointer(relative: Path, number: int, line: str, offset: int) -> str:
     return f"{relative.as_posix()}:{number}  {leading}{snippet}{trailing}"
 
 
-def locate(root: Path, query: str) -> list[str]:
+def locate(root: Path, query: str, tests=()) -> list[str]:
     """Return bounded definition, usage, test and documentation locations."""
     terms = list(dict.fromkeys(
         word.replace("-", "_") for word in query.split() if _TERM.fullmatch(word)
@@ -77,7 +73,7 @@ def locate(root: Path, query: str) -> list[str]:
     consumed = 0
     paths = {Path(path) for path in files().list_files(root)}
     for relative in sorted(paths, key=lambda path: (len(path.parts), len(str(path)), path.as_posix())):
-        kind = _candidate(relative)
+        kind = _candidate(relative, tests)
         if not kind:
             continue
         data = storage().source(root, relative, _FILE_LIMIT)
@@ -94,7 +90,7 @@ def locate(root: Path, query: str) -> list[str]:
         for number, line in enumerate(content.splitlines(), 1):
             for term, pattern, test_pattern in patterns:
                 exact = pattern.search(line)
-                match = exact or (test_pattern.search(line) if kind == "test" else None)
+                match = exact or (test_pattern.search(line) if kind != "docs" else None)
                 if match is None:
                     continue
                 prefix = line[:match.start()]

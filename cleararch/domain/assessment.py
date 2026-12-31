@@ -34,14 +34,10 @@ TECHNICAL_DIRS = {"controllers", "controller", "models", "model", "views", "view
                   "service", "managers", "manager", "handlers", "components", "include", "app", "main"}
 VIEWISH = {"view", "views", "ui", "gui", "screen", "screens", "page", "pages", "widget", "widgets", "driver",
            "drivers", "hal", "listener", "listeners", "presenter", "presenters"}
-TEST_SUPPORT = re.compile(r"(^|/)(testing|testutils?|test_?api|test_?support|mocks?|fakes?|stubs?|fixtures?)(/|\.|_|$)",
-                          re.I)
 HW_HEADER = re.compile(r"^(stm32\w*|avr/|esp_|driver/|hardware/|arduino\.h|mbed\.h|cmsis\w*|nrf\w*|pico/|"
                        r"freertos/|xc\.h|msp430|ti/|fsl_|lpc\w+|samd\w*|registers?\.h|io\.h$)", re.I)
 OS_HEADER = re.compile(r"^(windows\.h|unistd\.h|pthread\.h|sys/|freertos\.h|task\.h|queue\.h|semphr\.h|"
                        r"cmsis_os\w*|zephyr/|dispatch/|dlfcn\.h|fcntl\.h|signal\.h|winsock\w*|mach/|linux/)", re.I)
-PLATFORM_NAMES = {"hal", "osal", "bsp", "platform", "platforms", "port", "ports", "drivers", "driver", "board",
-                  "arch", "os"}
 
 
 @dataclass
@@ -512,22 +508,19 @@ def _bnd01(ctx: _Ctx) -> dict:
     files: set[str] = set()
     for f, n in sorted(br.items()):
         c = ctx.comp.get(f)
-        parts = {p.lower() for p in PurePosixPath(f).parts[:-1]}
-        if c and (parts & VIEWISH) and n >= 10 and ctx.in_scope(f):
+        if c and c.layer in {"adapters", "frameworks", "main", "unclassified"} and n >= 10 and ctx.in_scope(f):
             files.add(f)
             ev.append(f"{f}: {n} branches")
     if ev:
-        return ctx.rule("BND-01", "measure", "warn", f"{len(ev)} view or driver files contain 10 or more branches", ev,
+        return ctx.rule("BND-01", "measure", "warn", f"{len(ev)} boundary or unclassified files contain 10 or more branches", ev,
                         files=files,
                         ask="Move decisions from these files into a presenter, gateway or use case so the humble part "
                             "only moves data.")
-    return ctx.rule("BND-01", "measure", "info", "view and driver files are thin")
+    return ctx.rule("BND-01", "measure", "info", "no branch-heavy boundary candidates found")
 
 
 def _bnd02(ctx: _Ctx) -> dict:
-    pres = [c.name for c in ctx.cfg.components if {"presenter", "presenters", "viewmodel", "viewmodels"} &
-            set(c.path.lower().split("/"))]
-    return ctx.rule("BND-02", "semantic", "review", f"{len(pres)} presenter components", metrics={"presenters": pres},
+    return ctx.rule("BND-02", "semantic", "review", "verify presentation responsibilities",
                     ask="Do views receive ready-to-show values (strings, flags, numbers) from a presenter, without "
                         "formatting or deciding themselves?")
 
@@ -620,10 +613,11 @@ def _tst03(ctx: _Ctx) -> dict:
 
 
 def _tst04(ctx: _Ctx) -> dict:
-    ev = sorted(f for f in ctx.i.graph.files if TEST_SUPPORT.search(f) and ctx.comp.get(f))
-    if ev:
-        return ctx.rule("TST-04", "auto", "fail", f"{len(ev)} test-support files are inside production components", ev)
-    return ctx.rule("TST-04", "auto", "pass", "no test-support code inside production components")
+    # A test framework import is a review lead, not proof of a test-only API.
+    ev = sorted({e.src for e in ctx.i.graph.external if ctx.comp.get(e.src)
+                 and re.match(r"^(?:unittest|pytest|org[.]junit|gtest|gmock|XCTest)(?:[./]|$)", e.name)})
+    return ctx.rule("TST-04", "semantic", "review", "verify test-support isolation", ev, files=ev,
+                    ask="Are test-only helpers isolated from production code?")
 
 
 def _tst05(ctx: _Ctx) -> dict:
@@ -648,13 +642,12 @@ def _tst05(ctx: _Ctx) -> dict:
 # ---------------------------------------------------------------- embedded rules
 
 def _embedded(ctx: _Ctx) -> bool:
-    if any(PurePosixPath(c.path).name.lower() in PLATFORM_NAMES for c in ctx.cfg.components):
-        return True
-    return any(HW_HEADER.match(e.name) for e in ctx.i.graph.external)
+    return (any(HW_HEADER.match(e.name) for e in ctx.i.graph.external)
+            or any(f["kind"] == "chip_extension" for f in ctx.i.graph.facts))
 
 
 def _platform_file(ctx: _Ctx, f: str) -> bool:
-    return bool({p.lower() for p in PurePosixPath(f).parts[:-1]} & PLATFORM_NAMES)
+    return ctx.cfg.confirmed and ctx.layer(f) in {"frameworks", "main"}
 
 
 def _emb(ctx: _Ctx, rule: str, pattern, what: str) -> dict:
@@ -662,6 +655,8 @@ def _emb(ctx: _Ctx, rule: str, pattern, what: str) -> dict:
         return ctx.rule(rule, "auto", "n/a", "no hardware or platform layer detected")
     ev = [f"{e.src}:{e.line} {e.name}" for e in ctx.i.graph.external
           if pattern.match(e.name) and not _platform_file(ctx, e.src) and ctx.in_scope(e.src)]
+    if ev and not ctx.cfg.confirmed:
+        return ctx.rule(rule, "semantic", "review", f"verify layer for {what}", ev)
     if ev:
         return ctx.rule(rule, "auto", "fail", f"{len(ev)} {what} outside the platform layer", ev)
     return ctx.rule(rule, "auto", "pass", f"{what} only in the platform layer")
@@ -672,6 +667,8 @@ def _emb04(ctx: _Ctx) -> dict:
         return ctx.rule("EMB-04", "auto", "n/a", "no hardware or platform layer detected")
     ev = [f"{f['file']}:{f['line']} {f['detail']}" for f in ctx.i.graph.facts
           if f["kind"] == "chip_extension" and not _platform_file(ctx, f["file"])]
+    if ev and not ctx.cfg.confirmed:
+        return ctx.rule("EMB-04", "semantic", "review", "verify layer for chip-specific extensions", ev)
     if ev:
         return ctx.rule("EMB-04", "auto", "fail", f"{len(ev)} chip-specific extensions outside the platform layer", ev)
     return ctx.rule("EMB-04", "auto", "pass", "no chip-specific extensions outside the platform layer")
@@ -712,15 +709,12 @@ def _dec03(ctx: _Ctx) -> dict:
         if not metric or count < 3 or name in ctx.cfg.stable_exempt:
             continue
         clients = len(callers.get(name, ()))
-        if metric.fan_in and not clients and name not in links:
-            m.setdefault("support_only", []).append(name)
-            continue
         if name in pain or clients >= 3 or name in links:
             action = ("Isolate the changing contract behind a caller-owned interface." if name in pain else
                       "Review jointly changing responsibilities across components." if name in links else
                       "Separate frequently changed behaviour from the stable API.")
             noun = "caller" if clients == 1 else "callers"
-            detail = f"{name}: {count} commits, {clients} non-tooling {noun}."
+            detail = f"{name}: {count} commits, {clients} production {noun}."
             if name in links:
                 detail += f" {ctx.pair_evidence(links[name])}"
             ranked.append((name not in pain, -count * max(clients, 1), name, f"{detail} {action}"))
@@ -779,7 +773,7 @@ def relevant_questions(i: Inputs) -> set[str]:
     if any(f["file"] in files and f["kind"] == "branches" and int(f.get("detail") or 0) >= 2
            for f in i.graph.facts):
         active.add("DEP-11")
-    if any(set(re.split(r"[/_.-]", f.lower())) & VIEWISH for f in files):
+    if any((c := i.cfg.component_of(f)) and c.layer not in INNER for f in files):
         active.add("BND-02")
     if any(c.layer in INNER for c in i.cfg.components) and any(i.cfg.is_test(f) for f in changed):
         active.add("TST-02")

@@ -26,7 +26,7 @@ class NavigationTests(TestCase):
         self.write("README.md", "Run renew-lease.\n\n## renew-lease\n")
         self.write("app/unrelated.py", "def renew_lease_other():\n    pass\n")
         self.write("src/worker.go", "func refresh() {}\n")
-        hits = locate(self.root, "renew-lease refresh")
+        hits = locate(self.root, "renew-lease refresh", ["tests/**"])
         self.assertEqual([hit.split("  ", 1)[0] for hit in hits], [
             "app/leases.py:1",
             "app/queue.py:2",

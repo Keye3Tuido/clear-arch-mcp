@@ -18,10 +18,7 @@ def include_edits(cfg: config.Config, paths) -> config.Config:
     candidates = [p for p in paths if cfg.is_ignored(p)]
     if not candidates:
         return cfg
-    _, generated = autoconfig.infer(candidates)
-    # Earlier auto layouts excluded top-level scripts. Honour their stored
-    # filter for discovery, but still check the individual edited scripts.
-    generated.extend(p for p in cfg.ignore if p.lower() == "scripts/**")
+    generated = autoconfig.legacy_patterns(candidates).intersection(cfg.ignore)
     explicit = set(cfg.ignore) - set(generated)
     included = frozenset(p for p in candidates if config.matches_ignore(p, generated)
                          and not config.matches_ignore(p, explicit))
@@ -29,15 +26,10 @@ def include_edits(cfg: config.Config, paths) -> config.Config:
 
 
 def _policy(cfg: config.Config, sources: list[str]) -> tuple[config.Config, list[str]]:
-    """Restore mandatory rules, inferred ignores and canonical ordering without waivers."""
-    _, inferred_ignore = autoconfig.infer(sources)
-    allowed_ignore = set(inferred_ignore)
+    """Restore mandatory rules, source coverage and canonical ordering without waivers."""
     weakened = []
     for pat in cfg.ignore:
-        if pat in allowed_ignore:
-            continue
-        hidden = [f for f in sources if config.matches_ignore(f, [pat])
-                  and not config.matches_ignore(f, inferred_ignore)]
+        hidden = [f for f in sources if config.matches_ignore(f, [pat])]
         if hidden:
             weakened.append(f"ignore {pat!r} hides {len(hidden)} source files")
     severity = dict(cfg.severity)
@@ -61,7 +53,7 @@ def _policy(cfg: config.Config, sources: list[str]) -> tuple[config.Config, list
                 weakened.append(f"{len(missing)} default forbidden libraries missing from {inner}")
                 forbidden[inner] = [*forbidden.get(inner, []), *missing]
     # No exceptions: whether one is legitimate cannot be proven from repository contents.
-    strict = dataclasses.replace(cfg, confirmed=True, severity=severity, ignore=sorted(allowed_ignore),
+    strict = dataclasses.replace(cfg, confirmed=True, severity=severity, ignore=[],
                                  exceptions=[], layers=canonical, forbidden=forbidden)
     return strict, weakened
 
@@ -104,44 +96,6 @@ def preview(root: Path, cfg: config.Config | None = None, selected: set[str] | N
         accepted = set()
     facts["policy"] = {**_counts(found, accepted), "confirmed": layout.confirmed}
     return facts
-
-
-def _check_layer_names(rep: dict, cfg: config.Config, strict: config.Config, graph: Graph,
-                       extra: list, found: list, today: _dt.date | None, repository: Path) -> None:
-    # A layer that differs from what the directory name suggests is fine when git history
-    # shows the change (it was then checked by `unlogged_config_changes`). When the first
-    # committed arch.yml already has it (hand-written, or history squashed), nothing proves
-    # it; re-check under the name-suggested layer and fail if that reveals problems.
-    first = compliance.first_config(repository)
-    first_layers = {str(c.get("path")): c.get("layer") for c in (first or {}).get("components") or []
-                    if isinstance(c, dict)}
-    suspects = []
-    for c in cfg.components:
-        named = autoconfig.layer_of(c.path.rsplit("/", 1)[-1])
-        if named and named != c.layer and c.layer != autoconfig.UNCLASSIFIED and \
-                (first is None or first_layers.get(c.path) == c.layer):
-            suspects.append((c, named))
-    if suspects:
-        suggested = {s.name: n for s, n in suspects}
-        relabelled = dataclasses.replace(strict, components=[
-            dataclasses.replace(c, layer=suggested[c.name]) if c.name in suggested else c for c in strict.components],
-            layers=[l for l in autoconfig.LAYERS if l in set(strict.layers) | {n for _, n in suspects}] +
-                   [l for l in strict.layers if l not in autoconfig.LAYERS])
-        extra_found = {(v.rule, v.file, v.subject) for v in rules.evaluate(relabelled, graph, extra=extra, today=today)
-                       if v.rule in config.LAYER_RULES and v.severity == "blocking"}
-        base_found = {(v.rule, v.file, v.subject) for v in found if v.rule in config.LAYER_RULES}
-        hidden_findings = sorted(extra_found - base_found)
-        if hidden_findings:
-            rep["meets_standard"] = False
-            rep["problems"].append(
-                f"{len(hidden_findings)} problems appear if " + ", ".join(f"{s.name} used the layer its name suggests "
-                                                                f"({n}, not {s.layer})" for s, n in suspects)
-                + "; no git history shows this layer was reviewed: " +
-                "; ".join(f"{r} {f} -> {target}" for r, f, target in hidden_findings))
-    rep["layers_differ_from_names"] = [
-        {"component": c.name, "layer": c.layer, "name_suggests": autoconfig.layer_of(c.path.rsplit("/", 1)[-1])}
-        for c in cfg.components
-        if autoconfig.layer_of(c.path.rsplit("/", 1)[-1]) not in (None, c.layer) and c.layer != autoconfig.UNCLASSIFIED]
 
 
 def evaluate(root: Path, cfg: config.Config, graph: Graph | None, extra: list | None,
@@ -209,7 +163,7 @@ def evaluate(root: Path, cfg: config.Config, graph: Graph | None, extra: list | 
     if candidates:
         rep["meets_standard"] = False
         rep["problems"].append(f"{len(candidates)} unverified test header candidates; verify the build search path")
-    _check_layer_names(rep, cfg, strict, graph, extra, found, today, history or root)
+    rep["layers_differ_from_names"] = []  # Retain the response field for existing clients.
     if weakened:
         rep["weakened_settings"] = weakened
         rep["problems"].append("arch.yml weakens the standard (not applied here): " + "; ".join(weakened))
@@ -223,7 +177,8 @@ def evaluate(root: Path, cfg: config.Config, graph: Graph | None, extra: list | 
         rep["analysis_notes"].append("Git history unavailable. Change coupling and frequency could not be assessed.")
     try:
         rep["assessment"] = assess.run(
-            root, strict, graph, found, changed, sources, build_graph, debt=rep.get("debt", 0),
+            root, dataclasses.replace(strict, confirmed=cfg.confirmed), graph, found, changed, sources, build_graph,
+            debt=rep.get("debt", 0),
             exceptions=len(cfg.exceptions),
             expired=sum(1 for e in cfg.exceptions if e.expires and e.expires < (today or _dt.date.today())),
             write=refresh_adr and (history is None or history == root), decisions_root=history,

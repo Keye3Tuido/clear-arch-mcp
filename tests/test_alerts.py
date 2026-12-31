@@ -347,16 +347,15 @@ class Alerts(unittest.TestCase):
         self.assertNotIn("MET-05", read([])["unchanged"])
         self.assertNotIn("MET-05", read(active)["unchanged"])
 
-    def test_support_only_incoming_preserves_structural_warning(self):
+    def test_ci_caller_counts_towards_refactoring_evidence(self):
         root = mk({"src/domain/model.py": "class Order: pass\n",
                    "ci/check.py": "from domain.model import Order\n"})
         with patch.object(service.ports.vcs(), "commits", return_value=[["src/domain/model.py"]] * 4):
             rules = rules_of(service.check(root, scope="full"))
         self.assertEqual(rules["MET-05"]["status"], "warn")
-        self.assertIn("src-domain", rules["DEC-03"]["metrics"]["support_only"])
-        self.assertEqual(rules["DEC-03"]["status"], "info")
+        self.assertIn("1 production caller", rules["DEC-03"]["evidence"][0])
 
-    def test_tool_caller_does_not_hide_independent_production_coupling(self):
+    def test_strongest_pair_includes_ci_source(self):
         model, page, tool = "src/domain/model.py", "src/web/page.py", "ci/check.py"
         root = mk({model: "class Order: pass", page: "x = 1", tool: "from domain.model import Order"})
         history = [[model, page]] * 3 + [[model, tool]] * 4
@@ -365,7 +364,7 @@ class Alerts(unittest.TestCase):
         rule = rules_of(payload)["DEC-03"]
         self.assertNotIn("src-domain", rule["metrics"].get("support_only", []))
         detail = next(line for line in rule["evidence"] if line.startswith("src-domain:"))
-        self.assertIn(f"{model} + {page}: 3 commits together", detail)
+        self.assertIn(f"{tool} + {model}: 4 commits together", detail)
         self.assertIn(detail, text)
 
     def test_nested_tests_neither_create_nor_dilute_production_coupling(self):
@@ -387,7 +386,7 @@ class Alerts(unittest.TestCase):
         self.assertEqual(pair["CMP-02"]["metrics"]["co_changing_pairs"], 1)
         self.assertEqual(pair["CMP-05"]["metrics"]["co_changes"], 1)
         self.assertEqual(pair["DEC-03"]["status"], "warn")
-        self.assertIn("0 non-tooling callers", pair["DEC-03"]["evidence"][0])
+        self.assertIn("0 production callers", pair["DEC-03"]["evidence"][0])
 
     def test_unowned_test_files_do_not_count_as_within_component_pairs(self):
         model, page = "src/domain/model.py", "src/web/a.py"

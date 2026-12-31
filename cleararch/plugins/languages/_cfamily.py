@@ -136,7 +136,7 @@ def include_dirs(root: Path):
 
 
 def _hidden(root: Path, p: Path) -> bool:
-    return any(part.startswith(".") or part in C.SKIP_DIRS for part in p.relative_to(root).parts)
+    return any(part in C.METADATA for part in p.relative_to(root).parts)
 
 
 # ---------------------------------------------------------------- types
@@ -304,8 +304,6 @@ class HeaderSearch:
         if self.headers is None:
             self.headers = {}
             for path in C.walk(self.root, ("*.h", "*.hh", "*.hpp", "*.hxx", "*.h++", "*.ipp", "*.inl")):
-                if any(part in {"third_party", "vendor", "generated"} for part in path.split("/")[:-1]):
-                    continue
                 self.headers.setdefault(path.rsplit("/", 1)[-1], []).append(path)
         matches = self.headers.get(name.rsplit("/", 1)[-1], [])
         return sorted({hit for path in matches if path.endswith("/" + name)

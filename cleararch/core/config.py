@@ -16,9 +16,6 @@ CONFIG_NAME = "arch.yml"
 # with arch_layout(tests=[...]). Until then a test directory is an ordinary component.
 
 
-LEGACY_TEST_DIRS = {"tests", "test", "spec", "specs", "__tests__"}
-
-
 class ConfigError(ValueError):
     pass
 
@@ -213,12 +210,6 @@ def parse(data: Any, root: Path) -> Config:
     cfg.stable_exempt = _str_list(m.get("stable_exempt"), "metrics.stable_exempt")
     if tests is not None:
         cfg.tests = _str_list(tests, "tests")
-    # Before 0.5, test directories were recognised by name and often listed in ignore.
-    # A pattern a person or cleararch wrote for such a directory now means test code.
-    legacy = [p for p in cfg.ignore if p.endswith("/**") and p[:-3].rsplit("/", 1)[-1].lower() in LEGACY_TEST_DIRS]
-    if legacy:
-        cfg.ignore = [p for p in cfg.ignore if p not in legacy]
-        cfg.tests = [*cfg.tests, *[p for p in legacy if p not in cfg.tests]]
     for key in ("auto", "confirmed"):
         if key in data:
             if not isinstance(data[key], bool):

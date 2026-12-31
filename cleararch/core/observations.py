@@ -87,7 +87,7 @@ def inspect(root: Path, cfg: config.Config, graph: Graph, sources: list[str],
 
     notes = graph.analysis_notes(focus)
     included = sorted(focus & cfg.included_sources & graph.files)
-    unowned = [f for f in included if not cfg.component_of(f) and not cfg.is_test(f)]
+    unowned = sorted(f for f in (focus & graph.files) - excluded if not cfg.component_of(f) and not cfg.is_test(f))
     facts = _topology(cfg, graph, focus)
     if not cfg.confirmed or facts["single_layer"] or any(c.layer == config.UNCLASSIFIED for c in cfg.components):
         facts["layout_evidence"] = _profiles(cfg, graph, focus, facts["component_edges"])

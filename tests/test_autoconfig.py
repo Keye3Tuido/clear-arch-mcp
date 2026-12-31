@@ -12,7 +12,7 @@ from tests.test_core import git
 
 
 class InferTest(unittest.TestCase):
-    def test_layers_from_names_and_skipped_roots(self):
+    def test_layer_hints_do_not_exclude_sources(self):
         comps, ignore = autoconfig.infer([
             "include/app/Contracts/a.h", "include/app/Service/b.h", "include/app/Misc/c.h",
             "src/Platform/p.cpp", "src/MetaGameView/v.cpp", "src/Feature/f.cpp",
@@ -24,8 +24,41 @@ class InferTest(unittest.TestCase):
         self.assertEqual(got["src/Platform"], "frameworks")
         self.assertEqual(got["src/MetaGameView"], "frameworks")
         self.assertEqual(got["platform"], "frameworks")
-        self.assertEqual(ignore, ["third_party/**"])
+        self.assertEqual(ignore, [])
+        self.assertIn("third_party/x", got)
         self.assertIn("tests", got)  # test code is not guessed from names; the agent marks it
+
+    def test_refresh_legacy_source_ignores_once(self):
+        files = ["src/external/InAppPurchase/iap_controller.cpp", "src/domain/model.cpp",
+                 "tools/run.py", "src/vendor/a.h", ".feature/handler.py", "docs/manual.py"]
+        data = autoconfig.generate([files[1]])
+        data.update(confirmed=True, ignore=["src/external/**", "tools/**", "src/vendor/**",
+                                            ".feature/**", "docs/manual.py", "**/fixtures/**"])
+        new, notes = autoconfig.refresh(data, files)
+        self.assertEqual(new["ignore"], ["docs/manual.py", "**/fixtures/**"])
+        self.assertEqual(sum("removed legacy ignore" in n for n in notes), 4)
+        cfg = config.parse(new, Path("/x"))
+        for f in files[:-1]:
+            self.assertIsNotNone(cfg.component_of(f), f)
+        self.assertEqual(cfg.component_of(files[0]).layer, "unclassified")
+        self.assertEqual(autoconfig.refresh(new, files), (new, []))
+        data["auto"] = False
+        self.assertEqual(autoconfig.refresh(data, files), (data, []))
+
+    def test_non_git_project_uses_source_inventory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "CMakeLists.txt").write_text("")
+            paths = ["build/a.cpp", "target/b.cpp", "src/vendor/c.cpp", ".feature/d.cpp", "dist/e.cpp"]
+            for path in paths + [".cleararch/plugins/demo/plugin.py", "env/lib/tool.py"]:
+                (root / path).parent.mkdir(parents=True)
+                (root / path).write_text("")
+            (root / "env/pyvenv.cfg").write_text("home = /usr/bin")
+            self.assertEqual(sorted(service.source_files(root)), sorted(paths))
+            service.context(root)
+            cfg = service._load(root)
+            for path in paths:
+                self.assertIsNotNone(cfg.component_of(path), path)
 
     def test_dump_round_trips(self):
         data = autoconfig.generate(["src/domain/a.py", "src/web/b.py"])
@@ -654,7 +687,7 @@ class AutoProjectTest(AutoProjectCase):
         self.assertEqual(s["by_rule"].get("DEP-05"), 1)
         self.assertTrue(s["weakened_settings"])
 
-    def test_squashed_relabel_that_hides_problem_is_caught(self):
+    def test_directory_hint_cannot_override_committed_layer(self):
         self._confirmed()  # src/domain/order.py imports web (baselined debt)
         p = self.root / "arch.yml"
         p.write_text(p.read_text().replace("layer: entities, path: src/domain", "layer: frameworks, path: src/domain"))
@@ -666,7 +699,8 @@ class AutoProjectTest(AutoProjectCase):
         self.commit()
         s = service.check(self.root)["standard"]
         self.assertFalse(s["meets_standard"])
-        self.assertTrue(any("name suggests" in x for x in s["problems"]), s["problems"])
+        self.assertTrue(any("one layer" in x for x in s["problems"]), s["problems"])
+        self.assertFalse(any("name suggests" in x for x in s["problems"]))
 
     def test_relabel_during_review_meets_standard(self):
         (self.root / "src/domain/order.py").write_text("x = 1\n")

@@ -168,8 +168,7 @@ def prepare(project_root: str | Path) -> tuple[Path, list[str]]:
                 raise NoAdapter(root, groups)
             hint = (" Its code is in git submodules, which are separate projects; pass one as project_root: "
                     + ", ".join(subs)) if subs else ""
-            raise ServiceError(f"no source files to check under {root} (outside test, vendor, tool and docs "
-                               f"folders), so no {_config.CONFIG_NAME} was created.{hint}"
+            raise ServiceError(f"no source files to check under {root}, so no {_config.CONFIG_NAME} was created.{hint}"
                                + (" " + " ".join(notes) if notes else "")
                                + " " + extraction.adapter_question(extraction.unsupported(root)))
         created_elsewhere = False
@@ -258,16 +257,6 @@ def _layout_locked(root: Path, notes: list[str], updates: list[dict], confirm: b
     if not data.get("auto"):
         raise ServiceError("arch.yml is maintained by hand (auto is not true); a person edits it")
     changed = []
-    # Old auto layouts filtered scripts. Restore them only on explicit ownership review.
-    ignored = data.get("ignore") or []
-    if "scripts/**" in ignored and any(u.get("component") == "scripts" and u.get("layer") for u in updates):
-        data["ignore"] = [pattern for pattern in ignored if pattern != "scripts/**"]
-        if not data["ignore"]:
-            data.pop("ignore")
-        data, added = autoconfig.refresh(data, source_files(root))
-        if not any(c.get("name") == "scripts" and c.get("path") == "scripts" for c in data["components"]):
-            raise ServiceError("no scripts component to restore")
-        changed.extend(["removed legacy scripts/** filter", *added])
     comps = {c.get("name"): c for c in data.get("components") or [] if isinstance(c, dict)}
     original_layer = {n: c.get("layer") for n, c in comps.items()}
     layers = list(data.get("layers") or [])

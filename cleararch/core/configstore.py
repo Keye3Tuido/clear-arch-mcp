@@ -50,7 +50,7 @@ def prepare_index(root: Path, tree: Path, sources: list[str]) -> list[str]:
     if not changes:
         return []
     storage.atomic_write(tree / CONFIG_NAME, autoconfig.dump(data))
-    return ["arch.yml was updated for staged source directories; review and stage it "
+    return [*changes, "arch.yml was updated for staged source directories; review and stage it "
             "(git add arch.yml) so the commit includes the new layout"]
 
 

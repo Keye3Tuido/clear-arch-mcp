@@ -46,7 +46,8 @@ def context(project_root: str | Path, paths: Iterable[str] = ()) -> dict:
         notes.append(f"Dependency analysis unavailable: {exc}")
         architecture = None
     if not paths:
-        return {"architecture": architecture, "root": str(root), "notes": notes, "confirmed": cfg.confirmed, "layers": cfg.layers,
+        return {"architecture": architecture, "root": str(root), "notes": notes, "confirmed": cfg.confirmed, "tests": cfg.tests,
+                "layers": cfg.layers,
                 "components": [{"name": c.name, "layer": c.layer, "path": c.path,
                                 "public": list(c.public)} for c in cfg.components],
                 "hint": "Only outer layers may depend on inner ones. Layers, innermost first: "
@@ -57,7 +58,7 @@ def context(project_root: str | Path, paths: Iterable[str] = ()) -> dict:
         if c is None or cfg.is_ignored(p):
             out.append({"path": p, "unregistered": c is None,
                         "ignored": cfg.is_ignored(p),
-                        "hint": ("Excluded by arch.yml. Selected sources under automatic exclusions still receive scoped checks." if cfg.is_ignored(p) else
+                        "hint": ("Excluded by arch.yml. Review the ignore pattern." if cfg.is_ignored(p) else
                                  ("Not inside any component yet. Once it holds a source file, cleararch registers "
                                   "its directory; set that component's layer with arch_layout (STR-04)."
                                   if cfg.auto else
@@ -74,7 +75,8 @@ def context(project_root: str | Path, paths: Iterable[str] = ()) -> dict:
                                                if o.name != c.name and o.layer in allowed_layers),
             "forbidden_libraries": cfg.forbidden.get(c.layer, []),
         })
-    return {"architecture": architecture, "root": str(root), "notes": notes, "confirmed": cfg.confirmed, "paths": out}
+    return {"architecture": architecture, "root": str(root), "notes": notes, "confirmed": cfg.confirmed,
+            "tests": cfg.tests, "paths": out}
 
 
 # ---------------------------------------------------------------- arch_check
@@ -145,7 +147,8 @@ def _check_staged(root: Path, include: set[str], use_baseline: bool, today: _dt.
             if layout_notes:
                 # Maintain the local layout as usual, without feeding its contents into the check.
                 try:
-                    prepare(root)
+                    _, refreshed = prepare(root)
+                    notes.extend(refreshed)
                 except ServiceError as e:
                     notes.append(f"could not refresh the working copy of arch.yml: {e}")
                 notes.extend(layout_notes)

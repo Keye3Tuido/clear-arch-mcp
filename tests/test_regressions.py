@@ -51,7 +51,7 @@ class HeaderSearchTest(Case):
         root = self.make("cpp", {
             src: '#include "config/settings.hpp"\n#include "Cursor.h"\n#include <Cursor.h>\n',
             "src/web/config/settings.hpp": "", "src/web/Cursor.h": "",
-            "src/core/other/settings.hpp": "", "build/old/Cursor.h": "",
+            "src/core/other/settings.hpp": "",
         })
         self.assertEqual(self.verdicts(root, src, ["config/settings.hpp", "Cursor.h", "<Cursor.h>"]),
                          [(False, "DEP-01"), (False, "DEP-01"), (True, None)])
@@ -59,6 +59,22 @@ class HeaderSearchTest(Case):
         self.assertIn("inferred header path", result["blocking"][0]["message"])
         self.assertEqual([(v["line"], v["subject"]) for v in result["blocking"]],
                          [(1, "src/web/config/settings.hpp"), (2, "src/web/Cursor.h")])
+
+    def test_build_header_is_an_ambiguity_without_build_evidence(self):
+        src = "src/core/a.mm"
+        root = self.make("cpp", {src: '#include "Cursor.h"', "src/web/Cursor.h": "", "build/old/Cursor.h": ""})
+        verdict = service.can_depend(root, src, ["Cursor.h"])["results"][0]
+        self.assertFalse(verdict["allowed"])
+        self.assertIn("build/old/Cursor.h", verdict["reason"])
+        self.assertIn("src/web/Cursor.h", verdict["reason"])
+
+    def test_header_search_keeps_all_source_directories(self):
+        src = "src/core/a.c"
+        for folder in ("vendor", "third_party", "generated", "build", "bin"):
+            header = f"{folder}/nested/api.h"
+            root = self.make("c", {src: '#include "api.h"', header: ""}, web=folder)
+            self.assertEqual(self.verdicts(root, src, ["api.h"]), [(False, "DEP-01")], folder)
+            self.assertIn(header, {v["subject"] for v in service.check(root, scope="full")["blocking"]})
 
     def test_ambiguous_c_header_on_clean_tree_and_explicit_search_path(self):
         src = "src/core/a.c"

@@ -4,14 +4,12 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import PurePosixPath
 
 from .config import Component, SourceOwnership
 from .model import DependencyGraph
 
 Pair = tuple[str, str, int, float]
 MAX_FILES_PER_COMMIT = 30
-_SUPPORT_DIRS = {"ci", "docs", "examples", "samples", "scripts", "tools"}
 
 
 def production_components(cfg: SourceOwnership, graph: DependencyGraph) -> dict[str, Component]:
@@ -56,10 +54,6 @@ def analyze(owners: Mapping[str, Component], commits: Iterable[Sequence[str]] | 
     pairs.sort(key=lambda p: (-p[2], p[0], p[1]))
     volatile = set(rates) | {owners[f].name for f in changed if f in owners}
     return Activity(rates, volatile, pairs)
-
-
-def _tooling(path: str) -> bool:
-    return any(p in _SUPPORT_DIRS or p.endswith(".app") for p in PurePosixPath(path.lower()).parts)
 
 
 @dataclass(frozen=True)
@@ -116,26 +110,19 @@ def dependency_paths(coupling: Coupling) -> dict[tuple[str, str], tuple[str, ...
 
 
 def refactoring_evidence(coupling: Coupling) -> tuple[dict[str, set[str]], dict[str, Pair]]:
-    """An empty caller set denotes tooling-only fan-in. Independent co-changes still count."""
+    """Count every caller and co-change in the production graph."""
     callers: dict[str, set[str]] = {}
     owners = coupling.owners
     for src, targets in coupling.forward.items():
         for dst in targets:
             if owners[src].name == owners[dst].name:
                 continue
-            clients = callers.setdefault(owners[dst].name, set())
-            if not _tooling(src):
-                clients.add(src)
+            callers.setdefault(owners[dst].name, set()).add(src)
 
-    # Rank eligible pairs per endpoint. A stronger tooling pair must not mask
-    # a production pair for a component whose callers all come from tooling.
-    support_only = {name for name, clients in callers.items() if not clients}
     links: dict[str, Pair] = {}
     for pair in coupling.cross:
         a, b, count, ratio = pair
         for name in (owners[a].name, owners[b].name):
-            if name in support_only and (_tooling(a) or _tooling(b)):
-                continue
             previous = links.get(name)
             if previous is None or (count, ratio) > previous[2:]:
                 links[name] = pair

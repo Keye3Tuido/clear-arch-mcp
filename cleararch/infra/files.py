@@ -1,7 +1,7 @@
 """List the project's source files once, so every plugin sees the same file set.
 
 Inside a git work tree this is tracked plus untracked-but-not-ignored files. Outside git
-it walks the directory, skipping hidden directories and common dependency/build folders.
+it walks the directory, excluding repository and tool metadata.
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from pathlib import Path
 from . import git as gitchanges
 from .build import deploy_units, links as build_links  # noqa: F401  (Files port)
 
-SKIP_DIRS = {"node_modules", "venv", "__pycache__", "build", "dist", "target", "out"}
+METADATA = {".git", ".hg", ".svn", ".cleararch"}
 
 
 def cache_dir() -> Path:
@@ -29,7 +29,8 @@ def list_files(root: Path) -> list[str]:
 def walk(root: Path) -> list[str]:
     out: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d not in SKIP_DIRS)
+        dirnames[:] = sorted(d for d in dirnames if d not in METADATA
+                             and not (Path(dirpath) / d / "pyvenv.cfg").is_file())
         base = Path(dirpath).relative_to(root)
         out.extend((base / f).as_posix() for f in filenames)
     return sorted(out)

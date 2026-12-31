@@ -14,7 +14,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable
 
 API = 1
-SKIP_DIRS = {"node_modules", "venv", "__pycache__", "build", "dist", "target", "out", "bin", "obj"}
+METADATA = {".git", ".hg", ".svn", ".cleararch"}
 
 
 def read_request() -> dict:
@@ -45,11 +45,12 @@ def read_text(path: Path, *, notes: list[dict] | None = None) -> str:
 
 
 def walk(root: Path, patterns: Iterable[str]) -> list[str]:
-    """Project files matching ``patterns``, skipping hidden and dependency/build folders."""
+    """Project files matching ``patterns``, excluding repository and tool metadata."""
     pats = tuple(patterns)
     out = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d not in SKIP_DIRS)
+        dirnames[:] = sorted(d for d in dirnames if d not in METADATA
+                             and not (Path(dirpath) / d / "pyvenv.cfg").is_file())
         base = Path(dirpath).relative_to(root)
         for f in filenames:
             if any(fnmatch.fnmatchcase(f, p) for p in pats):

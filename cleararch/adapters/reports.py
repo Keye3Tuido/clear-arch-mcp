@@ -14,7 +14,7 @@ def context(root: str | Path, paths: Iterable[str], *, query: str = "", notes: I
     data = service.context(root, paths)
     data["notes"] = [*data.get("notes", []), *notes]
     if query.strip():
-        data["matches"] = navigation.locate(Path(data["root"]), query)
+        data["matches"] = navigation.locate(Path(data["root"]), query, data.get("tests", ()))
     return data, output.context(data) if fmt == "summary" else output.generic(data, fmt)
 
 

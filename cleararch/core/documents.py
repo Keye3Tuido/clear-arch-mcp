@@ -155,6 +155,10 @@ def link(root: Path, graph: Graph, inventory: list[str] | None = None, *, is_doc
 def _edited_units(root, facts, scope, base):
     """Rank only. Keep file-level evidence on missing history, deletion or large changes."""
     pages = {f["file"] for f in facts if f["kind"] == "doc.file" and f["file"] in scope}
+    # Avoid diffing unrelated code or linked binary assets.
+    pages.update(f["detail"]["target"] for f in facts
+                 if f["kind"] in ("doc.candidate", "doc.relation", "doc.mention")
+                 and f["detail"].get("target") in scope)
     if not pages or len(pages) > 32 or sum(map(len, pages)) > 4096 or base.startswith("-"):
         return set()
     try:
@@ -220,9 +224,10 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         ordinary = scope and not query.strip()
         dirty = scope & lookup[5] if lookup and len(lookup) > 5 else scope
         edited = _edited_units(root, facts, dirty, doc_base) if ordinary and dirty and doc_base else set()
+        mentions = navigation.edited_mentions(facts, edited) if edited else set()
         leads = navigation.proposition_leads(facts, scope, edited) if ordinary else ()
         if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file, leads=leads,
-                                        edited=edited):
+                                        edited=edited, mentions=mentions):
             result["maintenance"] = work
             if work["total"] > offset + len(work["items"]):
                 result["next_offset"] = offset + len(work["items"])

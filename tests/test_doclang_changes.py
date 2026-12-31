@@ -647,6 +647,11 @@ class OrdinaryMaintenance(Knowledge):
             row = work["items"][0]
             self.assertTrue(row["touches_edit"])
             self.assertEqual((row["action"], row["line"]), ("review_proposition", 35))
+        _, summary = reports.context(self.root, [name])
+        self.assertIn("doc_offset=1", summary)
+        self.assertNotIn("constraint ", summary)
+        _, rest = reports.context(self.root, [name], doc_offset=1)
+        self.assertIn("constraint ", rest)
         page = self.view(name)["maintenance"]
         rows = page["items"] + self.view(name, offset=12)["maintenance"]["items"]
         self.assertEqual(len(rows), original["total"])
@@ -655,6 +660,20 @@ class OrdinaryMaintenance(Knowledge):
         self.assertEqual(self.view(name)["maintenance"], original)
         historical = self.check(scope="changed", base="HEAD~1")["architecture"]["documents"]
         self.assertTrue(historical["maintenance"]["items"][0]["touches_edit"])
+
+    def test_document_only_edit_keeps_ambiguous_name_weak_and_limited_to_the_edit(self):
+        self.write("policy.md", "RETRY: 3\n\nDELAY: 5\n")
+        self.write("archive.md", "RETRY: 3\n\nDELAY: 5\n")
+        self.write("example.md", "Use `RETRY`.\n\nUse `DELAY`.\n")
+        self.commit()
+        self.write("policy.md", "RETRY: 4\n\nDELAY: 5\n")
+        work = self.view("policy.md")["maintenance"]
+        self.assertEqual(work["priority_total"], 2)
+        weak = [r for r in work["items"] if r["action"] == "possible_use"]
+        self.assertEqual([(r["file"], r["line"], r["edited_name"]) for r in weak],
+                         [("example.md", 1, "RETRY")])
+        self.assertNotIn("target", weak[0])
+        self.assertFalse(self.graph()[0].deps)
 
     def test_edited_same_topic_takes_precedence_over_first_occurrence(self):
         rule = "如果已付费，开放下载。"

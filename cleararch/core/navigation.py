@@ -234,6 +234,21 @@ def _declarations(graph):
             yield fact["file"], fact["line"], fact["detail"].get("name")
 
 
+def edited_mentions(facts, edited):
+    """Follow documented definitions, including those paired with an edited code value."""
+    definitions = {(f["file"], f["detail"]["value_line"]) for f in facts
+                   if f["kind"] == "doc.candidate" and "code_value" in f["detail"]
+                   and (f["detail"]["target"], f["detail"]["target_line"]) in edited}
+    names = {f["detail"]["name"] for f in facts if f["kind"] == "doc.definition"
+             and ((f["file"], f["line"]) in edited or (f["file"], f["line"]) in definitions)
+             and not _private(Path(f["file"]))}
+    if not names:
+        return set()
+    return {(f["file"], f["line"], f["detail"]["name"]) for f in facts
+            if f["kind"] == "doc.mention" and f["detail"]["name"] in names
+            and not _private(Path(f["file"]))}
+
+
 def _code_lookup(graph, focus, query):
     """Use only names supplied by language adapters at the requested location."""
     if graph is None or len(focus) != 1 or not (m := re.fullmatch(r":([1-9]\d{0,8})", query.strip())):

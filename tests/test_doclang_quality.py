@@ -45,7 +45,7 @@ def encoded(book):
 
 def snapshot(root):
     return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*")
-            if p.is_file() and p != root / "arch.yml" and ".cleararch" not in p.relative_to(root).parts}
+            if p.is_file() and p != root / "arch.yml" and not {".cleararch", ".git"}.intersection(p.relative_to(root).parts)}
 
 
 def differences(actual, expected):
@@ -72,6 +72,48 @@ def emit(case, **data):
 
 
 class LibraryQuality(Documents):
+    def test_quota_change_prioritizes_contract_and_ambiguous_example(self):
+        constants = "".join(f"VALUE_{i} = {i+1}\n" for i in range(20))
+        book = {f"config{i}.md": f"VALUE_{i}: {i+1}\n" for i in range(20)}
+        book.update({
+            "config.py": constants + "EXPORT_LIMIT = 5\n",
+            "policy.md": "EXPORT_LIMIT: 5\n\n教育账户除外。\n",
+            "quick.md": "基础版每天最多导出 5 次（`EXPORT_LIMIT`）。\n\n[条款](https://example.org/?v=2#terms)\n",
+            "legacy.md": "旧版每天最多导出 5 次。\n",
+            "secrets.md": "`EXPORT_LIMIT`\n",
+            "diagram.png": b"\x89PNG\r\n\x1a\n\x00\xff",
+        })
+        for name, body in book.items():
+            self.write(name, body)
+        self.commit()
+        expected = {**book, "config.py": constants + "EXPORT_LIMIT = 10\n",
+                    "policy.md": "EXPORT_LIMIT: 10\n\n教育账户除外。\n",
+                    "quick.md": book["quick.md"].replace(" 5 ", " 10 ")}
+        self.write("config.py", book["config.py"].replace("LIMIT = 5", "LIMIT = 10"))
+        for report in (service.context(self.root), self.check(scope="changed")):
+            work = report["architecture"]["documents"]["maintenance"]
+            self.assertEqual((work["priority_total"], work["total"]), (2, 22))
+            contract, example = work["items"][:2]
+            self.assertEqual((contract["file"], contract["same_literal"]), ("policy.md", False))
+            self.assertEqual((example["file"], example["status"], example["edited_name"]),
+                             ("quick.md", "ambiguous", "EXPORT_LIMIT"))
+            self.assertNotIn("target", example)
+        for row in work["items"][:work["priority_total"]]:
+            # Simulate the editor applying the approved value at the returned position.
+            name = row["file"]
+            lines = book[name].splitlines(keepends=True)
+            lines[row["line"] - 1] = lines[row["line"] - 1].replace(" 5", " 10")
+            self.write(name, "".join(lines))
+        checked = self.check(scope="changed")["architecture"]["documents"]["maintenance"]
+        self.assertTrue(next(r["same_literal"] for r in checked["items"] if r["file"] == "policy.md"))
+        actual = snapshot(self.root)
+        missed = differences(actual, encoded(expected))
+        unexpected = set(differences(actual, encoded(book))) - {"config.py", "policy.md", "quick.md"}
+        emit("quota", priority=work["priority_total"], total=work["total"],
+             mismatched=missed, unexpected=sorted(unexpected))
+        self.assertEqual(missed, [])
+        self.assertFalse(self.graph()[0].deps)
+
     def test_formal_notation_in_a_heading_needs_evidence_before_repair(self):
         self.write("spec.md", "### [[Slot]]\n\nThe field is `[[Slot]]`.\n")
         self.write("wiki.md", "See [[Slot]].\n")

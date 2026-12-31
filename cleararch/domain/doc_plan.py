@@ -12,14 +12,16 @@ _BROKEN = {"missing-file", "missing-anchor", "missing-definition", "unverified-a
            "ambiguous-anchor", "ambiguous"}
 
 
-def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edited=()):
+def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edited=(), mentions=()):
     """Direct evidence for an ordinary change. Never promote spelling matches to edges."""
     terms = {word.strip("`").casefold() for word in query.split()[:8]
              if 2 <= len(word) <= 100 and word.strip("`").replace(".", "_").isidentifier()}
     if not focus and not terms:
         return None
     buckets = {k: [] for k in ("repair_reference", "recheck_relation", "resolve_conflict", "disambiguate",
-                               "direct", "constraint", "compare", "sync", "possible_use", "review_proposition")}
+                               "direct", "related_name", "constraint", "compare", "sync", "possible_use",
+                               "review_proposition")}
+    priority = 0
     seen = set()
     for f in facts:
         name, line, kind, data = f["file"], f["line"], f["kind"], f["detail"]
@@ -27,6 +29,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
         related = name in focus or target in focus
         role, status = data.get("role"), data.get("status")
         action = None
+        changed_name = kind == "doc.mention" and (name, line, data.get("name")) in mentions
         if related and kind == "doc.link":
             if status in _BROKEN:
                 action = "disambiguate" if status == "ambiguous" else "repair_reference"
@@ -45,7 +48,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                 kind == "doc.unit" and (data["type"] == "heading" or "identifier" in data)):
             term = (data.get("name") or data.get("title") or data.get("identifier") or "").strip("`").casefold()
             if (terms and (related or cross_file) and (term in terms or term.rsplit(".", 1)[-1] in terms)
-                    or not terms and target in focus and kind == "doc.mention"):
+                    or not terms and kind == "doc.mention" and (target in focus or changed_name)):
                 action = "possible_use"
         if (not action and terms and (related or cross_file) and kind == "doc.link"
                 and role == "navigation" and status == "resolved"
@@ -53,17 +56,25 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
             action = "possible_use"
         if not action:
             continue
-        identity = (name, line, action, target, data.get("target_line"), data.get("subject"))
+        identity = (name, line, action, target, data.get("target_line"),
+                    data["name"] if changed_name else data.get("subject"))
         if identity in seen:
             continue
         seen.add(identity)
         direct = (name, line) in edited or (target, data.get("target_line")) in edited
-        bucket = buckets["direct"] if direct and action not in {
-            "repair_reference", "recheck_relation", "resolve_conflict", "disambiguate"} else buckets[action]
+        urgent = action in {"repair_reference", "recheck_relation", "resolve_conflict", "disambiguate"}
+        priority += urgent or direct or changed_name
+        bucket = buckets[action]
+        if not urgent and (direct or changed_name):
+            bucket = buckets["direct" if direct else "related_name"]
         if len(bucket) < offset + _PAGE:
             row = {"file": name, "line": line, "action": action}
             if direct:
                 row["touches_edit"] = True
+            if changed_name:
+                row["edited_name"] = data["name"]
+            if direct and "code_value" in data:
+                row["same_literal"] = data["code_value"] == data["document_value"]
             for k in ("target", "target_line", "status", "role", "subject"):
                 if k in data:
                     row[k] = data[k]
@@ -73,6 +84,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
         if identity not in seen:
             seen.add(identity)
             direct = (name, line) in edited or (target, at) in edited
+            priority += direct
             bucket = buckets["direct" if direct else "review_proposition"]
             if len(bucket) < offset + _PAGE:
                 row = {"file": name, "line": line, "action": "review_proposition",
@@ -82,7 +94,11 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                 bucket.append(row)
     if seen:
         rows = [r for group in buckets.values() for r in group]
-        return {"total": len(seen), "items": rows[offset:offset + _PAGE]}
+        result = {"total": len(seen), "items": rows[offset:offset + _PAGE]}
+        if priority and (buckets["direct"] or buckets["related_name"]):
+            result["priority_total"] = priority
+            result["offset"] = offset
+        return result
 
 
 def _reachability(pages, links):

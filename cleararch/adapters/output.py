@@ -96,11 +96,23 @@ def _architecture(data: dict) -> list[str]:
             if work := docs.get("maintenance"):
                 lines.append(f"Related document evidence ({work['total']}). Verify scope before editing. "
                              "Possible uses alone do not establish dependencies.")
-                for row in work["items"]:
+                first = work.get("priority_total", 0)
+                rows = work["items"]
+                if first and not work["offset"]:
+                    lines.append(f"Priority items: {first} (risks and edit matches).")
+                    if first < len(rows):
+                        lines.append(f"Other references: {work['total'] - first}. "
+                                     f"See maintenance.items or request arch_context with doc_offset={first}.")
+                        rows = rows[:first]
+                for row in rows:
                     target = " -> " + row["target"] if row.get("target") else ""
                     if target and row.get("target_line"):
                         target += f":{row['target_line']}"
                     marker = " [touches edit]" if row.get("touches_edit") else ""
+                    if row.get("edited_name"):
+                        marker += f" [name match only: {row['edited_name']}]"
+                    if "same_literal" in row:
+                        marker += " [same literal]" if row["same_literal"] else " [different literals]"
                     lines.append(f"{row['action']} {row['file']}:{row['line']}{target}{marker}")
             if plan := docs.get("plan"):
                 lines.append(f"Review {plan['total']} items across {plan['selected_files']} selected documents. "

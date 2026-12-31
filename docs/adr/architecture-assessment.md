@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 19, n/a 3, pass 18, review 7, warn 5.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 3 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 2 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | info | no module-level or static mutable state in inner layers |
@@ -93,9 +93,9 @@ Full project. 52 rules assessed: info 19, n/a 3, pass 18, review 7, warn 5.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-01** [evidence matches] (2026-12-31, agent): 允许按代码改动提供文档参数及弃用示例提示 Reason: 文档模块复用只读差异，导航排除私密路径和测试代码，限量读取经过哈希核对的示例。领域层仅调整候选顺序，不创建依赖或修改文档。
-- **CMP-01** [evidence matches] (2026-12-31, agent): 保留按配置、图、端口、领域类型及测试场景组织的模块 Reason: 本次在既有普通维护测试中补充参数弱提示用例，并按语料来源组织历史回放测试，未增加生产类型，按类型数量拆分将分散同一契约。
+- **CLS-01** [evidence matches] (2026-12-31, agent): 允许按代码改动提供文档签名、配置键和网址模板提示 Reason: 文档模块复用只读差异，导航排除私密路径和测试代码，限量读取经过哈希核对的示例。领域层仅调整候选顺序，不创建依赖或修改文档。
 - **DEP-07** [evidence matches] (2026-12-31, agent): 保留内层检查共享的 Violation 类型 Reason: 基线、检查、文档绑定和提取共用领域诊断。参数定位仅在维护清单中传递公开名称、匹配类型及文档位置，输出适配器继续接收普通数据。
+- **CMP-01** [evidence matches] (2026-12-31, agent): 保留按配置、图、端口、领域类型及测试场景组织的模块 Reason: 本次在既有普通维护测试中补充参数弱提示用例，并按语料来源组织历史回放测试，未增加生产类型，按类型数量拆分将分散同一契约。
 - **CLS-03** [historical] (2026-12-31, agent): 保留插件契约名称。 Reason: checks 与 extract 是插件契约名，语料评分仅在测试中使用，没有改变内层接口。
 - **TST-02** [historical] (2026-12-31, agent): 保留纯函数与项目测试两层验证。 Reason: 集合运算直接调用比较函数，ExemptionScope 使用隔离项目核对原文坐标及增量失效。
 - **BND-02** [historical] (2026-12-31, agent): 输出层只格式化结果。 Reason: 输出仅展示作用域状态、总数和行号，数值判断留在领域层。

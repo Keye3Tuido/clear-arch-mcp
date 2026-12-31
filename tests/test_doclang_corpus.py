@@ -137,7 +137,7 @@ class HistoricalChanges(Documents):
                 p.startswith(project + "/") and p.endswith(".py") and "/tests/" not in p)}
 
         def restore(rev, paths):
-            data = git("archive", "--format=zip", rev, "--", *sorted(paths))
+            data = git("-c", "core.autocrlf=false", "archive", "--format=zip", rev, "--", *sorted(paths))
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
                 for path in paths:
                     self.assertFalse(Path(path).is_absolute() or ".." in Path(path).parts)
@@ -197,3 +197,39 @@ class HistoricalChanges(Documents):
         row = ("docs/user-guide/configuration.md", 145, "google_analytics")
         hits = self.replay("mkdocs", "80feaf03a42dacdd0740259b647014d5f0f9d839", [row], query=row[2])
         self.assertIn(row[:2], hits)
+
+    def test_public_examples(self):
+        for repo, revision, row in [
+            ("httpx", "9415af643f23600403740baad0a466edc5cdbec1", ("docs/api.md", 73, "raise_for_status")),
+            ("httpx", "1805ee0d22f96e2b29f0500dd3076e10020004bf", ("docs/advanced/ssl.md", 18, "ssl_context=")),
+            ("mkdocs", "7245a636cc1a2b4018d74f1e271a4b7f61bce5e0",
+             ("docs/user-guide/configuration.md", 420, "absolute_links:")),
+            ("mkdocs", "9e443d212058306984e20ef6daf6939ca402d6bc",
+             ("docs/user-guide/configuration.md", 395, "anchors:")),
+        ]:
+            with self.subTest(revision=revision):
+                case = HistoricalChanges()
+                case.setUp()
+                try:
+                    targets = [row]
+                    if revision.startswith("9415af6"):
+                        targets.append(("docs/quickstart.md", 291, "None"))
+                    self.assertIn(row[:2], case.replay(repo, revision, targets))
+                finally:
+                    case.doCleanups()
+
+    def test_httpx_status_reference_round_trip(self):
+        revision = "18d7721c385bd06516d91b3e6e8c55c8af9ca7b6"
+        row = ("docs/quickstart.md", 288, "https://httpstatuses.com/404")
+        self.assertIn(row[:2], self.replay("httpx", revision, [row]))
+        # Model an agent-approved edit. Selection alone does not repair the example.
+        path = self.root / row[0]
+        lines = path.read_bytes().splitlines(keepends=True)
+        lines[row[1] - 1] = lines[row[1] - 1].replace(
+            row[2].encode(), b"https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/404")
+        path.write_bytes(b"".join(lines))
+        expected = subprocess.check_output(["git", "-C", str(Path(os.environ["DOCLANG_HISTORY"]) / "httpx"),
+                                            "show", revision + ":" + row[0]])
+        self.assertEqual(path.read_bytes(), expected)
+        work = service.context(self.root)["architecture"]["documents"].get("maintenance", {})
+        self.assertFalse(any(r.get("match") == "origin" for r in work.get("items", ())))

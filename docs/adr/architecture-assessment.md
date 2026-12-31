@@ -22,7 +22,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | DEP-10 | auto | pass | no framework base classes or annotations inside |
 | DEP-11 | semantic | review | 0 type or platform switches found in inner layers |
 | CMP-01 | semantic | review | 22 files with many types or methods in scope |
-| CMP-02 | measure | warn | 136 of 177 frequently co-changing file pairs cross component boundaries (8 direct, 24 indirect, 1... |
+| CMP-02 | measure | warn | 135 of 176 frequently co-changing file pairs cross component boundaries (8 direct, 24 indirect, 1... |
 | CMP-03 | measure | info | no interface has 8 or more methods |
 | CMP-04 | measure | info | release metadata: CHANGELOG.md, pyproject.toml |
 | CMP-05 | measure | info | 13 components; changes often span components: consider grouping by change (CCP) |
@@ -67,7 +67,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 - **DEP-03** `{"inner_abstractions":28,"inner_abstractions_implemented_outside":0,"outward_dependencies":0}`
 - **DEP-06** `{"cross_component_dependencies_from_inner_layers":29,"on_concrete_only":0}`
-- **CMP-02** `{"co_changing_pairs":177,"cross_pairs_with_direct_dependency":8,"cross_pairs_with_indirect_dependency":24,"cross_pairs_without_path":104,"pairs_across_components":136,"pairs_within_components":41,"window_days":90}`
+- **CMP-02** `{"co_changing_pairs":176,"cross_pairs_with_direct_dependency":8,"cross_pairs_with_indirect_dependency":24,"cross_pairs_without_path":103,"pairs_across_components":135,"pairs_within_components":41,"window_days":90}`
 - **CMP-03** `{"interfaces":30,"max_methods":7,"wide_interfaces":0}`
 - **CMP-04** `{"change_log":true,"found":["CHANGELOG.md","pyproject.toml"],"version_file":true}`
 - **CMP-05** See full assessment for detailed metrics.
@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 结构推断不替代人工范围判断 Reason: 只在同章重复结构下比较同名参数，保留归属不明的候选，已登记或过期的范围优先。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 在领域层按字段所属参数选择比较对象 Reason: 标题与参数字段只影响文档间比较，原始事实、代码声明和已登记关系保留。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 复用现有段落、标题和字段事实 Reason: 仅在通用标签有多个不同取值时按章节识别同级结构，不额外读取文件或增加持久索引。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 纯字段重复不等于知识重复 Reason: 所有原始定义仍参与比较，带说明、链接、例外的段落继续接受重复检查，显式同步关系仍可失效。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 由领域层判断字段块是否参与重复提示 Reason: 解析器只报告语法。领域层保留跨页取值比较和归属未知段落的代表，未触及文档写入。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 字段语法和取值核对共享一次解析 Reason: 解析器只标记完整字段块，比较阶段复用所属章节与内容摘要，不保留额外正文。
 - **DEP-07** [evidence matches] (2027-01-01, agent): 按现有签名和接口事实追踪回调 Reason: 使用既有文件读取端口，文档、声明及导出接口的对应只作为审阅依据。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 缓存仅增加有界的不可变旧声明位置 Reason: 保留单项替换策略，不存储源码、文档正文或语法树。超额或核验失败时不发布快照。并发调用仍可能降低命中率。

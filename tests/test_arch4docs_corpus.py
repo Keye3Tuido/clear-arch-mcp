@@ -856,7 +856,7 @@ class HistoricalChanges(Documents):
             return [f for f in self.graph()[0].facts if f["kind"] == "doc.candidate"]
 
         initial = candidates()
-        self.assertTrue(initial)
+        self.assertEqual([(f["line"], f["detail"]["target_line"]) for f in initial], [(292, 284), (310, 300)])
         self.assertTrue(all(f["detail"]["role"] == "duplicate" for f in initial))
         self.write("reference.md", "# API\n\n## text\n\nType: `number`\n\n## options\n\nType: `object`\n")
         row, = [f for f in candidates() if f["detail"]["role"] == "compare"]

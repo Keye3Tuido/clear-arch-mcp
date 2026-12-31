@@ -36,26 +36,36 @@ def _canonical_atom(atom):
     return atom
 
 
-def _range_mismatch(body):
-    """Compare explicit unions only. A narrower list of values is legitimate."""
-    if len(body) > 768 or "\n" not in body or "\x60" not in body:
-        return
-    rows = body.split("\n")
-    if len(rows) not in (2, 3):
+def _parameter_fields(body):
+    """Require the whole paragraph to consist of labelled, inline-code fields."""
+    if len(body) > 768 or "\x60" not in body or body.count("\n") > 2:
         return
     fields = {}
-    for index, row in enumerate(rows):
+    default = False
+    for index, row in enumerate(body.split("\n")):
         if not (match := _FIELD.fullmatch(row.strip())):
-            if not re.fullmatch(r"(?:default|默认值?)\s*[:：]\s*\x60[^\x60]+\x60\\?", row.strip(), re.I):
+            if default or not re.fullmatch(r"(?:default|默认值?)\s*[:：]\s*\x60[^\x60]+\x60\\?", row.strip(), re.I):
                 return
+            default = True
             continue
         key = "type" if match[1].casefold() in ("type", "类型") else "values"
-        atoms = {atom.strip() for atom in match[2].split("|")}
-        if key in fields or not all(_ATOM.fullmatch(atom) for atom in atoms):
+        if key in fields:
+            return
+        fields[key] = index, match[2]
+    if "type" in fields:
+        return fields
+
+
+def _range_mismatch(rows):
+    """Compare explicit unions only. A narrower list of values is legitimate."""
+    if "values" not in rows:
+        return
+    fields = {}
+    for key, (index, text) in rows.items():
+        atoms = {atom.strip() for atom in text.split("|")}
+        if not all(_ATOM.fullmatch(atom) for atom in atoms):
             return
         fields[key] = index, {_canonical_atom(atom) for atom in atoms}
-    if len(fields) != 2:
-        return
     at, allowed = fields["type"]
     other, values = fields["values"]
     if "boolean" in allowed:
@@ -229,8 +239,11 @@ def _facts(path, digest, content):
                 r" {0,3}[-*+]\s+\x60([a-zA-Z0-9][a-zA-Z0-9._-]{0,63})\x60(?=\s|$|[:：])", body)):
             unit["package"] = re.sub(r"[-_.]+", "-", package[1].lower())
         if kind == "paragraph" and history_level is None and (not scopes or not scopes[-1][0]):
-            if mismatch := _range_mismatch(body):
-                unit["range_mismatch"] = mismatch
+            if fields := _parameter_fields(body):
+                if fields["type"][0] == 0:
+                    unit["type_fields"] = True
+                if mismatch := _range_mismatch(fields):
+                    unit["range_mismatch"] = mismatch
             if runtime := _RUNTIME.fullmatch(body):
                 unit["runtime"] = [runtime["version"], (runtime["project"] or "").casefold()]
             elif node := _node_requirement(body):

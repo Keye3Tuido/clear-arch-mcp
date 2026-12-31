@@ -246,7 +246,10 @@ def candidates(facts, declarations=()):
         d = f["detail"]
         if isinstance(d.get("name"), str) and d.get("aspect") in ("default", "definition"):
             code[d["name"], d["aspect"]].append(f)
+    has_fields = False
     for f in facts:
+        if f["kind"] == "doc.unit" and f["detail"].get("type_fields"):
+            has_fields = True
         if f["kind"] != "doc.relation":
             continue
         d = f["detail"]
@@ -263,6 +266,8 @@ def candidates(facts, declarations=()):
             # Knowing where a claim came from does not establish that it is accurate.
             pair = frozenset(((f["file"], f["line"]), (d["target"], d["target_line"])))
             reviewed.add((pair, d["subject"]))
+    owners = _field_owners(facts) if has_fields else None
+    local_fields = set()
     unit = None
     for f in facts:
         d = f["detail"]
@@ -273,6 +278,11 @@ def candidates(facts, declarations=()):
             point = unit
             if q := d.get("quantity"):
                 quantities[q["template"]][q["value"]].append((point, f["line"], q["literal"] + " " + q["measure"]))
+            # Keep one representative for comparisons with unclassified paragraphs.
+            if d.get("type_fields") and owners and point in owners:
+                if d["content"] in local_fields:
+                    continue
+                local_fields.add(d["content"])
             other = copies.setdefault(d["content"], point)
             subject = "identical paragraph"
             if point != other and (frozenset((point, other)), subject) not in reviewed:
@@ -301,7 +311,6 @@ def candidates(facts, declarations=()):
                         "value_line": f["line"], "code_value": decl["detail"]["value"]}}
     for groups in quantities.values():
         yield from _differences(groups, "quantity in matching prose", reviewed, None)
-    owners = None
     for subject, groups in claims.items():
         groups = _durations(groups, literals.get(subject, ()))
         partition = scopes.get(subject)

@@ -199,7 +199,7 @@ Commander.js 的 [选项存储方式变更](https://github.com/tj/commander.js/c
 
 [Ora 选项类型变更](https://github.com/sindresorhus/ora/commit/bc3a28363a9873304ffb56420cb55fe83a7f41e8) 用于核对只修改类型时仍与取值列表矛盾的情况。将 `ARCH4DOCS_HISTORY` 指向包含 `ora` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_ora_type_and_values_must_agree_after_partial_edit`。测试分两步应用上游手册中对应的行，核对提示出现和消失的位置。
 
-使用同一父版本手册运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_ora_field_labels_keep_only_same_option_differences`，检验不同选项共用字段名时是否误报。测试在临时目录加入一页独立编写的对照说明，验证同一选项在两个页面中的差异仍可定位。详见[字段比较复测](docs/arch4docs.md#参数字段比较复测)。
+使用同一父版本手册运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_ora_field_labels_keep_only_same_option_differences`，检验不同选项共用字段名时是否误报。测试核对保留下来的两对重复说明，再在临时目录加入一页独立编写的对照说明，验证同一选项在两个页面中的差异仍可定位。详见[字段比较复测](docs/arch4docs.md#参数字段比较复测)。
 
 同一项 Ora 变更还用于核对导出接口与手册回调类型。沿用上面的语料目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_ora_callback_qualification_follows_changed_interface`。测试先只改声明文件，再应用上游手册修订，检查两种状态下的复核提示。
 

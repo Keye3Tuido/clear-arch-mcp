@@ -369,6 +369,53 @@ class ScopeEvidence(Knowledge):
 
 
 class Quantities(Knowledge):
+    def test_two_thousand_fields_surface_only_the_ten_changed_types(self):
+        for name in ("a.md", "b.md"):
+            rows = ["# Parameters\n\n"]
+            for n in range(1000):
+                value = "string" if n % 2 else "number"
+                if name == "b.md" and n % 100 == 0:
+                    value = "unknown"
+                rows.append(f"## key{n}\n\nType: `{value}`\n\n")
+            self.write(name, "".join(rows))
+        graph, _ = self.graph()
+        self.assertEqual(sum(f["kind"] == "doc.definition" for f in graph.facts), 2000)
+        actual = [(f["file"], f["line"], f["detail"]["target"], f["detail"]["target_line"], f["detail"]["role"])
+                  for f in graph.facts if f["kind"] == "doc.candidate"]
+        expected = [("b.md", line, "a.md", line, "compare") for line in range(5, 4005, 400)]
+        self.assertCountEqual(actual, expected)
+
+    def test_local_field_copies_do_not_hide_repeated_instructions_or_unknown_owners(self):
+        field = "Type: `boolean`\\\nDefault: `true`"
+        text = "Check the account before approving a change."
+        self.write("api.md", f"# API\n\n## first\n\n{field}\n\n{text}\n\n## second\n\n{field}\n\n{text}\n")
+        first = self.view()
+        row, = first["candidates"]
+        self.assertEqual((row["role"], row["line"], row["target_line"]), ("duplicate", 15, 8))
+        self.assertFalse(self.graph()[0].deps)
+        self.write("loose.md", field + "\n")
+        self.assertEqual(len(self.view()["candidates"]), 2)
+        self.write("loose.md", "")
+        item = decision(unit(first, "api.md", 5), unit(first, "api.md", 12), "sync")
+        item["doc_relations"][0]["subject"] = "identical paragraph"
+        service.record_decisions(self.root, [item])
+        self.assertEqual(self.view()["relations"][0]["status"], "confirmed")
+        self.write("api.md", (self.root / "api.md").read_text().replace("true", "false", 1))
+        self.assertEqual(self.view()["relations"][0]["status"], "stale")
+
+    def test_only_complete_parameter_fields_can_skip_duplicate_review(self):
+        for block, count in (("类型：`string`", 0), ("Type: `string`\nValues: `'a' | 'b'`", 0),
+                             ("Type: `string` for paid users", 1), ("Type: `number`\nExcept for archived accounts.", 1),
+                             ("Type: [`string`](https://example.org)", 1), ("Type: `string`\nExtra: `data`", 1),
+                             ("Type: `string`\\\nDefault: `a`\\\nDefault: `b`", 1)):
+            self.write("api.md", f"# API\n\n## first\n\n{block}\n\n## second\n\n{block}\n")
+            rows = [r for r in self.view().get("candidates", ()) if r["role"] == "duplicate"]
+            self.assertEqual(len(rows), count, block)
+        self.write("api.md", "# API\n\n## first\n\nType: `string`\nDefault: `a`\nDefault: `b`\n")
+        self.assertEqual(self.comparisons()[0]["subject"], "Default (definition)")
+        self.write("api.md", "# Examples\n\n## first\n\nType: `number`\n\n## second\n\nType: `number`\n")
+        self.assertEqual(self.view()["candidates"][0]["role"], "duplicate")
+
     def test_repeated_field_labels_compare_the_same_option_across_manuals(self):
         guide = "# API\n\n## size\n\nType: `number`\n\n## `shade`\n\nType: `string`\n"
         self.write("a.md", guide)

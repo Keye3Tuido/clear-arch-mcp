@@ -318,7 +318,8 @@ def proposition_review(root, facts, focus, query, offset):
         return {"file": file, "line": n, "hash": unit["hash"], "ordinal": i,
                 "sentence_line": n + body.count("\n", 0, part["span"][0]),
                 "section": unit["section"][:128], "span": part["span"], "fields": part["fields"],
-                "unparsed": residual,
+                "unparsed": residual, "compound": len(unit["propositions"]) > 1,
+                "heading_scope": unit.get("heading_scope", ""),
                 "evidence": {k: body[a:b] for k, (a, b) in part["fields"].items()},
                 **{k: part[k] for k in ("kind", "operator", "value", "period_kind") if k in part}}
 

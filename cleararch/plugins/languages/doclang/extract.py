@@ -83,6 +83,7 @@ def _facts(path, digest, content):
         if kind == "destination":
             refs.setdefault(detail[0], detail[1])
     contexts, ordinal, parsed, shapes = _scopes(lines, parts, refs)
+    heading_path = []
     section = -1
     for start, end, kind, detail in parts:
         body = "\n".join(lines[start:end])
@@ -110,7 +111,9 @@ def _facts(path, digest, content):
             counters[base] = n
             while stack and stack[-1][0] >= level:
                 stack.pop()
+                heading_path.pop()
             stack.append((level, anchor, contexts[start]))
+            heading_path.append((level, fingerprint, anchor))
             unit.update(title=title[:256], level=level)
         unit["section"] = stack[-1][1] if stack else ""
         # A moved paragraph may still belong to the same section. The same words
@@ -135,6 +138,8 @@ def _facts(path, digest, content):
                     unit["quantity"] = quantity
                 if propositions := claims.propositions(body):
                     unit["propositions"] = propositions
+                    if heading_path:
+                        unit["heading_scope"] = hashlib.sha256(repr(heading_path).encode()).hexdigest()[:24]
         yield {"file": path, "line": start + 1, "kind": "doc.unit", "detail": unit}
         if kind in _INERT:
             continue

@@ -6,6 +6,7 @@ import re
 
 from .changes import intersects
 from .doc_comparison import candidates as candidates
+from .doc_comparison import compare_constraints as compare_constraints
 from .doc_impact import impacts, section_at
 from .documents import key
 
@@ -46,7 +47,7 @@ def _brief(data):
     # Keep an unabridged destination in the source. A preview cannot be used as replacement text.
     row = {}
     for k, v in data.items():
-        if k == "prose_spans":
+        if k in ("prose_spans", "heading_scope"):
             continue
         if k == "propositions":
             row["proposition_count"] = len(v)

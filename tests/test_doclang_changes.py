@@ -556,6 +556,85 @@ class Propositions(Knowledge):
         self.assertEqual(review()["count"], 14)
 
 
+class ConstraintPairs(Knowledge):
+    """Expected relation of the left constraint to the right under one shared scope."""
+
+    cases = (
+        ("会员每天最多导出三份报表。", "会员每天至多导出3份报表。", "equivalent"),
+        ("会员每天最多导出3份报表。", "会员每天最多导出5份报表。", "entails"),
+        ("会员每天至少导出3份报表。", "会员每天至少导出5份报表。", "entailed_by"),
+        ("会员每天恰好导出3份报表。", "会员每天至少导出3份报表。", "entails"),
+        ("会员每天恰好导出3份报表。", "会员每天最多导出2份报表。", "disjoint"),
+        ("会员每天最多导出3份报表。", "会员每天至少导出4份报表。", "disjoint"),
+        ("会员每天最多导出3份报表。", "会员每天至少导出3份报表。", "overlap"),
+        ("会员每天最多导出5份报表。", "会员每天至少导出3份报表。", "overlap"),
+        ("会员每天最多导出0份报表。", "会员每天恰好导出零份报表。", "equivalent"),
+        ("超时默认为1分钟。", "超时默认值为60秒。", "equivalent"),
+        ("超时默认为0.001秒。", "超时默认为1毫秒。", "equivalent"),
+        ("超时默认为1.001秒。", "超时默认为1秒。", "disjoint"),
+        ("The default timeout is five seconds.", "The default timeout is 5000 milliseconds.", "equivalent"),
+        ("The default timeout is one hour.", "The default timeout is 61 minutes.", "disjoint"),
+        ("Members must borrow at least four books daily.", "Members must borrow exactly two books daily.", "disjoint"),
+        ("若已注册，会员每天最多导出三份报表，嘉宾除外。", "若已注册，会员每天最多导出5份报表，嘉宾除外。", "entails"),
+        ("会员每天最多导出三份报表，嘉宾除外。", "会员每天最多导出3份报表。", "unknown"),
+        ("若已注册，会员每天最多导出三份报表。", "会员每天最多导出3份报表。", "unknown"),
+        ("会员每天最多导出3份报表。", "会员每个自然日最多导出3份报表。", "unknown"),
+        ("会员滚动24小时最多导出3份报表。", "会员每隔24小时最多导出3份报表。", "unknown"),
+        ("会员每天最多导出3次报表。", "会员每天最多导出3份报表。", "unknown"),
+        ("超时默认为0秒。", "超时默认为1分钟。", "unknown"),
+        ("超时默认为1天。", "超时默认为24小时。", "unknown"),
+        ("超时默认为1秒。仅限测试。", "超时默认为1秒。", "unknown"),
+        ("超时默认为1秒。重试默认为3次。", "超时默认为1秒。", "unknown"),
+        ("# 测试\n\n超时默认为1秒。", "# 生产\n\n超时默认为2秒。", "unknown"),
+        ("如果已登记，则允许进入，否则拒绝。", "如果已登记，则允许进入。", "unknown"),
+        ("只有已登记，才允许进入。", "如果已登记，则允许进入。", "unknown"),
+        ("Staff must keep receipts.", "Staff must not keep receipts.", "unknown"),
+        ("Members may borrow up to three books daily.", "Members must borrow up to three books daily.", "unknown"),
+    )
+
+    def test_nested_and_explicit_heading_scope(self):
+        for prefix, other in (("# 科研", "# 商业"), ("# 旧版 {#api}", "# 新版 {#api}")):
+            self.write("a.md", prefix + "\n\n## 默认值\n\n超时默认为1秒。")
+            self.write("b.md", other + "\n\n## 默认值\n\n超时默认为2秒。")
+            pair, = self.view("a.md", query=":5")["proposition_review"]["items"]
+            self.assertEqual(pair["constraint"]["relation"], "unknown")
+            self.assertEqual(pair["constraint"]["reason"], "section")
+
+    def test_counts_against_finite_sets(self):
+        # One witness above the largest boundary represents the entire unbounded tail.
+        def predicate(op, value):
+            return {"kind": "limit", "value": str(value), "operator": op, "section": "",
+                    "evidence": {"unit": "份"}, "compound": False, "unparsed": []}
+
+        allowed = {(op, n): {x for x in range(9) if check(x, n)}
+                   for op, check in (("le", int.__le__), ("ge", int.__ge__), ("eq", int.__eq__))
+                   for n in range(8)}
+        for (left, a), (right, b) in product(allowed.items(), repeat=2):
+            result = knowledge.compare_constraints(predicate(*left), predicate(*right))
+            expected = ("equivalent" if a == b else "entails" if a < b else "entailed_by" if b < a
+                        else "disjoint" if a.isdisjoint(b) else "overlap")
+            self.assertEqual(result["relation"], expected, (left, right))
+            self.assertEqual(result["other_preserves_source"], b <= a, (left, right))
+
+    def test_labelled_pairs_in_both_directions(self):
+        inverse = {"entails": "entailed_by", "entailed_by": "entails"}
+        for i, (left, right, expected) in enumerate(self.cases):
+            for name, body in (("a.md", left), ("b.md", right)):
+                self.write(name, body)
+            for name, body, label in (("a.md", left, expected), ("b.md", right, inverse.get(expected, expected))):
+                with self.subTest(pair=i, source=name):
+                    data = self.view(name, query=f":{len(body.splitlines())}")
+                    pair, = data["proposition_review"]["items"]
+                    result = pair.get("constraint", {})
+                    self.assertEqual(result.get("relation"), label)
+                    self.assertEqual(result["other_preserves_source"],
+                                     None if label == "unknown" else label in ("equivalent", "entailed_by"))
+                    if label == "unknown":
+                        self.assertTrue(result["reason"])
+            self.assertEqual((self.root / "a.md").read_bytes(), left.encode())
+            self.assertEqual((self.root / "b.md").read_bytes(), right.encode())
+
+
 class ProseQuantities(Knowledge):
     def test_common_number_does_not_extend_normal_pagination(self):
         self.write("seed.md", "每天可以申请三次。\n")

@@ -186,6 +186,9 @@ def describe(root, graph, selected, lookup=None):
             result["next_offset"] = offset + len(result["occurrences"])
     if paths and not groups:
         if clauses := navigation.proposition_review(root, facts, focus, query, offset):
+            for pair in clauses.get("items", ()):
+                source = clauses["selected"][pair["source_ordinal"]]
+                pair["constraint"] = knowledge.compare_constraints(source, pair["other"])
             result["proposition_review"] = clauses
         if review := navigation.quantity_review(facts, focus, query, offset):
             result["quantity_review"] = review

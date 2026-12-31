@@ -83,6 +83,7 @@ INSTRUCTIONS = (
     "from matches alone. Preserve meaning, attribution, conditions, exceptions, sequence, links, assets "
     "and unknown syntax. Use ordinary edits for content and preview structural edits with arch_organize. "
     "For limits, defaults, conditions and modals inspect proposition_review at the relevant line. "
+    "A constraint relation compares numeric predicates assuming the same scope. It never proves safe replacement. "
     "Compare exceptions, alternatives, units and time windows. Do not infer calendar days from daily. "
     "Record verified doc_relations. If authority or loss is genuinely ambiguous, keep disputed content "
     "and ask only about the unresolved choice. Leave unrelated files alone. "

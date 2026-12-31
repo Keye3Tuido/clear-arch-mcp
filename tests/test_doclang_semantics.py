@@ -856,6 +856,8 @@ class Semantics(Documents):
                 comparison, = docs["proposition_review"]["items"]
                 self.assertEqual(comparison["other"]["file"], "manual.md")
                 self.assertIn("exception", comparison["differences"])
+                self.assertEqual(comparison["constraint"]["relation"], "unknown")
+                self.assertIsNone(comparison["constraint"]["other_preserves_source"])
                 self.write("fees.md", "# Billing\n\nMembers pay annually.\n")
                 self.write("join.md", "# Join\n\nMembers pay annually.\n")
                 options = dict(path="join.md", actions=["centralize"], start_line=3, canonical="fees.md")

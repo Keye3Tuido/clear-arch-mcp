@@ -123,6 +123,10 @@ def _architecture(data: dict) -> list[str]:
                         lines.append("Read unparsed text in this unit before drawing conclusions.")
                 for item_row in clauses.get("items", ()):
                     other = item_row["other"]
+                    constraint = item_row["constraint"]
+                    reason = " / " + constraint["reason"] if "reason" in constraint else ""
+                    lines.append("Numeric constraint assuming shared scope (source to other): "
+                                 + constraint["relation"] + reason)
                     lines.append(f"Compare [{item_row['source_ordinal']}] to {other['file']}:{other['sentence_line']} "
                                  f"[{other['ordinal']}]: " + (", ".join(item_row["differences"]) or
                                                              "no detected field differences; verify scope"))

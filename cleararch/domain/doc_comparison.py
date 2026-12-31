@@ -15,6 +15,73 @@ _MILLISECONDS = {
 }
 
 
+_DURATION_UNITS = {
+    **_MILLISECONDS, "millisecond": 1, "milliseconds": 1, "second": 1000, "seconds": 1000,
+    "minute": 60000, "minutes": 60000, "hour": 3600000, "hours": 3600000,
+}
+
+
+def _interval(claim):
+    """Counts are nonnegative integers. Defaults are exact, with fixed-point duration conversion."""
+    value, op = claim["value"], claim["operator"]
+    if op == "default":
+        whole, _, fraction = value.partition(".")
+        ticks = int(whole + fraction.ljust(3, "0"))
+        if not ticks:
+            return None  # Zero can encode a disabled option.
+        unit = claim["evidence"]["unit"].casefold()
+        factor = _DURATION_UNITS.get(unit)
+        return ("duration" if factor else unit, ticks * (factor or 1), ticks * (factor or 1))
+    if "." in value:
+        return None
+    n = int(value)
+    return ("count", 0 if op == "le" else n, None if op == "ge" else n)
+
+
+def interval_relation(a, b):
+    """Compare closed intervals on one axis. None denotes an unbounded upper endpoint."""
+    low, high = a
+    other_low, other_high = b
+    if a == b:
+        return "equivalent"
+    if (high is not None and high < other_low) or (other_high is not None and other_high < low):
+        return "disjoint"
+    if low >= other_low and (other_high is None or (high is not None and high <= other_high)):
+        return "entails"
+    if other_low >= low and (high is None or (other_high is not None and other_high <= high)):
+        return "entailed_by"
+    return "overlap"
+
+
+def compare_constraints(source, other):
+    """Compare the numeric predicate only, assuming a shared context. Never authorize edits."""
+    def unknown(reason):
+        return {"relation": "unknown", "other_preserves_source": None, "reason": reason}
+
+    if source["kind"] not in ("default", "limit") or source["kind"] != other["kind"]:
+        return unknown("non_numeric")
+    if source["unparsed"] or other["unparsed"] or source["compound"] or other["compound"]:
+        return unknown("additional_context")
+    if (source["section"] != other["section"] or source.get("heading_scope") != other.get("heading_scope")
+            or (source["section"] and not source.get("heading_scope"))):
+        return unknown("section")
+    left, right = source["evidence"], other["evidence"]
+    for key in ("actor", "action", "object", "trigger", "condition", "exception", "period", "modal"):
+        if left.get(key) != right.get(key):
+            return unknown(key)
+    if left.get("modal", "").casefold() in ("may", "can", "可", "可以", "允许"):
+        return unknown("ambiguous_modal")
+    if source["kind"] == "limit" and left.get("unit") != right.get("unit"):
+        return unknown("unit")
+    a, b = _interval(source), _interval(other)
+    if not a or not b:
+        return unknown("value")
+    if a[0] != b[0]:
+        return unknown("unit")
+    relation = interval_relation(a[1:], b[1:])
+    return {"relation": relation, "other_preserves_source": relation in ("equivalent", "entailed_by")}
+
+
 def _subject(d):
     label = f'{d["name"]} ({d["aspect"]})'
     if not d.get("qualified"):

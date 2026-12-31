@@ -187,8 +187,12 @@ Commander.js 的 [选项存储方式变更](https://github.com/tj/commander.js/c
 
 [Starlette 的发布记录迁移](https://github.com/encode/starlette/commit/c150aac30f5933b51147745f7810363676076db8) 用于检查站点入口转向外部服务后，能否找到仍留在本地的历史页面。将 `ARCH4DOCS_HISTORY` 指向包含 `starlette` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_starlette_external_navigation_preserves_archived_links`。测试在临时副本中迁移页面，核对正文、相对链接与锚点。
 
+[Ky 和 Uvicorn 的独立评测](docs/arch4docs.md#ky-和-uvicorn-的独立评测) 使用回调、重试、协议和运行时选择等真实变更，核对维护范围、信息保全及无需修改文档时的误报。
+
 | 来源 | 版本 | 该版本的上游许可 |
 | --- | --- | --- |
+| [Ky](https://github.com/sindresorhus/ky/tree/1feef4d0774c3704a5bf1e36f3c9f4e10367b72a) | 1feef4d | [MIT](https://github.com/sindresorhus/ky/blob/1feef4d0774c3704a5bf1e36f3c9f4e10367b72a/license) |
+| [Uvicorn](https://github.com/encode/uvicorn/tree/2a9369d442e16d565f51f70d3520dfd7cfcbc87b) | 2a9369d | [BSD-3-Clause](https://github.com/encode/uvicorn/blob/2a9369d442e16d565f51f70d3520dfd7cfcbc87b/LICENSE.md) |
 | [p-queue](https://github.com/sindresorhus/p-queue/tree/7f272ab5ff2254c0dc2537b7977e88ede1cd55e8) | 7f272ab | [MIT](https://github.com/sindresorhus/p-queue/blob/7f272ab5ff2254c0dc2537b7977e88ede1cd55e8/license) |
 | [Starlette](https://github.com/encode/starlette/tree/a82d6354056b4a4e6454d95868677077b7fbb60d) | a82d635 | [BSD-3-Clause](https://github.com/encode/starlette/blob/a82d6354056b4a4e6454d95868677077b7fbb60d/LICENSE.md) |
 | [HTTPX](https://github.com/encode/httpx/tree/26d48e0634e6ee9cdc0533996db289ce4b430177) | 26d48e0 | [BSD-3-Clause](https://github.com/encode/httpx/blob/26d48e0634e6ee9cdc0533996db289ce4b430177/LICENSE.md) |

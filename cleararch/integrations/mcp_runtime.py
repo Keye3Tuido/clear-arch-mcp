@@ -218,28 +218,30 @@ class Supervisor:
             else:
                 self.ready = True  # no negotiated session yet
         elif not self.ready:
-            message = _message(line)
-            if self.probing:
-                if message.get("id") != "cleararch-health":
-                    return
-                if not message.get("result", {}).get("tools"):
-                    self._failure("replacement MCP tool discovery failed")
-                    return
-                self.ready = True
-            elif self.initialize:
-                if message.get("id") != _message(self.initialize)["id"]:
-                    return
-                if message.get("result", {}).get("serverInfo", {}).get("version") != self.target:
-                    self._failure("replacement MCP handshake failed")
-                    return
-                self.probing = True
-                _send(self.candidate, b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
-                _send(self.candidate, b'{"jsonrpc":"2.0","method":"tools/list","id":"cleararch-health"}\n')
-            elif self.discover and message.get("id") == _message(self.discover).get("id"):
-                if not message.get("result"):
-                    self._failure("replacement MCP discovery failed")
-                    return
-                self.ready = True
+            self._handshake(_message(line))
+
+    def _handshake(self, message):
+        if self.probing:
+            if message.get("id") != "cleararch-health":
+                return
+            if not message.get("result", {}).get("tools"):
+                self._failure("replacement MCP tool discovery failed")
+                return
+            self.ready = True
+        elif self.initialize:
+            if message.get("id") != _message(self.initialize)["id"]:
+                return
+            if message.get("result", {}).get("serverInfo", {}).get("version") != self.target:
+                self._failure("replacement MCP handshake failed")
+                return
+            self.probing = True
+            _send(self.candidate, b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+            _send(self.candidate, b'{"jsonrpc":"2.0","method":"tools/list","id":"cleararch-health"}\n')
+        elif self.discover and message.get("id") == _message(self.discover).get("id"):
+            if not message.get("result"):
+                self._failure("replacement MCP discovery failed")
+                return
+            self.ready = True
 
     def _switch(self):
         if not self.ready or self.pending or (self.initialize and not self.initialized):
@@ -277,14 +279,17 @@ class Supervisor:
                     if data is None:
                         return self.active.wait() or 1
                     self._reply(data)
-                try:
-                    if owner == "check":
-                        self._checked(data)
-                    elif owner is self.candidate:
-                        self._candidate_reply(data)
-                    self._switch()
-                except (OSError, updates.UpdateError) as exc:
-                    self._failure(exc)
+                self._advance_update(owner, data)
         finally:
             _close(self.candidate)
             _close(self.active)
+
+    def _advance_update(self, owner, data):
+        try:
+            if owner == "check":
+                self._checked(data)
+            elif owner is self.candidate:
+                self._candidate_reply(data)
+            self._switch()
+        except (OSError, updates.UpdateError) as exc:
+            self._failure(exc)

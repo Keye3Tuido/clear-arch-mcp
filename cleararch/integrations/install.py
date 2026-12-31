@@ -154,29 +154,35 @@ def install(home: Path | None = None, *, client_keys: list[str] | None = None,
     py = prepare_python(home, python)
     launcher = write_entry_points(home, py)
     out.append(f"Launcher: {py} {launcher}")
-    args = [str(launcher), "mcp"]
     if register_clients:
-        targets = clients.detected() if client_keys is None else [clients.by_key(k) for k in client_keys]
-        if client_keys is None and not targets and not config_files:
-            out.append("No known agent client detected. Register the MCP server by hand: "
-                       f'command "{py}", args {json.dumps(args)}')
-        for c in targets:
-            try:
-                out.append(f"{c.title}: {clients.register(c, py, args)} ({c.config()})")
-                if c.guidance:
-                    out.append(f"{c.title} guidance: {clients.write_guidance(c.guidance())} ({c.guidance()})")
-            except clients.ClientError as e:
-                out.append(f"{c.title}: skipped, {e}")
-        for f in config_files:
-            p = Path(f).expanduser()
-            try:
-                out.append(f"{p}: {clients.register_file(p, py, args)}")
-            except clients.ClientError as e:
-                out.append(f"{p}: skipped, {e}")
-        out.append("Restart the agents (or reload their MCP servers) to load cleararch.")
+        out.extend(_register_clients(py, launcher, client_keys, config_files))
     bindir = home / "bin"
     if str(bindir) not in os.environ.get("PATH", "").split(os.pathsep):
         out.append(f"Optional: add {bindir} to PATH to use the cleararch command and git hooks everywhere.")
+    return out
+
+
+def _register_clients(py, launcher, client_keys, config_files) -> list[str]:
+    out = []
+    args = [str(launcher), "mcp"]
+    targets = clients.detected() if client_keys is None else [clients.by_key(k) for k in client_keys]
+    if client_keys is None and not targets and not config_files:
+        out.append("No known agent client detected. Register the MCP server by hand: "
+                   f'command "{py}", args {json.dumps(args)}')
+    for c in targets:
+        try:
+            out.append(f"{c.title}: {clients.register(c, py, args)} ({c.config()})")
+            if c.guidance:
+                out.append(f"{c.title} guidance: {clients.write_guidance(c.guidance())} ({c.guidance()})")
+        except clients.ClientError as e:
+            out.append(f"{c.title}: skipped, {e}")
+    for f in config_files:
+        p = Path(f).expanduser()
+        try:
+            out.append(f"{p}: {clients.register_file(p, py, args)}")
+        except clients.ClientError as e:
+            out.append(f"{p}: skipped, {e}")
+    out.append("Restart the agents (or reload their MCP servers) to load cleararch.")
     return out
 
 

@@ -52,43 +52,55 @@ def _architecture(data: dict) -> list[str]:
         else:
             lines.append(f"submodule {child['path']}: " + child.get("reason", "no project policy; file dependencies only"))
     for item in [facts, *facts.get("submodules", [])]:
-        prefix = ""
-        if "path" in item:
-            prefix = f"submodule {item['path']}: "
-            if "reason" in item:
-                continue
-        elif not standard and item.get("policy"):
-            policy = item["policy"]
-            state = "confirmed" if policy["confirmed"] else "unconfirmed"
-            lines.append(f"project rules: {policy['blocking_total']} blocking "
-                         f"({policy['debt']} baseline), layout {state}")
-        coverage = item["coverage"]
-        if coverage.get("adapter_question"):
-            lines.append(prefix + coverage["adapter_question"])
-        if coverage["excluded_total"]:
-            lines.append(prefix + f"{coverage['excluded_total']} recognized sources excluded by project policy")
-        if not standard or prefix:
-            lines.extend(prefix + f"{x['file']}: {x['reason']}" for x in coverage["skipped"])
-        lines.extend(prefix + n for n in coverage["diagnostics"] if n not in data.get("notes", []))
-        for key, label in (("file_cycles", "file"), ("component_cycles", "component")):
-            for members in item[key]:
-                lines.append(prefix + f"observed {label} cycle group: " + ", ".join(members))
-        for edge in item["cycle_edges"]:
-            lines.append(prefix + f"{edge['kind']} {edge['file']}:{edge['line']} -> {edge['target']}")
-        for row in item.get("layout_evidence", ()):
-            if row["layer"] == "unclassified" or not (item.get("policy") or {}).get("confirmed"):
-                lines.append(prefix + f"Review {row['component']} ({row['files']} files): "
-                             f"{', '.join(row['examples'])}; imports {', '.join(row['imports']) or '-'}; "
-                             f"used by {', '.join(row['imported_by']) or '-'}")
-        if item["single_layer"]:
-            lines.append(prefix + f"All observed component edges are within {item['single_layer']}. "
-                         "Layer order constrains none of them. Review the boundaries.")
-            for edge in item["component_edges"]:
-                lines.append(prefix + f"{edge['from']} -> {edge['to']}: {edge['file']}:{edge['line']} "
-                             f"-> {edge['target']} ({edge['kind']})")
-        for edge in item["boundaries"]:
-            lines.append(prefix + f"unverified boundary ({edge['reason']}, {edge['kind']}): "
-                         f"{edge['file']}:{edge['line']} -> {edge['target']}")
+        lines.extend(_checkout_lines(item, standard, data.get("notes", [])))
+    return lines
+
+
+def _checkout_lines(item: dict, standard, notes) -> list[str]:
+    lines = []
+    prefix = ""
+    if "path" in item:
+        prefix = f"submodule {item['path']}: "
+        if "reason" in item:
+            return []
+    elif not standard and item.get("policy"):
+        policy = item["policy"]
+        state = "confirmed" if policy["confirmed"] else "unconfirmed"
+        lines.append(f"project rules: {policy['blocking_total']} blocking "
+                     f"({policy['debt']} baseline), layout {state}")
+    coverage = item["coverage"]
+    if coverage.get("adapter_question"):
+        lines.append(prefix + coverage["adapter_question"])
+    if coverage["excluded_total"]:
+        lines.append(prefix + f"{coverage['excluded_total']} recognized sources excluded by project policy")
+    if not standard or prefix:
+        lines.extend(prefix + f"{x['file']}: {x['reason']}" for x in coverage["skipped"])
+    lines.extend(prefix + n for n in coverage["diagnostics"] if n not in notes)
+    lines.extend(_edge_lines(item, prefix))
+    return lines
+
+
+def _edge_lines(item: dict, prefix: str) -> list[str]:
+    lines = []
+    for key, label in (("file_cycles", "file"), ("component_cycles", "component")):
+        for members in item[key]:
+            lines.append(prefix + f"observed {label} cycle group: " + ", ".join(members))
+    for edge in item["cycle_edges"]:
+        lines.append(prefix + f"{edge['kind']} {edge['file']}:{edge['line']} -> {edge['target']}")
+    for row in item.get("layout_evidence", ()):
+        if row["layer"] == "unclassified" or not (item.get("policy") or {}).get("confirmed"):
+            lines.append(prefix + f"Review {row['component']} ({row['files']} files): "
+                         f"{', '.join(row['examples'])}; imports {', '.join(row['imports']) or '-'}; "
+                         f"used by {', '.join(row['imported_by']) or '-'}")
+    if item["single_layer"]:
+        lines.append(prefix + f"All observed component edges are within {item['single_layer']}. "
+                     "Layer order constrains none of them. Review the boundaries.")
+        for edge in item["component_edges"]:
+            lines.append(prefix + f"{edge['from']} -> {edge['to']}: {edge['file']}:{edge['line']} "
+                         f"-> {edge['target']} ({edge['kind']})")
+    for edge in item["boundaries"]:
+        lines.append(prefix + f"unverified boundary ({edge['reason']}, {edge['kind']}): "
+                     f"{edge['file']}:{edge['line']} -> {edge['target']}")
     return lines
 
 
@@ -248,33 +260,41 @@ def check(result: dict, fmt: str) -> str:
     if result["passed"] and standard.get("meets_standard") is False:
         lines.append("Selected scope passed. Whole project standard NOT met.")
     if fmt == "agent":
-        if result["blocking"]:
-            lines.append(f"FAILED: {len(result['blocking'])} blocking, {len(result['warnings'])} warnings")
-        elif not result["passed"]:
-            lines.append("FAILED: project does not meet the required standard")
-        lines += [violation_line(v) for v in grouped_findings(result["blocking"])]
-        lines += ["warning: " + violation_line(v) for v in result["warnings"] if v["rule"] == "COVERAGE"]
-        lines += _architecture(result)
-        lines += ["warning: " + violation_line(v) for v in grouped_findings(result["warnings"]) if v["rule"] != "COVERAGE"]
-        lines += [f"note: {n}" for n in result.get("notes", [])]
-        a = (result.get("standard") or {}).get("assessment") or {}
-        lines.extend(v for k, v in guidance.items() if k != "adapter")
-        if standard:
-            lines.append(standard["summary"])
-        lines += alerts
-        if a.get("overview"):
-            ov = a["overview"]
-            lines.append("rules: " + ", ".join(f"{k} {v}" for k, v in ov["by_status"].items())
-                         + (f"; failed: {', '.join(ov['failed'])}" if ov["failed"] else ""))
-            lines.extend(_review_lines(a))
-            if a.get("review"):
-                lines.append("record the review conclusions in one arch_record_decision call (decisions list); "
-                             "each stays valid until a file in its evidence changes (ADR"
-                             + (f" {a['adr']}" if a.get("adr") else "") + ")")
-            if a.get("checklist"):
-                lines.append("checklist (answer briefly in your summary, no need to record): "
-                             + " ".join(f"{c['rule']}: {c['ask']}" for c in a["checklist"]))
-        return "\n".join(lines)
+        return _agent_check(result, lines, standard, alerts, guidance)
+    return _text_check(result, lines, standard, alerts, guidance)
+
+
+def _agent_check(result, lines, standard, alerts, guidance) -> str:
+    if result["blocking"]:
+        lines.append(f"FAILED: {len(result['blocking'])} blocking, {len(result['warnings'])} warnings")
+    elif not result["passed"]:
+        lines.append("FAILED: project does not meet the required standard")
+    lines += [violation_line(v) for v in grouped_findings(result["blocking"])]
+    lines += ["warning: " + violation_line(v) for v in result["warnings"] if v["rule"] == "COVERAGE"]
+    lines += _architecture(result)
+    lines += ["warning: " + violation_line(v) for v in grouped_findings(result["warnings"]) if v["rule"] != "COVERAGE"]
+    lines += [f"note: {n}" for n in result.get("notes", [])]
+    a = (result.get("standard") or {}).get("assessment") or {}
+    lines.extend(v for k, v in guidance.items() if k != "adapter")
+    if standard:
+        lines.append(standard["summary"])
+    lines += alerts
+    if a.get("overview"):
+        ov = a["overview"]
+        lines.append("rules: " + ", ".join(f"{k} {v}" for k, v in ov["by_status"].items())
+                     + (f"; failed: {', '.join(ov['failed'])}" if ov["failed"] else ""))
+        lines.extend(_review_lines(a))
+        if a.get("review"):
+            lines.append("record the review conclusions in one arch_record_decision call (decisions list); "
+                         "each stays valid until a file in its evidence changes (ADR"
+                         + (f" {a['adr']}" if a.get("adr") else "") + ")")
+        if a.get("checklist"):
+            lines.append("checklist (answer briefly in your summary, no need to record): "
+                         + " ".join(f"{c['rule']}: {c['ask']}" for c in a["checklist"]))
+    return "\n".join(lines)
+
+
+def _text_check(result, lines, standard, alerts, guidance) -> str:
     lines += _architecture(result)
     for title, key in (("Blocking", "blocking"), ("Warnings", "warnings")):
         if result[key]:
@@ -349,39 +369,7 @@ def delivery_summary(data: dict) -> str:
         return ""
     lines = []
     for item in [facts, *facts.get("submodules", [])]:
-        name = item.get("path", "project")
-        if "reason" in item:
-            lines.append(f"{name}: unchecked ({item['reason']})")
-            continue
-        policy = item.get("policy")
-        coverage = item["coverage"]
-        checked = coverage["recognized"] - len(coverage["skipped"])
-        parts = [f"{name}: {checked}/{coverage['recognized']} sources checked",
-                 "coverage complete" if coverage["complete"] else "coverage INCOMPLETE"]
-        if policy:
-            parts.append(f"{policy['blocking_total']} blocking ({policy['debt']} baseline, "
-                         f"{policy['blocking_total'] - policy['debt']} outside baseline)")
-            if not policy["confirmed"]:
-                parts.append("layout unconfirmed")
-        else:
-            parts.append("no policy")
-        for key, label in (("skipped", "skipped"), ("unowned", "no component"), ("included", "auto-filter overridden")):
-            if coverage.get(key):
-                first = coverage[key][0]
-                parts.append(f"{len(coverage[key])} {label}: {first}")
-        if item["boundaries"]:
-            edge = item["boundaries"][0]
-            parts.append(f"{len(item['boundaries'])} unverified boundaries (e.g. {edge['file']} -> {edge['target']})")
-        if item["single_layer"]:
-            parts.append(f"all component edges in {item['single_layer']} so layer order checks none")
-        for key, kind in (("component_cycles", "component"), ("file_cycles", "file")):
-            if item[key]:
-                parts.append(f"{len(item[key])} {kind} cycle groups (e.g. {', '.join(item[key][0][:2])})")
-        if coverage["diagnostics"]:
-            parts.append(f"{len(coverage['diagnostics'])} diagnostics: {coverage['diagnostics'][0]}")
-        if coverage.get("adapter_question"):
-            parts.append(coverage["adapter_question"])
-        lines.append("; ".join(parts))
+        lines.append(_coverage_summary(item))
     standard = data.get("standard") or {}
     groups = {}
     for finding in standard.get("findings", []):
@@ -402,6 +390,47 @@ def delivery_summary(data: dict) -> str:
     if alerts:
         lines.append("Active risks: " + ", ".join(alerts))
     return "\n".join(lines)
+
+
+def _coverage_summary(item: dict) -> str:
+    name = item.get("path", "project")
+    if "reason" in item:
+        return f"{name}: unchecked ({item['reason']})"
+    policy = item.get("policy")
+    coverage = item["coverage"]
+    checked = coverage["recognized"] - len(coverage["skipped"])
+    parts = [f"{name}: {checked}/{coverage['recognized']} sources checked",
+             "coverage complete" if coverage["complete"] else "coverage INCOMPLETE"]
+    if policy:
+        parts.append(f"{policy['blocking_total']} blocking ({policy['debt']} baseline, "
+                     f"{policy['blocking_total'] - policy['debt']} outside baseline)")
+        if not policy["confirmed"]:
+            parts.append("layout unconfirmed")
+    else:
+        parts.append("no policy")
+    parts.extend(_coverage_details(item, coverage))
+    return "; ".join(parts)
+
+
+def _coverage_details(item: dict, coverage: dict) -> list[str]:
+    parts = []
+    for key, label in (("skipped", "skipped"), ("unowned", "no component"), ("included", "auto-filter overridden")):
+        if coverage.get(key):
+            first = coverage[key][0]
+            parts.append(f"{len(coverage[key])} {label}: {first}")
+    if item["boundaries"]:
+        edge = item["boundaries"][0]
+        parts.append(f"{len(item['boundaries'])} unverified boundaries (e.g. {edge['file']} -> {edge['target']})")
+    if item["single_layer"]:
+        parts.append(f"all component edges in {item['single_layer']} so layer order checks none")
+    for key, kind in (("component_cycles", "component"), ("file_cycles", "file")):
+        if item[key]:
+            parts.append(f"{len(item[key])} {kind} cycle groups (e.g. {', '.join(item[key][0][:2])})")
+    if coverage["diagnostics"]:
+        parts.append(f"{len(coverage['diagnostics'])} diagnostics: {coverage['diagnostics'][0]}")
+    if coverage.get("adapter_question"):
+        parts.append(coverage["adapter_question"])
+    return parts
 
 
 def bounded_report(data: dict, text: str) -> tuple[dict, str]:

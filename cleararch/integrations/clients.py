@@ -263,6 +263,16 @@ def remove_guidance(path: Path) -> str:
     return "removed"
 
 
+def _registered_launcher(client: Client, config: Path, launcher: str) -> bool:
+    if client.fmt == "toml":
+        _, section = _split_toml(config.read_text(encoding="utf-8"))
+        args = f'args = [{_toml_str(launcher)}, "mcp"]'
+        return any(line.strip() == args for line in section)
+    servers = _load_json(config).get("mcpServers")
+    entry = servers.get(NAME) if isinstance(servers, dict) else None
+    return isinstance(entry, dict) and entry.get("args") == [launcher, "mcp"]
+
+
 def refresh_managed_guidance(home: Path) -> list[str]:
     """Upgrade only a stock section belonging to this install. Never recreate an opt-out."""
     launcher = str(home / "cleararch-launcher.py")
@@ -283,15 +293,7 @@ def refresh_managed_guidance(home: Path) -> list[str]:
         if not path.is_file() or path.is_symlink() or not config.is_file():
             continue
         try:
-            if client.fmt == "toml":
-                _, section = _split_toml(config.read_text(encoding="utf-8"))
-                args = f'args = [{_toml_str(launcher)}, "mcp"]'
-                registered = any(line.strip() == args for line in section)
-            else:
-                servers = _load_json(config).get("mcpServers")
-                entry = servers.get(NAME) if isinstance(servers, dict) else None
-                registered = isinstance(entry, dict) and entry.get("args") == [launcher, "mcp"]
-            if not registered:
+            if not _registered_launcher(client, config, launcher):
                 continue
             text = path.read_text(encoding="utf-8")
             if text.count(BEGIN) != 1 or text.count(END) != 1:

@@ -23,6 +23,12 @@ def _strip(text: str) -> str:
 
 def links(root: Path, files: list[str]) -> tuple[list[dict], int]:
     """([{"from", "to", "file", "line"}], number of build targets)."""
+    cmake, targets = _cmake_links(root, files)
+    npm, packages = _package_links(root, files)
+    return cmake + npm, targets + packages
+
+
+def _cmake_links(root: Path, files: list[str]) -> tuple[list[dict], int]:
     targets: dict[str, str] = {}
     raw = []
     for f in files:
@@ -43,6 +49,11 @@ def links(root: Path, files: list[str]) -> tuple[list[dict], int]:
                     raw.append((m.group(1), dep, f, line))
     out = [{"from": targets[a], "to": targets[b], "file": f, "line": line}
            for a, b, f, line in raw if a in targets and b in targets and targets[a] != targets[b]]
+    return out, len(targets)
+
+
+def _package_links(root: Path, files: list[str]) -> tuple[list[dict], int]:
+    out = []
     pkgs: dict[str, str] = {}
     manifests = []
     for f in files:
@@ -59,7 +70,7 @@ def links(root: Path, files: list[str]) -> tuple[list[dict], int]:
             for dep in (data.get(section) or {}):
                 if dep in pkgs:
                     out.append({"from": str(PurePosixPath(f).parent), "to": pkgs[dep], "file": f, "line": 0})
-    return out, len(targets) + len(pkgs)
+    return out, len(pkgs)
 
 
 def deploy_units(files: list[str]) -> list[str]:

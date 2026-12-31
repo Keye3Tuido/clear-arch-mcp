@@ -87,16 +87,20 @@ class ProjectCommands:
             print(f"Wrote {result['entries']} entries to {result['path']}. Review and commit it.")
             return EXIT_OK
         if args.command == "exception":
-            if args.action == "list":
-                items = service.pending_exceptions(root)
-                for r in items:
-                    print(f"{r['id']}  {r['rule']}  {r['path']}  until {r['expires']}\n    {r['reason']}")
-                if not items:
-                    print("No pending exception requests.")
-                return EXIT_OK
-            if not args.request_id or not args.owner:
-                raise ServiceError(f"exception {args.action} needs a request id and --owner")
-            result = service.decide_exception(root, args.request_id, args.action == "approve", args.owner)
-            print(f"{result['id']}: {result['status']}" + (f" and added to {result['config']}" if "config" in result else ""))
-            return EXIT_OK
+            return self._exception(args, root)
         raise ServiceError(f"unknown command {args.command}")
+
+    @staticmethod
+    def _exception(args, root) -> int:
+        if args.action == "list":
+            items = service.pending_exceptions(root)
+            for r in items:
+                print(f"{r['id']}  {r['rule']}  {r['path']}  until {r['expires']}\n    {r['reason']}")
+            if not items:
+                print("No pending exception requests.")
+            return EXIT_OK
+        if not args.request_id or not args.owner:
+            raise ServiceError(f"exception {args.action} needs a request id and --owner")
+        result = service.decide_exception(root, args.request_id, args.action == "approve", args.owner)
+        print(f"{result['id']}: {result['status']}" + (f" and added to {result['config']}" if "config" in result else ""))
+        return EXIT_OK

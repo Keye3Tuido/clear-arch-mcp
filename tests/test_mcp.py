@@ -36,6 +36,10 @@ class PackagedRulesTest(unittest.TestCase):
         edges = {(dep.src, dep.dst) for dep in graph.deps}
         def imports(path):
             return {dst.removeprefix("cleararch/") for src, dst in edges if src == "cleararch/" + path}
+        # CLI delegates maintenance through a command set. Only wiring starts the optional SDK.
+        self.assertIn("integrations/mcp_server.py", imports("wiring.py"))
+        self.assertEqual({f for f in imports("commands.py") if f.startswith("integrations/")},
+                         {"integrations/maintenance.py"})
         self.assertIn("core/project.py", imports("core/service.py"))
         self.assertIn("core/preflight.py", imports("core/service.py"))
         self.assertIn("domain/assessment_report.py", imports("domain/assessment.py"))

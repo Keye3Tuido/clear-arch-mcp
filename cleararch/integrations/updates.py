@@ -231,63 +231,75 @@ def _safe(name: str) -> PurePosixPath:
 def _package_files(data: bytes, kind: str) -> dict[str, bytes]:
     """Files of the ``cleararch`` package inside a downloaded archive, keyed by their path
     below the version directory (``cleararch/...``, plus ``VERSION``)."""
+    if kind == "npm":
+        return _npm_files(data)
+    return _zip_files(data, kind)
+
+
+def _npm_files(data: bytes) -> dict[str, bytes]:
     out: dict[str, bytes] = {}
     total = 0
-    if kind == "npm":
-        try:
-            tar = tarfile.open(fileobj=io.BytesIO(data), mode="r:gz")
-        except tarfile.TarError as exc:
-            raise UpdateError("npm package is not a valid tarball") from exc
-        with tar:
-            members = tar.getmembers()
-            if len(members) > MAX_ENTRIES:
-                raise UpdateError("npm package has too many entries")
-            for m in members:
-                p = _safe(m.name)
-                if m.isdir():
-                    continue
-                if not m.isfile():
-                    raise UpdateError(f"npm package has a link or special file: {m.name!r}")
-                if p.parts[0] != "package" or len(p.parts) < 2:
-                    continue
+    try:
+        tar = tarfile.open(fileobj=io.BytesIO(data), mode="r:gz")
+    except tarfile.TarError as exc:
+        raise UpdateError("npm package is not a valid tarball") from exc
+    with tar:
+        members = tar.getmembers()
+        if len(members) > MAX_ENTRIES:
+            raise UpdateError("npm package has too many entries")
+        for m in members:
+            p = _safe(m.name)
+            if m.isdir():
+                continue
+            if not m.isfile():
+                raise UpdateError(f"npm package has a link or special file: {m.name!r}")
+            if p.parts[0] != "package" or len(p.parts) < 2:
+                continue
+            rel = PurePosixPath(*p.parts[1:])
+            if rel.parts[0] == PACKAGE or str(rel) == "VERSION":
+                total += m.size
+                if total > 4 * MAX_BYTES:
+                    raise UpdateError("package is too large when extracted")
+                member = tar.extractfile(m)
+                if member is None:
+                    raise UpdateError(f"cannot read npm package entry: {m.name!r}")
+                with member:
+                    out[str(rel)] = member.read()
+    return out
+
+
+def _zip_files(data: bytes, kind: str) -> dict[str, bytes]:
+    out: dict[str, bytes] = {}
+    total = 0
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as exc:
+        raise UpdateError("package is not a valid zip file") from exc
+    with z:
+        entries = z.infolist()
+        if len(entries) > MAX_ENTRIES:
+            raise UpdateError("package has too many entries")
+        for e in entries:
+            p = _safe(e.filename)
+            mode = stat.S_IFMT(e.external_attr >> 16)
+            if mode not in (0, stat.S_IFREG, stat.S_IFDIR):
+                raise UpdateError(f"package has a link or special file: {e.filename!r}")
+            if e.is_dir():
+                continue
+            if kind == "github":
+                if p.parts[0] != TOP:
+                    raise UpdateError(f"release package has an invalid entry: {e.filename!r}")
                 rel = PurePosixPath(*p.parts[1:])
-                if rel.parts[0] == PACKAGE or str(rel) == "VERSION":
-                    total += m.size
-                    member = tar.extractfile(m)
-                    if member is None:
-                        raise UpdateError(f"cannot read npm package entry: {m.name!r}")
-                    with member:
-                        out[str(rel)] = member.read()
-    else:
-        try:
-            z = zipfile.ZipFile(io.BytesIO(data))
-        except zipfile.BadZipFile as exc:
-            raise UpdateError("package is not a valid zip file") from exc
-        with z:
-            entries = z.infolist()
-            if len(entries) > MAX_ENTRIES:
-                raise UpdateError("package has too many entries")
-            for e in entries:
-                p = _safe(e.filename)
-                mode = stat.S_IFMT(e.external_attr >> 16)
-                if mode not in (0, stat.S_IFREG, stat.S_IFDIR):
-                    raise UpdateError(f"package has a link or special file: {e.filename!r}")
-                if e.is_dir():
+            else:  # wheel: package at the top, metadata in *.dist-info
+                rel = p
+                if rel.parts[0] != PACKAGE:
                     continue
-                if kind == "github":
-                    if p.parts[0] != TOP:
-                        raise UpdateError(f"release package has an invalid entry: {e.filename!r}")
-                    rel = PurePosixPath(*p.parts[1:])
-                else:  # wheel: package at the top, metadata in *.dist-info
-                    rel = p
-                    if rel.parts[0] != PACKAGE:
-                        continue
-                total += e.file_size
-                out[str(rel)] = z.read(e)
-            if z.testzip() is not None:
-                raise UpdateError("package is corrupt")
-    if total > 4 * MAX_BYTES:
-        raise UpdateError("package is too large when extracted")
+            total += e.file_size
+            if total > 4 * MAX_BYTES:
+                raise UpdateError("package is too large when extracted")
+            out[str(rel)] = z.read(e)
+        if z.testzip() is not None:
+            raise UpdateError("package is corrupt")
     return out
 
 
@@ -492,18 +504,30 @@ def check(home: Path | None = None, *, apply: bool | None = None, force: bool = 
         base["installed"] = installed
     newest_local = max([v for v in (running, installed) if v], key=parse_version)
     state_path = home / "update-state.json"
+    cached = _recent_check(state_path, newest_local, force)
+    if cached:
+        return {**base, **cached}
+    sources = [s for s in cfg.get("sources") or SOURCES if s in SOURCES]
+    if not sources:
+        return {**base, "status": "error", "error": "no supported release sources configured"}
+    found, errors = _query_sources(sources, repo, get)
+    return _resolve_update(home, state_path, newest_local, found, errors, base, get, apply, stage_only)
+
+
+def _recent_check(state_path: Path, newest_local: str, force: bool) -> dict | None:
     try:
         state = json.loads(state_path.read_text(encoding="utf-8"))
         age = time.time() - float(state["checked_at"])
         pending = state.get("latest") and parse_version(state["latest"]) > parse_version(newest_local)
         if not force and not pending and 0 <= age < THROTTLE_SECONDS:
-            return {**base, "status": "skipped", "latest": state.get("latest"),
+            return {"status": "skipped", "latest": state.get("latest"),
                     "retry_after": THROTTLE_SECONDS - age}
     except (OSError, ValueError, TypeError, KeyError, AttributeError, UpdateError):
-        pass
-    sources = [s for s in cfg.get("sources") or SOURCES if s in SOURCES]
-    if not sources:
-        return {**base, "status": "error", "error": "no supported release sources configured"}
+        return None
+    return None
+
+
+def _query_sources(sources: list[str], repo: str, get: Fetch) -> tuple[list[dict], list[str]]:
     errors: list[str] = []
     found: list[dict] = []
     for name in sources:
@@ -516,6 +540,11 @@ def check(home: Path | None = None, *, apply: bool | None = None, force: bool = 
             continue
         if rel is not None:
             found.append(rel)
+    return found, errors
+
+
+def _resolve_update(home: Path, state_path: Path, newest_local: str, found: list[dict], errors: list[str],
+                    base: dict, get: Fetch, apply: bool, stage_only: bool) -> dict:
     if not found:
         if errors:
             _remember(state_path, None, retry=True)
@@ -534,6 +563,11 @@ def check(home: Path | None = None, *, apply: bool | None = None, force: bool = 
     if not apply:
         return {**base, "status": "available", "latest": latest, **({"errors": errors} if errors else {}),
                 "how": "run: cleararch update (installed copy) or pip install -U cleararch"}
+    return _install_latest(home, state_path, latest, found, errors, base, get, stage_only)
+
+
+def _install_latest(home: Path, state_path: Path, latest: str, found: list[dict], errors: list[str],
+                    base: dict, get: Fetch, stage_only: bool) -> dict:
     # Prefer the source order (PyPI, npm, GitHub) among sources that have the newest version.
     for rel in [r for r in found if parse_version(r["version"]) == parse_version(latest)]:
         try:

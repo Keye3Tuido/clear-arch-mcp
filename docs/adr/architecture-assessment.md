@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 4 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 5 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 明确参数数目和调用范围 Reason: 仅限可解析的同名转发和模块限定调用。排除可变参数、名称冲突、历史章节及终端回显，解析失败报告覆盖缺口。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 将构造调用差异作为待核查位置 Reason: 只返回示例、变更和签名行以及位置参数计数，不新增静态依赖或赋予示例权威性。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 将参数转发与示例解析集中在 call_examples Reason: 代码和文档扫描共享同一签名结构。变更定位和手册读取仍由原流程负责，共用预算。
-- **DEP-07** [evidence matches] (2027-01-01, agent): 通过既有读取端口核对示例与声明 Reason: 核心层使用标准库静态解析，沿用存储端口和摘要核验，不导入项目或运行示例。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 区分配置参数、基类和公开子类 Reason: 示例和列表按完整限定名定位，基类构造参数受声明行、类型路径和导出约束，结果仅作复核。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 分开处理公开入口核查与构造参数超限 Reason: 公开配置属于可选入口变化，不能推断子类已失效。不同证据分别展示并验证具体调用。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 公开配置与子类关联在核心层计算 Reason: public_options 负责公开类型与基类参数的关联，call_examples 统一核对示例，领域层只接收位置和参数信息。
+- **DEP-07** [evidence matches] (2027-01-01, agent): 复用项目的直接继承关系分析公开入口 Reason: 仅解析工作区类型和相对导入，复用既有源码读取端口及示例扫描限额，不导入项目模块。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 缓存仅增加有界的不可变旧声明位置 Reason: 保留单项替换策略，不存储源码、文档正文或语法树。超额或核验失败时不发布快照。并发调用仍可能降低命中率。

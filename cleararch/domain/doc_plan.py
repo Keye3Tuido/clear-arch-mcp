@@ -189,20 +189,23 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                                           "target": target, "match": origin, "example_context": context})
             continue
         if origin in ("behavior", "return_contract", "property_note", "previous_text", "previous_link",
-                      "source_address", "constructor_arity", "build_command", "package_version", "package_context", "package_api"):
+                      "source_address", "public_option", "constructor_arity", "build_command",
+                      "package_version", "package_context", "package_api"):
             key = (name, line, "possible_use", *option, origin)
             if not is_archive(name) and key not in seen:
                 seen.add(key)
                 priority += 1
                 # A likely external move should not hide broken internal links or conflicts.
-                group = {"constructor_arity": "direct", "behavior": "behavior", "source_address": "direct", "package_api": "behavior",
-                         "package_context": "option",
+                group = {"public_option": "direct", "constructor_arity": "direct", "behavior": "behavior",
+                         "source_address": "direct", "package_api": "behavior", "package_context": "option",
                          "return_contract": "direct", "property_note": "direct"}.get(origin, "remaining_copy")
                 bucket = buckets[group]
                 if len(bucket) < offset + _PAGE:
                     row = {"file": name, "line": line, "action": "possible_use",
                            "target": option[0], "target_line": option[1], "match": origin}
-                    if origin == "constructor_arity":
+                    if origin == "public_option":
+                        row.update(edited_name=option[2], base_class=option[3], parameter=option[4], option_type=option[5])
+                    elif origin == "constructor_arity":
                         row.update(signature_line=option[2], positional_limit=option[3],
                                    edited_name=option[4], positional_count=option[5])
                     elif origin in ("package_version", "package_context", "package_api"):

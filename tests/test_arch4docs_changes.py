@@ -736,6 +736,45 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_base_option_traces_unchanged_subclass_through_verified_public_names(self):
+        exports = ("from .pool import Pool\nfrom .clients import Reader\n"
+                   "__all__ = ['Reader', 'Pool']\n")
+        pool = "class Pool:\n    def __init__(self): pass\n"
+        models = "class Job: pass\n"
+        self.write("src/mail/__init__.py", exports)
+        self.write("src/mail/pool.py", pool)
+        self.write("src/mail/models.py", models)
+        self.write("src/mail/clients.py", "from .pool import Pool\nclass Reader(Pool): pass\n")
+        example = "```python\nmail.Reader()\nother.Reader()\n```\n"
+        self.write("tutorial.md", example)
+        self.write("guide.md", "# `mail.Reader`\n\n" + example + "\n## History\n\n" + example)
+        self.write("contents.md", "* `mail.Reader`\n* `other.Reader`\n")
+        self.write("tests/check.md", "* `mail.Reader`\n")
+        self.write("CHANGELOG.md", "* `mail.Reader`\n")
+        self.commit()
+        current = "from .models import Policy\n" + exports.replace("'Pool']", "'Pool', 'Policy']")
+        option = "from .models import Policy\n" + pool.replace("self)", "self, *, policy: Policy | None = None)")
+        self.write("src/mail/__init__.py", current)
+        self.write("src/mail/models.py", models + "class Policy: pass\n")
+        self.write("src/mail/pool.py", option)
+        data, summary = reports.context(self.root, ())
+        self.assertIn("mail.Pool(policy=mail.Policy", summary)
+        for docs in (data["architecture"]["documents"], self.check(scope="changed")["architecture"]["documents"]):
+            rows = [v for v in docs["maintenance"]["items"] if v.get("match") == "public_option"]
+            self.assertCountEqual([(r["file"], r["line"]) for r in rows],
+                                  [("guide.md", 1), ("guide.md", 4), ("contents.md", 1), ("tutorial.md", 2)])
+            self.assertTrue(all(r["target"] == "src/mail/pool.py" and r["target_line"] == 3 for r in rows))
+        self.assertNotIn("public_option", str(self.view("guide.md")))
+        for change in (current.replace(".clients", ".other"), current.replace("'Reader', ", ""),
+                       current.replace("'Pool', ", ""), current.replace(", 'Policy'", "")):
+            self.write("src/mail/__init__.py", change)
+            self.assertNotIn("public_option", str(self.view()))
+        self.write("src/mail/__init__.py", current)
+        for change in (option.replace(".models", ".other"), option.replace("Policy | None", "list[Policy]"),
+                       option.replace("__init__", "apply")):
+            self.write("src/mail/pool.py", change)
+            self.assertNotIn("public_option", str(self.view()))
+
     def test_forwarded_keyword_checks_only_unambiguous_positional_overflow(self):
         path = "src/inbox/_types.py"
         source = ("class Envelope:\n    def __init__(self, body='', *, color=None): pass\n\n"

@@ -896,6 +896,38 @@ class HistoricalChanges(Documents):
         self.assertEqual((row["file"], row["line"], row["detail"]["target"], row["detail"]["target_line"]),
                          ("reference.md", 5, "readme.md", 45))
 
+    def test_httpcore_pool_option_reaches_async_examples_and_api_index(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "httpcore"
+        if not repo.is_dir():
+            self.skipTest("requires httpcore under ARCH4DOCS_HISTORY")
+        rev = "13e281d1ae91bb9a1e41158702100e0daae545fe"
+        pages = ["docs/async.md", "docs/table-of-contents.md", "docs/proxies.md"]
+        code = ["httpcore/__init__.py", "httpcore/_models.py"]
+        for mode in ("_sync", "_async"):
+            code.extend(f"httpcore/{mode}/{mod}.py" for mod in
+                        ("__init__", "connection_pool", "http_proxy", "socks_proxy"))
+
+        def copy(version, path):
+            self.write(path, subprocess.check_output(["git", "-C", repo, "show", version + ":" + path]))
+
+        def hits():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [(v["file"], v["line"]) for v in docs.get("maintenance", {}).get("items", [])
+                    if v.get("match") == "public_option" and v["option_type"] == "httpcore.Proxy"]
+
+        for path in code + pages:
+            copy(rev + "^", path)
+        self.commit()
+        for path in code:
+            copy(rev, path)
+        remaining = [(pages[0], n) for n in (41, 225)] + [(pages[1], n) for n in (13, 20)]
+        self.assertCountEqual(hits(), remaining + [(pages[2], n) for n in (10, 34, 48, 61, 73, 94, 103, 114)])
+        copy(rev, pages[2])
+        self.assertCountEqual(hits(), remaining)
+        copy(rev, pages[0])
+        copy(rev, pages[1])
+        self.assertFalse(hits())
+
     def test_httpcore_forwarding_reaches_incompatible_constructor_example(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "httpcore"
         if not repo.is_dir():

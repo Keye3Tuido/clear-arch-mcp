@@ -7,7 +7,8 @@ from cleararch.domain import doc_plan, documents, knowledge
 from cleararch.domain.model import Violation
 
 from . import (additions, behavior, call_examples, deprecations, doc_relations, document_edits, navigation,
-               option_lists, option_scope, ports, project_metadata, reference_review, return_contracts, site_navigation)
+               option_lists, option_scope, ports, project_metadata, public_options, reference_review, return_contracts,
+               site_navigation)
 from .graph import Dep, Graph
 
 
@@ -264,6 +265,8 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
                                                        read_contract, files, limits))
     if forwarded and any(f["kind"] == "doc.unit" and f["detail"]["type"] == "literal" for f in facts):
         changes.constructors = call_examples.bind(forwarded, files, read_contract, limits)
+    if any(p.endswith("/__init__.py") for p in code):
+        changes.public_options = public_options.bind(graph, lines, code, files, read_contract, limits)
     replacements.bind(facts, reviews, limits)
     reviews.extend(reference_review.review(root, base, facts, references, hunks, limits, replacements))
     if removed_read:

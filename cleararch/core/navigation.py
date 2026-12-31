@@ -9,7 +9,7 @@ from pathlib import Path
 
 from cleararch.domain import doc_outline, doc_plan
 
-from . import additions, behavior, call_examples, config_growth, example_context, return_contracts, withdrawn
+from . import additions, behavior, call_examples, config_growth, example_context, public_options, return_contracts, withdrawn
 from .ports import files, storage
 
 _SOURCE_SUFFIXES = frozenset("""
@@ -405,8 +405,13 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
     packages = replacements.package_pages(facts, current_manual) if replacements else {}
     commands = replacements.commands if copies else {}
     constructors = changes.constructors
-    if not (constructors or hints or paths or runtime or removed or eligible or prose or module or search or restrictions
-            or removed_env or copies or contracts or requirements or api_rows or recipes or packages):
+    options = changes.public_options
+    locations = public_options.locations(facts, options, current_manual) if options else {}
+    option_docs = {p for p, _ in locations}
+    for (page, at), info in locations.items():
+        yield page, at, info, "public_option"
+    if not (options or constructors or hints or paths or runtime or removed or eligible or prose or module
+            or search or restrictions or removed_env or copies or contracts or requirements or api_rows or recipes or packages):
         return
     heading_links = defaultdict(list)
     headings = replacements.heading_terms if copies else {}
@@ -416,7 +421,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
     recipe_blocks = defaultdict(list)
     python_blocks = defaultdict(list)
     history = {(f["file"], f["detail"]["section"]) for f in facts if f["kind"] == "doc.unit"
-               and f["detail"].get("section_role") == "history"} if recipes or constructors else set()
+               and f["detail"].get("section_role") == "history"} if recipes or constructors or options else set()
     linked = defaultdict(dict)
     linked_units = defaultdict(list)
     if paths:
@@ -476,7 +481,8 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                 yield name, line, subject if subject in hints else "is_" + subject, "option_behavior"
         if f["kind"] == "doc.file":
             if ((search or contracts or requirements or restrictions or patterns or module or eligible or name in prose
-                 or name in linked or commands or name in api_rows or recipes or constructors or targets or name in packages)
+                 or name in linked or commands or name in api_rows or recipes or constructors or options
+                 or targets or name in packages)
                     and not _private(Path(name))):
                 files_by_name[name] = d["hash"]
         elif f["kind"] == "doc.unit" and d["type"] == "paragraph":
@@ -485,7 +491,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             if name in prose and (name, d["section"]) not in ignored:
                 paragraphs[name].append((line, d["end"]))
         elif f["kind"] == "doc.unit" and d["type"] == "literal":
-            if constructors and (name, d["section"]) not in history and current_manual(name):
+            if (constructors or options) and (name, d["section"]) not in history and current_manual(name):
                 python_blocks[name].append((line, d["end"]))
             if (recipes and (name, d["section"]) not in history and current_manual(name)
                     and ("/" not in name or name.startswith(("docs/", "doc/")))):
@@ -527,7 +533,8 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
     def priority(path):
         existing = path in examples or path in paragraphs or path in units or path in linked or path in api_rows
         supplemental = path not in recipe_blocks and path not in heading_links
-        return not existing, path not in examples, path not in paragraphs, supplemental, not existing and supplemental and path not in packages
+        extra = not existing and supplemental and path not in packages
+        return not existing, path not in examples, path not in paragraphs, supplemental, extra, extra and path not in option_docs
 
     for name in sorted(files_by_name, key=priority):
         digest = files_by_name[name]
@@ -553,8 +560,8 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             for peer in replacements.heading_labels(lines[at - 1], target):
                 yield name, at, peer, "previous_text"
         for start, end in python_blocks.get(name, ()):
-            for at, info in call_examples.mismatches(lines, start, end, constructors, limits):
-                yield name, at, info, "constructor_arity"
+            for at, info, origin in call_examples.evidence(lines, start, end, constructors, options, limits):
+                yield name, at, info, origin
         for start, end in recipe_blocks.get(name, ()):
             for at, target, exact in _recipe_examples(lines, start, end, recipes):
                 yield name, at, ("Makefile", target, start, end, exact), "build_command"

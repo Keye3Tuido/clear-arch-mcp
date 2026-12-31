@@ -79,6 +79,7 @@ class Changes:
         self.events = {}
         self.contracts = {}
         self.constructors = {}
+        self.public_options = {}
         self.requirements = {}
         self.hunk = []
         self.has_comment = False

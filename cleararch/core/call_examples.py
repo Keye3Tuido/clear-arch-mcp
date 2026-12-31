@@ -110,31 +110,39 @@ def bind(rows, files, read, limits):
     return {k: v for k, v in result.items() if v}
 
 
-def mismatches(lines, start, end, signatures, limits):
+def evidence(lines, start, end, signatures, options, limits):
     if not 0 < start < end <= len(lines):
         return
     if not re.fullmatch(r"\s*(`{3,}|~{3,})\s*(?:py|python|python3)\s*", lines[start - 1], re.I):
         return
     if not re.fullmatch(r"\s*(?:`{3,}|~{3,})\s*", lines[end - 1]):
         return
+    names = {f"{pkg}.{cls}" for pkg, cls in signatures} | options.keys()
+
+    def incomplete(reason):
+        if any(name in block for name in options):
+            limits.add("public_option_" + reason)
+        if any(f"{pkg}.{cls}" in block for pkg, cls in signatures):
+            limits.add("constructor_" + reason)
+
     block = "\n".join(lines[start:end - 1])
-    if not any(f"{pkg}.{cls}" in block for pkg, cls in signatures):
+    if not any(name in block for name in names):
         return
     if len(block) > 16384:
-        limits.add("constructor_budget")
+        incomplete("budget")
         return
     # Preserve transcript coordinates but never interpret printed representations as calls.
     if block.lstrip("\n").startswith(">>> "):
         block = "\n".join(row[4:] if row.startswith((">>> ", "... ")) else ""
                           for row in block.split("\n"))
-        if not any(f"{pkg}.{cls}" in block for pkg, cls in signatures):
+        if not any(name in block for name in names):
             return
     tree = _parse(block)
     if not tree:
-        limits.add("constructor_unverified")
+        incomplete("unverified")
         return
     imports = {a for n in tree.body if isinstance(n, ast.Import) for a in n.names if not a.asname}
-    shadowed = {pkg for pkg in {p for p, _ in signatures}
+    shadowed = {pkg for pkg in {name.partition(".")[0] for name in names}
                 if any(n not in imports for n in _bindings(tree, pkg))}
     for call in ast.walk(tree):
         if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute):
@@ -142,7 +150,9 @@ def mismatches(lines, start, end, signatures, limits):
         obj = call.func.value
         if not isinstance(obj, ast.Name) or obj.id in shadowed:
             continue
+        if info := options.get(f"{obj.id}.{call.func.attr}"):
+            yield start + call.lineno, info, "public_option"
         signature = signatures.get((obj.id, call.func.attr))
         if (signature and len(call.args) > signature[3] and all(k.arg for k in call.keywords)
                 and not any(isinstance(a, ast.Starred) for a in call.args)):
-            yield start + call.lineno, (*signature, f"{obj.id}.{call.func.attr}", len(call.args))
+            yield start + call.lineno, (*signature, f"{obj.id}.{call.func.attr}", len(call.args)), "constructor_arity"

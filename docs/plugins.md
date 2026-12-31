@@ -127,7 +127,7 @@ requires:                       # 用户自行安装，插件只调用不打包
 
 extract 还可以输出两个可选字段：
 
-- `uses`：`{"from", "line", "kind", "name", "to" | "external"}`，`kind` 为 `new`、`extends` 或 `annotation`。核心据此检查 DEP-04（内层创建外层类）和 DEP-10（内层继承或标注禁止库中的框架类型）。内置插件都会输出。
+- `uses`：`{"from", "line", "kind", "name", "to" | "external"}`，`kind` 为 `new`、`extends` 或 `annotation`。核心据此检查 DEP-04（内层创建外层类）和 DEP-10（内层继承或标注禁止库中的框架类型）。支持这些语义的内置插件会输出。
 - `facts`：`{"file", "line", "kind", "detail"}`，供规则评估使用的结构事实。`kind` 包括 `signature`、`mutable_state`、`branches`、`sql`、`type_switch` 和 `file_io`（内层的 `Path.read_text()` 等文件读写，DEP-05 告警）。
 - `notes`：`{"file", "line", "message"}`，说明插件看不到的内容，比如宏定义的 include 目标、名字在运行时才确定的动态导入。核心逐条放入检查结果的 `notes`，不阻断。提取器应在 `files` 中列出每个已分配的文件。核心会标出漏列的文件。内置提取器遇到源码读取失败时给出文件名和失败原因。
 
@@ -140,7 +140,7 @@ extract 还可以输出两个可选字段：
 
 插件继续返回 JSON。宿主将结果转换为内部的 `Resolution`，分别表示文件路径、推断标记、歧义候选或外部库。解析结果可以用 `"inferred": true` 标记推断路径。多个候选无法区分时，返回 `{"spec":"device.h","ambiguous":["a/device.h","b/device.h"]}`。预检返回 `allowed: false` 和候选路径，不分配违规编号。正式检查通过 `notes` 报告文件、行号和候选，不为歧义引用创建依赖边。
 
-内置插件都实现了 `resolve`。没有实现时，核心按项目路径或库名判断。
+动态目标可单独返回 `{"spec":"$DIR/run.sh","unresolved":"dynamic shell target"}`。预检将该项标为 `allowed: null` 并显示原因，同批其他目标照常检查。插件没有实现 `resolve` 时，核心按项目路径或库名判断。
 
 ## 4. 各语言的首选实现方式
 
@@ -153,6 +153,7 @@ extract 还可以输出两个可选字段：
 | `python` | `ast` 解析 `import`，含相对导入和字面量参数的 `importlib.import_module`。依次查找项目根、`src`、`lib` 和当前脚本的源码根 | 继承 `Protocol`/`ABC`、`ABCMeta` 或有 `@abstractmethod` | 无 |
 | `java` | `import`（含 `*` 和 `static`；`*` 只计入文件实际用到的类）、同包类引用、全限定名，按全项目的包名索引解析，不依赖目录布局 | `interface`、`abstract class` | CLS-02 `instanceof`（告警） |
 | `typescript` | `import`/`export from`/`require`/`import()`；`tsconfig.json` 的 `baseUrl` 和 `paths`；`.js` 说明符匹配同名 `.ts` | `interface`、`abstract class` | CLS-02 `instanceof`（告警） |
+| `shell` | `source`、点命令、解释器调用和显式脚本路径，见 [Shell](#shell) | 不提取类型 | 无 |
 | `javascript` | 同上，读 `jsconfig.json` | 无显式接口，A 值仅供参考 | CLS-02 `instanceof`（告警） |
 
 解析路径时逐级核对真实文件名的大小写，所以在 macOS、Windows 这类大小写不敏感的文件系统上，`Order` 不会被误当成 `order.py`。C/C++ 的外部头文件名统一转为小写，include 路径中的 `\` 按 `/` 处理，`#if 0` 块被跳过。JS/TS 跟随 `tsconfig.json` 的相对 `extends`，字符串和成员调用（`obj.require(...)`）中的伪导入不计入。Java 还识别代码中的全限定类型引用（如 `new com.acme.db.Repo()`）。
@@ -160,6 +161,14 @@ extract 还可以输出两个可选字段：
 项目外的引用作为 `external` 输出，同时给出包名（如 `react`、`@scope/pkg`、`sqlalchemy`）和完整名称，`forbidden` 中两种写法都能匹配。平台相关的 EMB-03 和 CLS-02 只作用于 `arch.yml` 中设置了 `forbidden` 的层。
 
 核心先统一列出项目文件（git 仓库内为已跟踪和未忽略的文件），再按插件的 `files` 模式和 `priority` 把每个文件只分给一个插件。
+
+### Shell
+
+默认识别 `.sh`、`.bash` 和 `.zsh`。已手动指定 `languages` 的项目需在列表中加入 `shell`。只读取源码，不启动解释器，也不展开环境变量。无扩展名入口和 PowerShell 不属于这个插件。
+
+例如，`source ./common.sh`、`. "../lib/env.sh"`、`bash -eu -- scripts/build.sh` 和 `./deploy.zsh` 都会产生脚本引用。预检时传入路径操作数。插件在项目根和当前脚本目录查找普通相对路径，只在唯一命中时建立依赖。常见的 `$(dirname "$0")` 和 `$(dirname "${BASH_SOURCE[0]}")` 前缀按当前脚本目录处理。未命中的静态名称参与外部依赖检查。
+
+这是静态近似。运行时工作目录、`PATH`、变量赋值、别名和完整 Shell 语法不在解析范围内。动态引用、内联命令和多个匹配项会产生诊断，不据此推断项目内依赖。注释、引号中的命令文本和 here-document 正文不作为脚本调用。
 
 ### Python 脚本目录
 

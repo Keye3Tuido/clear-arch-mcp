@@ -63,6 +63,7 @@ class Resolution:
     inferred: bool = False
     candidates: tuple[str, ...] = ()
     libraries: tuple[str, ...] = ()
+    unresolved: str | None = None
 
 
 class PluginCatalog(Protocol):

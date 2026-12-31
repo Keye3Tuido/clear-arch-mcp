@@ -23,7 +23,7 @@ agent 按全局指引自己调用这些工具，不需要用户输入命令。�
 
 ## 3. 对哪些项目生效
 
-- **语言**：内置 C、C++、Python、Java、JavaScript、TypeScript、Swift 插件，其他语言可按 [plugins.md](plugins.md) 的协议自行编写插件。
+- **语言**：内置 C、C++、Python、Java、JavaScript、TypeScript、Swift、Shell 插件，其他语言可按 [plugins.md](plugins.md) 的协议自行编写插件。
 - **项目根目录**：从传入的目录向上找 `arch.yml`，最多找到 git 仓库顶层。没有 `arch.yml` 时，只在 git 仓库顶层或含构建文件（`CMakeLists.txt`、`package.json`、`pyproject.toml` 等）的目录中创建，避免在家目录这类位置生成文件。
 - **子模块**：Git 子模块是独立项目。检查主仓库时汇总范围内的直接子模块依赖和已配置的规则计数，不给子模块写入配置。暂存快照只有引用，单独提示核查对应提交。主仓库自身没有源码时不生成 `arch.yml`，并返回各子模块的路径，提示 agent 改为检查子模块。
 - **不在 git 中的项目**：可以检查，但增量检查会退化为全量检查，也无法利用提交历史识别绕过行为。

@@ -8,7 +8,7 @@ from .ports import files, storage
 
 _SOURCE_SUFFIXES = frozenset("""
     .py .pyi .js .jsx .mjs .cjs .ts .tsx .c .h .cc .cpp .hpp .m .mm
-    .swift .java .kt .go .rs .rb .cs .php .lua .sh
+    .swift .java .kt .go .rs .rb .cs .php .lua .sh .bash .zsh
 """.split())
 _SKIP_PARTS = frozenset("""
     node_modules vendor vendored third_party build dist target out coverage

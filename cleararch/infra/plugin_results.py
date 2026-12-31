@@ -134,7 +134,11 @@ def parse_resolutions(root: Path, data: Any) -> dict[str, Resolution]:
     out = {}
     for item in _rows(data, "results"):
         spec = _text(item, "spec")
-        if item.get("file") is not None:
+        if "unresolved" in item:
+            if any(key in item for key in ("file", "ambiguous", "external")):
+                raise PluginError("unresolved result must not also specify targets")
+            out[spec] = Resolution(unresolved=_text(item, "unresolved"))
+        elif item.get("file") is not None:
             out[spec] = Resolution(file=_rel(root, item["file"], "resolve[].file"),
                                    inferred=_flag(item, "inferred"))
         elif "ambiguous" in item:

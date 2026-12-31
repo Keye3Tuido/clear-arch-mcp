@@ -213,7 +213,7 @@ components:
             self.assertEqual([(e.name, e.line) for e in graph.external], [("Foundation", 2)])
             self.assertEqual([s.name for s in graph.symbols], ["Service"])
             result = service.check(root)
-            self.assertEqual(result["files_checked"], 1)
+            self.assertEqual(result["files_checked"], 2)
             self.assertIn("implicit cross-file", result["architecture"]["coverage"]["diagnostics"][0])
 
     def test_scripts_only_and_legacy_auto_filter(self):

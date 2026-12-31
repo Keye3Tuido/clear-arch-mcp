@@ -11,6 +11,8 @@
 
 > 当前版本：1.0.0，通过 GitHub Releases、PyPI 和 npm 发布。核心、CLI、pre-commit hook、MCP 服务以及 C、C++、Python、Java、JavaScript、TypeScript、Swift 七个内置语言插件已实现并有测试。Swift 目前检查模块导入、类型声明和部分代码指标，无法解析隐式跨文件类型引用。其他语言可按[插件协议](docs/plugins.md)自行编写。项目里没有 `arch.yml` 时，cleararch 在第一次被调用时自动扫描并生成，之后随源码目录自动维护，不需要手动执行任何命令。
 
+工作区新增 [Shell 适配](docs/plugins.md#shell)，可静态检查 `.sh`、`.bash` 和 `.zsh` 文件的脚本依赖。已发布的 1.0.0 不含此插件。
+
 ## 安装
 
 推荐的用户级安装，会自动登记到本机已安装的 agent（Claude Code、Codex、Gemini CLI、Cursor、Kiro、Windsurf、Claude Desktop），之后每次会话启动时自动检查并安装新版：

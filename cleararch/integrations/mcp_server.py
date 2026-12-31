@@ -73,7 +73,7 @@ INSTRUCTIONS = (
     "Ask the user about existing issues that block work or require architecture decisions. "
     "Report scope coverage, observed cycles, boundary gaps and project blockers including baseline debt "
     "even on a pass. Report warnings with location, impact and options while continuing work. "
-    "For CMP-02 and DEC-03, report current paths and historical evidence. Only after verifying every item "
+    "For CMP-02 and DEC-03, report current paths and historical evidence. For BND-01, inspect each boundary file. Only after verifying every item "
     "and testing the fix, include its review_token and reason in decisions. Keep unresolved risks open. "
     "Answer checklist and batch reviews in arch_record_decision. "
     "By default, track `arch.yml` and `.cleararch/` in Git, including archives, unless project policy says otherwise. Exclude `.cleararch/arch.lock`. "
@@ -212,7 +212,7 @@ class DecisionIn(BaseModel):
     decision: str = Field(description="What you concluded, in one or two sentences.")
     reason: str = Field("", description="Evidence or reasoning.")
     review_token: str = Field("", description=(
-        "Optional for CMP-02/DEC-03 only. After verifying every reported item and testing the fix, "
+        "Optional for CMP-02/DEC-03/BND-01 only. After verifying every reported item and testing the fix, "
         "supply the exact review_token from arch_check and a supporting reason. Never for unresolved risks."))
 
 

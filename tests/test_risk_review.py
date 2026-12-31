@@ -41,6 +41,40 @@ class RiskReviewTest(unittest.TestCase):
         self.items = [dict(rule=rid, decision="Reviewed paths", reason="Verified calculation",
                            review_token=self.original[rid]["review_token"]) for rid in self.rules]
 
+    def test_boundary_review_preserves_all_evidence_and_reopens_on_dependency_change(self):
+        paths = [self.start] + [f"src/web/page{i}.py" for i in range(12)]
+        for path in paths:
+            write(self.root, path, "from adapters.middle import f\n" + "if f(): pass\n" * 10)
+        # Multiple incoming edges make the adapter more stable than its dependency.
+        # No rule may be signed off while that structural finding is active.
+        conflicts = rules_of(service.check(self.root, scope="full"))
+        self.assertEqual(conflicts["MET-01"]["status"], "warn")
+        self.assertNotIn("review_token", conflicts["BND-01"])
+        for path in paths[1:]:
+            write(self.root, path, "flag = True\n" + "if flag: pass\n" * 10)
+        git(self.root, "add", "src")
+        result = service.check(self.root, scope="full")
+        active = rules_of(result)["BND-01"]
+        self.assertEqual(active["status"], "warn")
+        self.assertEqual(len(active["evidence"]), len(paths))
+        item = dict(rule="BND-01", decision="Checked presentation", reason="All branches render a value",
+                    review_token=active["review_token"])
+        with self.assertRaises(service.ServiceError):
+            service.record_decisions(self.root, [dict(item, reason="")])
+        service.record_decisions(self.root, [item], full_project=True)
+        reviewed, text = reports.check(self.root, compact=True)
+        rule = rules_of(reviewed)["BND-01"]
+        self.assertEqual((rule["observed_status"], rule["review_state"]), ("warn", "reviewed"))
+        self.assertEqual(rule["evidence"], active["evidence"])
+        self.assertIn("reviewed: BND-01", text)
+        write(self.root, self.middle, "from services.handler import g\ndef f(): return g() + 1\n")
+        changed = service.check(self.root)
+        self.assertEqual(rules_of(changed)["BND-01"]["status"], "warn")
+        self.assertNotIn("BND-01", changed["standard"]["assessment"]["settled"])
+        self.assertEqual(rules_of(service.check(self.root, scope="staged"))["BND-01"]["review_state"], "reviewed")
+        with self.assertRaises(service.ServiceError):
+            service.record_decisions(self.root, [item])
+
     def review(self):
         service.record_decisions(self.root, self.items)
         self.assert_status("info")

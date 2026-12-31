@@ -1,4 +1,4 @@
-"""Revalidate explicit reviews of historical indicators against the current project."""
+"""Revalidate explicit reviews of risk indicators against the current project."""
 from __future__ import annotations
 
 import hashlib
@@ -9,7 +9,7 @@ from cleararch.domain.assessment import Evaluation, Inputs
 
 from . import ports
 
-RULES = ("CMP-02", "DEC-03")
+RULES = ("CMP-02", "DEC-03", "BND-01")
 
 
 def file_digests(root: Path, files) -> dict[str, str]:
@@ -40,6 +40,19 @@ def _reachable(start: set[str], edges: dict[str, set[str]]) -> set[str]:
     return seen
 
 
+def _boundary_token(root: Path, inputs: Inputs, evaluation: Evaluation, rule: dict, digests: dict) -> str:
+    """Bind the complete file set and direct callers/callees, never a shortened display sample."""
+    owners = evaluation.coupling.owners
+    boundary = evaluation.evidence[rule["id"]].files
+    edges = sorted((d.src, d.dst, d.kind) for d in inputs.graph.deps
+                   if d.src in boundary or d.dst in boundary)
+    involved = boundary.union(f for src, dst, _ in edges for f in (src, dst) if f in owners)
+    layout = sorted((f, owners[f].name, owners[f].path, owners[f].layer) for f in involved)
+    digests.update(file_digests(root, involved - digests.keys()))
+    return _digest([rule["id"], sorted(rule["evidence"]), layout, edges,
+                    {f: digests[f] for f in sorted(involved)}])
+
+
 def _tokens(root: Path, inputs: Inputs, evaluation: Evaluation, rules: list[dict]) -> dict[str, str]:
     """Bind each review to its own evidence, including alternative paths between endpoints."""
     cfg = inputs.cfg
@@ -55,6 +68,9 @@ def _tokens(root: Path, inputs: Inputs, evaluation: Evaluation, rules: list[dict
     for rule in rules:
         rid = rule["id"]
         evidence = evaluation.evidence[rid]
+        if rid == "BND-01":
+            tokens[rid] = _boundary_token(root, inputs, evaluation, rule, digests)
+            continue
         candidates, pairs = evidence.components, evidence.pairs
         endpoints = {f for a, b, _, _ in pairs for f in (a, b)}
         # A file on any directed route must both reach and be reachable from endpoints.

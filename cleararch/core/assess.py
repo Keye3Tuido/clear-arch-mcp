@@ -33,7 +33,7 @@ def _decision_summary(root: Path, journal_root: Path, evidence: dict, *, write: 
             latest[rid] = {k: v for k, v in d.items() if k != "files"}
             # A decision may still be useful as history even when its evidence changed.
             latest[rid]["evidence_state"] = (
-                "evidence matches" if pending.get(rid) and pending[rid] == d.get("files")
+                "evidence matches" if not d.get("review_token") and pending.get(rid) and pending[rid] == d.get("files")
                 else "historical")
         if index >= assessment.ADR_WINDOW or len(latest) == assessment.ADR_DECISIONS:
             break
@@ -42,8 +42,11 @@ def _decision_summary(root: Path, journal_root: Path, evidence: dict, *, write: 
         decisions = history.decision_index(path, head, write=write)
         if reviews is not None:
             reviews.update(decisions.get("@risk", {}))
-        settled = [rule for rule, files in pending.items() if any(
-            files == saved for saved in decisions.get(rule, {}).values())]
+        # A token review also covers dependencies. File digests alone cannot settle it.
+        risks = decisions.get("@risk", {})
+        settled = [rule for rule, files in pending.items()
+                   if not risks.get(rule, {}).get("review_token")
+                   and any(files == saved for saved in decisions.get(rule, {}).values())]
     return list(latest.values()), sorted(settled)
 
 
@@ -163,6 +166,7 @@ def run(root: Path, strict, graph: Graph, found: list, changed: set[str] | None,
                     entry["evidence_state"] = "evidence matches"
         except (OSError, ValueError, RuntimeError) as exc:
             verification_errors.append(f"cannot verify change history review: {exc}")
+    settled.extend(r["id"] for r in results if r.get("review_state") == "reviewed" and r.get("ask"))
     overview = assessment.overview(results)
     focused = routine and changed is not None
     repeated = _unchanged(root, evaluation, changed, cfg) if focused else []

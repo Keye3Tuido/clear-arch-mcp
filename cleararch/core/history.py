@@ -9,7 +9,7 @@ import re
 import zlib
 from pathlib import Path
 
-from . import ports
+from . import ports, risk_review
 
 HISTORY_DIR = Path(".cleararch") / "metrics"
 _VERSION = re.compile(r"[A-Za-z0-9._-]+$")
@@ -176,7 +176,7 @@ def add_evidence(index: dict, entries, *, appending: bool = False) -> None:
         files = entry.get("files")
         # Rebuild reads newest first. Appends arrive in chronological order.
         # A later ordinary note also supersedes a prior risk review.
-        if rule in ("CMP-02", "DEC-03") and entry.get("decision"):
+        if rule in risk_review.RULES and entry.get("decision"):
             reviews = index.setdefault("@risk", {})
             if appending or rule not in reviews:
                 reviews[rule] = {k: entry.get(k) for k in ("review_token", "decision", "reason", "date")}

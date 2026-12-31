@@ -345,11 +345,11 @@ def record_decisions(project_root: str | Path, items: Iterable[dict], by: str = 
         token = it.get("review_token", "")
         if token:
             if not isinstance(token, str) or not it.get("reason", "").strip():
-                raise ServiceError("a history review requires a review token and supporting reason")
+                raise ServiceError("a risk review requires a review token and supporting reason")
             tokens[rule] = token
         clean.append((rule, it["decision"], it.get("reason", "")))
     if any(sum(r == rule for r, _, _ in clean) != 1 for rule in tokens):
-        raise ServiceError("provide one review per history rule")
+        raise ServiceError("provide one review per risk rule")
     # Bind each decision to the rule's evidence as computed now, not to an earlier check.
     files = _review_files(root, {r for r, _, _ in clean}, tokens, full_project=full_project)
     try:

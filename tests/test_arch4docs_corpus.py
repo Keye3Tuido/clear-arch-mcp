@@ -845,6 +845,27 @@ class HistoricalChanges(Documents):
         self.assertTrue(any(f["kind"] == "doc.link" and f["line"] == 833 and f["detail"]["status"] == "resolved"
                             and f["detail"].get("fragment") == "hooksbeforeretry" for f in self.graph()[0].facts))
 
+    def test_ora_callback_qualification_follows_changed_interface(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "ora"
+        if not repo.is_dir():
+            self.skipTest("requires ora under ARCH4DOCS_HISTORY")
+        rev = "bc3a28363a9873304ffb56420cb55fe83a7f41e8"
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        for path in ("readme.md", "index.d.ts"):
+            self.write(path, read(rev + "^", path))
+        self.commit()
+        self.write("index.d.ts", read(rev, "index.d.ts"))
+        for docs in (service.context(self.root)["architecture"]["documents"],
+                     self.check(scope="changed")["architecture"]["documents"]):
+            row, = [r for r in docs["maintenance"]["items"] if r["action"] == "review_callback_type"]
+            self.assertEqual((row["file"], row["line"], row["target_line"], row["interface_line"]),
+                             ("readme.md", 270, 376, 202))
+        self.write("readme.md", read(rev, "readme.md"))
+        self.assertNotIn("review_callback_type", str(service.context(self.root)["architecture"]["documents"]))
+
     def test_ora_type_and_values_must_agree_after_partial_edit(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "ora"
         if not repo.is_dir():

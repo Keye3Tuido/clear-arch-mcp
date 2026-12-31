@@ -913,11 +913,15 @@ def _test_material(name):
     return False
 
 
+def current_manual(name):
+    return public_manual(name) and not _test_material(name)
+
+
 def _related_manuals(units, hits):
     # The text scan may stop mid-page. Compare indexed digests without reading more files.
     blocks = defaultdict(dict)
     for name, entries in units.items():
-        if not public_manual(name) or _test_material(name):
+        if not current_manual(name):
             continue
         history = False
         for line, unit in entries:

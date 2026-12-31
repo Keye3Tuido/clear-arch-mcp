@@ -199,6 +199,8 @@ Commander.js 的 [选项存储方式变更](https://github.com/tj/commander.js/c
 
 [Ora 选项类型变更](https://github.com/sindresorhus/ora/commit/bc3a28363a9873304ffb56420cb55fe83a7f41e8) 用于核对只修改类型时仍与取值列表矛盾的情况。将 `ARCH4DOCS_HISTORY` 指向包含 `ora` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_ora_type_and_values_must_agree_after_partial_edit`。测试分两步应用上游手册中对应的行，核对提示出现和消失的位置。
 
+同一项 Ora 变更还用于核对导出接口与手册回调类型。沿用上面的语料目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_ora_callback_qualification_follows_changed_interface`。测试先只改声明文件，再应用上游手册修订，检查两种状态下的复核提示。
+
 [Ky 和 Uvicorn 的独立评测](docs/arch4docs.md#ky-和-uvicorn-的独立评测) 使用回调、重试、协议和运行时选择等真实变更，核对维护范围、信息保全及无需修改文档时的误报。
 
 [Uvicorn HTTP 自动选择变更](https://github.com/encode/uvicorn/commit/e1315645035c36af2a8d682ac9f8494aff57cfac) 的父版本用于构造局部改写丢失事件循环名称的场景。将 `ARCH4DOCS_HISTORY` 指向包含 `uvicorn` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_uvicorn_parallel_implementations_survive_http_update`。漏改来自评测中的候选修订。

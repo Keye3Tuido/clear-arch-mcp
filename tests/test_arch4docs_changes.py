@@ -633,6 +633,56 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_callback_type_follows_an_edited_interface_across_sections(self):
+        source = ("export interface Brush {\n  width: number;\n}\n"
+                  "export function paint(job: (tool: Brush) => void): void;\n")
+        manual = "# paint(job)\n\n## job\n\nType: `(tool: kit.Brush) => void`\n"
+        self.write("src/index.d.ts", source)
+        for page in ("docs/api.md", "history.md", "secrets.md", "other/docs/api.md", "tests/data.md"):
+            self.write(page, manual)
+        self.write("docs/example.md", "## Examples\n\n" + manual.replace("#", "###"))
+        self.commit()
+        changed = source.replace("number", "number | undefined")
+        self.write("src/index.d.ts", changed)
+        data, summary = reports.context(self.root, ())
+        self.assertIn("callback qualification", summary)
+        for docs in (data["architecture"]["documents"], self.check(scope="changed")["architecture"]["documents"]):
+            row, = [r for r in docs["maintenance"]["items"] if r["action"] == "review_callback_type"]
+            self.assertEqual((row["file"], row["line"], row["target"], row["target_line"], row["interface_line"]),
+                             ("docs/api.md", 5, "src/index.d.ts", 4, 1))
+        self.assertNotIn("review_callback_type", str(self.view("docs/api.md")))
+        for text in (manual.replace("kit.", ""), manual.replace("job", "other"), manual.replace("tool", "peer"),
+                     manual.replace("paint", "draw"), manual.replace("Type:", "Example:")):
+            self.write("docs/api.md", text)
+            self.assertNotIn("review_callback_type", str(self.view()))
+        self.write("docs/api.md", manual)
+        for code in (changed + "export namespace kit {}\n", changed.replace("tool: Brush", "tool: kit.Brush"),
+                     changed + changed.splitlines()[-1] + "\n", source + "export const pi: number;\n"):
+            self.write("src/index.d.ts", code)
+            self.assertNotIn("review_callback_type", str(self.view()), code)
+
+    def test_callback_type_same_name_in_unchanged_declaration_is_ambiguous(self):
+        source = ("export interface Brush {\n  width: number;\n}\n"
+                  "export function paint(job: (tool: Brush) => void): void;\n")
+        self.write("api.md", "# paint(job)\n\n## job\n\nType: `(tool: kit.Brush) => void`\n")
+        self.write("src/first.d.ts", source)
+        self.write("src/second.d.ts", source)
+        self.commit()
+        self.write("src/first.d.ts", source.replace("number", "number | undefined"))
+        self.assertNotIn("review_callback_type", str(self.view()))
+
+    def test_changed_callback_type_is_bounded_and_does_not_change_dependencies(self):
+        code = "export interface Tool {\n  value: string;\n}\nexport function run(work: (arg: Tool) => void): void;\n"
+        self.write("index.d.ts", code.replace("arg: Tool", "arg: string"))
+        for n in range(9):
+            self.write(f"docs/{n}.md", "# run(work)\n\n## work\n\nType: `(arg: lib.Tool) => void`\n")
+        self.commit()
+        self.write("index.d.ts", code)
+        docs = self.view()
+        self.assertIn("callback_type_budget", docs["discovery_limits"])
+        self.assertEqual(sum(r["action"] == "review_callback_type" for r in docs["maintenance"]["items"]), 8)
+        self.assertFalse(self.graph()[0].deps)
+
     def test_option_range_review_tracks_both_lines_and_clears_after_repair(self):
         old = "# Shade\n\nType: `string | boolean`\\\nDefault: `'red'`\\\nValues: `'red' | boolean`\n"
         self.write("guide.md", old)

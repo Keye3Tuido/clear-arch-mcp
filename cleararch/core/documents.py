@@ -135,7 +135,7 @@ def link(root: Path, graph: Graph, inventory: list[str] | None = None, *, is_doc
     return issues
 
 
-def _edited_units(root, facts, scope, base, hints, returns, candidates, changes, reviews, limits, replacements):
+def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, changes, reviews, limits, replacements):
     """Rank only. Keep file-level evidence on missing history, deletion or large changes."""
     pages = {f["file"] for f in facts if f["kind"] == "doc.file" and f["file"] in scope}
     manuals = {name for name in pages if navigation.public_manual(name)}
@@ -248,9 +248,16 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
     changes.flush()
     reviews.extend(deprecations.review(notices, facts, navigation.public_manual,
                                         lambda p: ports.storage().source(root, Path(p), 262144), hints, limits))
-    changes.contracts = return_contracts.bind(contracts, facts,
-                                              lambda p: ports.storage().source(root, Path(p), 262144),
-                                              navigation.public_manual, limits, changes.requirements, reviews)
+
+    def read_contract(path):
+        return ports.storage().source(root, Path(path), 262144)
+
+    files = {}
+    changes.contracts = return_contracts.bind(contracts, facts, read_contract, navigation.public_manual,
+                                              limits, changes.requirements, reviews, files)
+    if lines:
+        reviews.extend(return_contracts.callback_types(graph, facts, code, lines, navigation.current_manual,
+                                                       read_contract, files, limits))
     replacements.bind(facts, reviews)
     reviews.extend(reference_review.review(root, base, facts, references, hunks, limits, replacements))
     if removed_read:
@@ -326,7 +333,7 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         changes = behavior.Changes()
         reviews, limits = [], set()
         replacements = document_edits.Replacements()
-        edited = (_edited_units(root, facts, dirty & graph.files, doc_base, hints, returns, candidates, changes,
+        edited = (_edited_units(root, graph, facts, dirty & graph.files, doc_base, hints, returns, candidates, changes,
                                 reviews, limits, replacements) if ordinary and dirty and doc_base else set())
         paths_changed = navigation.code_paths(dirty, limits) if ordinary else ()
         extras = {}

@@ -115,10 +115,10 @@ def _prefix(page):
     return prefix.split("/docs/")[0].removesuffix("/docs")
 
 
-def bind(rows, facts, read, public, limits, requirements, reviews):
+def bind(rows, facts, read, public, limits, requirements, reviews, files):
     if not rows:
         return {}
-    files, declarations, related, functions = {}, {}, {}, {}
+    declarations, related, functions = {}, {}, {}
     for path, line, key, after, kind in sorted(rows, key=lambda row: _ORDER[row[-1]]):
         if path not in files:
             if len(files) >= 4:
@@ -160,6 +160,112 @@ def bind(rows, facts, read, public, limits, requirements, reviews):
         elif candidates:
             limits.update(row[3] + "_unverified" for row in candidates)
     return sections
+
+
+_QUALIFIED = re.compile(r"\(\s*([a-zA-Z]\w{0,63})\s*:\s*([a-zA-Z]\w{0,63})\.([A-Z]\w{0,63})\s*\)\s*=>")
+_CALLBACK = re.compile(r"\s*([a-zA-Z]\w{0,63})\??\s*:\s*(?:[\w<>.]+\s*\|\s*)?\(?"
+                       r"\(\s*([a-zA-Z]\w{0,63})\s*:\s*([A-Z]\w{0,63})\s*\)\s*=>")
+
+
+def _callback_fields(facts, functions, public):
+    # A callback argument belongs to the nearest function and parameter headings.
+    stack = []
+    page = None
+    for fact in facts:
+        d = fact["detail"]
+        if page != fact["file"]:
+            page = fact["file"]
+            stack = []
+        if fact["kind"] == "doc.unit" and d["type"] == "heading":
+            while stack and stack[-1]["level"] >= d["level"]:
+                stack.pop()
+            stack.append(d)
+        if (fact["kind"] != "doc.definition" or not d.get("literal") or d["name"].casefold() not in ("type", "类型")
+                or "=>" not in d.get("value", "") or len(stack) < 2 or stack[-1].get("section_role")):
+            continue
+        title = stack[-2]["title"].strip("`")
+        call = _TITLE.fullmatch(title)
+        if not call or "(" not in title or call[1] not in functions or not public(page):
+            continue
+        parameter = stack[-1]["title"].strip("`")
+        matches = _QUALIFIED.findall(d["value"])
+        if len(matches) == 1 and parameter in re.findall(r"\w+", title.partition("(")[2]):
+            yield page, fact["line"], call[1], parameter, matches[0]
+
+
+def _callback_line(lines, at, function, parameter, arg, name):
+    if not 0 < at <= len(lines):
+        return
+    header = lines[at - 1]
+    decl = _DECL.match(header)
+    if not decl or decl[1] != function or not header.startswith("export function "):
+        return
+    # Read only the first formal parameter. Do not cross a declaration boundary.
+    first = header[decl.end():]
+    if not first.strip() and at < len(lines):
+        first = lines[at]
+        at += 1
+    match = _CALLBACK.match(first[:512])
+    if match and match.groups() == (parameter, arg, name):
+        return at
+
+
+def callback_types(graph, facts, paths, edited, public, read, files, limits):
+    """Compare qualified manual types with bare callback parameters in changed declarations."""
+    paths = {p for p in paths if p.endswith(".d.ts") and not p.endswith((".test-d.ts", ".spec-d.ts"))}
+    if not paths:
+        return
+    names = {f["detail"]["name"] for f in graph.facts if f["kind"] == "signature" and f["file"] in paths}
+    if not names:
+        return
+    # Unchanged declarations can make the owner ambiguous too.
+    signatures = {}
+    for f in graph.facts:
+        if (f["kind"] == "signature" and f["detail"]["name"] in names
+                and f["file"].endswith(".d.ts") and not f["file"].endswith((".test-d.ts", ".spec-d.ts"))):
+            signatures.setdefault(f["detail"]["name"], []).append(f)
+    fields = _callback_fields(facts, signatures, public)
+    for index, (page, line, function, parameter, binding) in enumerate(fields):
+        if index >= 8:
+            limits.add("callback_type_budget")
+            return
+        arg, namespace, name = binding
+        prefix = _prefix(page)
+        candidates = [f for f in signatures[function] if f["file"].rpartition("/")[0] in
+                      (prefix, (prefix + "/src").lstrip("/"))]
+        if len(candidates) != 1 or name not in candidates[0]["detail"]["types"]:
+            continue
+        signature, = candidates
+        path = signature["file"]
+        if path not in paths:
+            continue
+        exports = [s.line for s in graph.symbols if s.file == path and s.name == name]
+        if len(exports) != 1:
+            continue
+        if path not in files:
+            if len(files) >= 4:
+                limits.add("callback_type_budget")
+                return
+            files[path] = read(path).decode("utf-8-sig", "replace").splitlines()
+        if not files[path]:
+            limits.add("callback_type_unverified")
+            continue
+        lines = files[path]
+        at = _callback_line(lines, signature["line"], function, parameter, arg, name)
+        if not at:
+            continue
+        if not 0 < exports[0] <= len(lines):
+            continue
+        start = exports[0]
+        if not re.fullmatch(r"export interface " + name + r"\s*\{", lines[start - 1]):
+            continue
+        if any(re.search(r"\bnamespace\s+" + namespace + r"\b", row) for row in lines):
+            continue
+        end = next((n for n in range(start, len(lines)) if lines[n].startswith("}")), None)
+        if end is None or not ((path, at) in edited or any((path, n) in edited for n in range(start, end + 2))):
+            continue
+        yield dict(file=page, line=line, action="review_callback_type", edited_name=function,
+                   target=path, target_line=at, interface_line=start)
 
 
 def _missing_options(functions, facts, public, limits):

@@ -95,6 +95,7 @@ INSTRUCTIONS = (
     "Preserve local history, links and attachments. Check redirects and repair relative links when moving a page. "
     "An external destination alone does not prove that old content was migrated. For review_site_navigation "
     "check the suggested group and any intentional exclusions before listing a new page. "
+    "For review_callback_type check the documented import style and exported interface before changing a qualifier. "
     "For review_option_range verify the type and listed values together against the implementation. "
     "For review_removed_terms compare base_lines with the rewritten paragraph. Preserve unrelated facts and "
     "conditions. Verify removals or moves before restoring omitted items. "

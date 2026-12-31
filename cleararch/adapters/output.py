@@ -99,6 +99,8 @@ def _architecture(data: dict) -> list[str]:
                                  "Use known public option names to check the manual.")
                 if any(v.startswith("addition_") for v in limits):
                     lines.append("Some new interfaces or changed docstrings could not be checked for documentation locations.")
+                if any(v.startswith("callback_type_") for v in limits):
+                    lines.append("Partial callback comparison. Check remaining type declarations and manual sections.")
                 if any(v.startswith("function_options_") for v in limits):
                     lines.append("Partial comparison of function options. Check remaining declarations and sections.")
                 if any(v.startswith("option_requirement_") for v in limits):
@@ -173,6 +175,9 @@ def _architecture(data: dict) -> list[str]:
                         marker += "]"
                     elif row["action"] == "review_function_options":
                         marker += f" [check {row['edited_name']} scope for {', '.join(row['missing_keys'])}]"
+                    elif row["action"] == "review_callback_type":
+                        marker += (f" [verify {row['edited_name']} callback qualification against imports"
+                                   f" and the exported interface at line {row['interface_line']}]")
                     elif row["action"] == "review_option_range":
                         marker += " [listed values exceed the declared type, verify both against the implementation]"
                     elif row["action"] == "review_option_scope":

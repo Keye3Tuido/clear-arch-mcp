@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 1 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 4 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 范围矛盾只要求复核两行 Reason: 取值可比类型更窄，跳过复杂表达式与历史示例，不推断实现或手册的权威。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 解析器比较明确字面类型，应用层选择受影响位置 Reason: 插件处理语法与等价形式，应用层按可见性和实际修改行决定是否提示。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 复用段落解析与已有的编辑行集合 Reason: 不重读文件，不另建索引，取值核对不影响引用解析。
-- **DEP-07** [evidence matches] (2027-01-01, agent): 以段落内相对行号传递取值差异 Reason: 插件只产出行号对，沿用现有事实与 Git 变更范围，无新增依赖。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 保留手册、回调、导出接口三处位置 Reason: 同名声明有歧义时跳过，不自动改写类型或创建依赖边。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 在应用层核对参数声明，领域层决定复核顺序 Reason: 类型限定名受导入方式影响。保留直接编辑风险在前，回调提示作为新增审阅项。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 共用注释核对的声明读取额度 Reason: 按函数名和参数章节筛选候选，注释与回调在单次请求中共享文件内容，不增加持久索引。
+- **DEP-07** [evidence matches] (2027-01-01, agent): 按现有签名和接口事实追踪回调 Reason: 使用既有文件读取端口，文档、声明及导出接口的对应只作为审阅依据。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 缓存仅增加有界的不可变旧声明位置 Reason: 保留单项替换策略，不存储源码、文档正文或语法树。超额或核验失败时不发布快照。并发调用仍可能降低命中率。

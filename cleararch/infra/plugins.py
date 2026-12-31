@@ -274,7 +274,41 @@ def document_preview(root: Path, name: str, raw: bytes) -> Graph:
     if not plugin or not plugin.handles(name) or _cache_namespace(plugin, str(root)) is None:
         raise PluginError("organizing requires the bundled Arch4Docs plugin")
     request = {"api": API_VERSION, "root": str(root), "files": [name], "arch4docs_preview": raw.decode("utf-8")}
-    return parse_graph(root, _run(plugin.extract, request, DEFAULT_TIMEOUT))
+    fragment = parse_graph(root, _run(plugin.extract, request, DEFAULT_TIMEOUT))
+    _validate_document(fragment, name, sha256(raw).hexdigest() if not fragment.notes else None,
+                       expected_lines=len(request["arch4docs_preview"].removeprefix("\ufeff").splitlines()))
+    return fragment
+
+
+def _validate_document(fragment: Graph, name: str, digest: str | None, *, expected_lines=None) -> None:
+    """Validate source coordinates before binding references or publishing cache updates."""
+    if fragment.files != {name} or any(note["file"] != name for note in fragment.notes):
+        raise PluginError(f"wrong file in Arch4Docs result for {name}")
+    facts = fragment.facts
+    if digest is None and fragment.notes and not facts:
+        return  # The parser could not read this document. Keep its diagnostic only.
+    if not facts or facts[0]["kind"] != "doc.file" or facts[0]["line"] != 1 or not digest:
+        raise PluginError(f"missing Arch4Docs file identity for {name}")
+    header = facts[0]["detail"]
+    if (not isinstance(header, dict) or header.get("hash") != digest or len(digest) != 64
+            or any(c not in "0123456789abcdef" for c in digest)):
+        raise PluginError(f"inconsistent Arch4Docs digest for {name}")
+    lines = header.get("lines")
+    if type(lines) is not int or lines < 0 or (expected_lines is not None and lines != expected_lines):
+        raise PluginError(f"invalid Arch4Docs line count for {name}")
+    end = 0
+    for i, row in enumerate(facts):
+        kind, line, detail = row["kind"], row["line"], row["detail"]
+        if row["file"] != name or not isinstance(detail, dict):
+            raise PluginError(f"invalid Arch4Docs fact for {name}")
+        if i and (kind == "doc.file" or not 1 <= line <= lines):
+            raise PluginError(f"invalid Arch4Docs location in {name}:{line}")
+        if kind == "doc.unit":
+            last = detail.get("end")
+            if (not isinstance(detail.get("type"), str) or not detail["type"]
+                    or type(last) is not int or not end < line <= last <= lines):
+                raise PluginError(f"invalid Arch4Docs unit range in {name}:{line}")
+            end = last
 
 
 def _unchanged_document(root: Path, name: str, entry: list) -> bool:
@@ -322,6 +356,8 @@ def extract(plugin: Plugin, root: Path, files: list[str], timeout: int = DEFAULT
     request[key] = {f: cached[f][:2] for f in request["files"] if f in cached}
     data = _run(plugin.extract, request, timeout) if request["files"] else {key + "_updates": {}}
     if not isinstance(data, dict) or key + "_updates" not in data:
+        if independent:
+            raise PluginError("missing Arch4Docs cache updates")
         return parse_graph(root, data)
     updates = data[key + "_updates"]
     if not isinstance(updates, dict) or updates.keys() - set(request["files"]):
@@ -346,10 +382,12 @@ def extract(plugin: Plugin, root: Path, files: list[str], timeout: int = DEFAULT
         if not isinstance(payload, dict):
             raise PluginError("plugin cache update must contain a graph fragment")
         fragment = parse_graph(root, {"api": API_VERSION, **payload})
-        if fragment.files != {f} or (independent and any(row["file"] != f for row in fragment.facts)):
+        if independent:
+            _validate_document(fragment, f, entry[0])
+        elif fragment.files != {f}:
             raise PluginError(f"wrong file in {plugin.name} cache entry for {f}")
         graph.merge(fragment)
-        if f in updates:
+        if f in updates and (not independent or entry[0] is not None):
             if independent and payload.keys() == {"files", "facts"}:
                 pending[f] = [entry[0], entry[1], fragment.facts]
             else:

@@ -163,6 +163,8 @@ extract 还可以输出两个可选字段：
 
 Arch4Docs 提取 `doc.file`、`doc.unit`、`doc.definition`、`doc.mention`、`doc.anchor` 和 `doc.link`。每条事实带项目相对路径和起始行。单元保存范围、类型、章节和摘要，正文仍在原文件中。
 
+内置适配器在预览和缓存写入前核对文件身份、摘要和声明的行数范围。文档单元按源文件顺序排列且互不重叠。新类型的事实只要保留合法的来源位置和对象格式，就能随图传递。结构校验失败时拒绝整个更新批次，避免把错误位置用于后续编辑。
+
 代码插件可输出 `declaration` 事实。`detail.name` 是可见名称，比较参数时可附 `aspect`（`default` 或 `definition`）和字符串形式的 `value`。Python 插件只读取公共模块函数的默认参数和大写常量中的数字、布尔字面量，不执行表达式。类型仍从 `symbols` 读取，参数不纳入类型指标。
 
 核心在图合并后绑定目标，生成 `doc.candidate` 和已记录的 `doc.relation`。候选项只提供核对位置。语义判断的输入、失效条件与整理方法见 [Arch4Docs 指南](arch4docs.md)。

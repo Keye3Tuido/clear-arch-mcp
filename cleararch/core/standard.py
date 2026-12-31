@@ -149,7 +149,7 @@ def evaluate(root: Path, cfg: config.Config, graph: Graph | None, extra: list | 
              today: _dt.date | None, *, state: dict, sources: list[str], build_graph,
              history: Path | None = None, changed: set[str] | None = None,
              commits=None, dirty=(), routine=False, refresh_adr=True,
-             snapshot: measurements.Snapshot | None = None) -> dict:
+             snapshot: measurements.Snapshot | None = None, doc_base=None) -> dict:
     """Reuse the graph only for matching source sets, and plugin results only for matching policies."""
     strict, weakened = _policy(cfg, sources)
     policy_graph = graph
@@ -195,7 +195,8 @@ def evaluate(root: Path, cfg: config.Config, graph: Graph | None, extra: list | 
         observed = Graph()
         observed.merge(graph)
         observed.merge(policy_graph)
-    facts = observations.observe(root, cfg, observed, sources, changed, history or root, preview, dirty)
+    facts = observations.observe(root, cfg, observed, sources, changed, history or root, preview, dirty,
+                                 doc_base=doc_base)
     facts["policy"] = {k: rep[k] for k in ("blocking_total", "debt")}
     facts["policy"]["confirmed"] = cfg.confirmed
     rep["architecture"] = facts

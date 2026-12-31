@@ -52,8 +52,9 @@ def context(project_root: str | Path, paths: Iterable[str] = (), *, query: str =
     cfg = _load(root)
     paths = [relative(root, p) for p in inputs(project_root, root, paths)]
     try:
-        architecture = _project_standard.preview(root, cfg, set(paths) | set(_dirty(root)),
-                                                 lookup=(paths, query, doc_offset, groups, doc_plan))
+        dirty = set(_dirty(root))
+        architecture = _project_standard.preview(root, cfg, set(paths) | dirty,
+                                                 lookup=(paths, query, doc_offset, groups, doc_plan, dirty))
     except (ports.PluginError, ServiceError, OSError, ValueError) as exc:
         notes.append(f"Dependency analysis unavailable: {exc}")
         architecture = None
@@ -212,7 +213,8 @@ def _check_tree(root: Path, tree: Path, scope: str, selected: list[str] | None, 
     standard = _standard(tree, cfg, graph if needs_full else None, extra if needs_full else None,
                          today, history=root, changed=None if only is None else set(only),
                          commits=commits, dirty=dirty, snapshot=snapshot,
-                         routine=routine, refresh_adr=refresh_adr)
+                         routine=routine, refresh_adr=refresh_adr,
+                         doc_base=base if scope == "changed" else None)
     architecture = standard.pop("architecture")
     architecture["policy"]["meets_standard"] = standard["meets_standard"]
     notes = list(dict.fromkeys([*notes, *standard["analysis_notes"]]))
@@ -253,12 +255,12 @@ def _self_review(standard: dict) -> list[str]:
 def _standard(root: Path, cfg: _config.Config, graph: Graph | None, extra: list | None,
               today: _dt.date | None, history: Path | None = None, changed: set[str] | None = None,
               commits=None, dirty=(), routine=False, refresh_adr=True,
-              snapshot: measurements.Snapshot | None = None) -> dict:
+              snapshot: measurements.Snapshot | None = None, doc_base=None) -> dict:
     try:
         return _project_standard.evaluate(
             root, cfg, graph, extra, today, state=read_state(root), sources=source_files(root), build_graph=build_graph,
             history=history, changed=changed, commits=commits, dirty=dirty, routine=routine,
-            refresh_adr=refresh_adr, snapshot=snapshot)
+            refresh_adr=refresh_adr, snapshot=snapshot, doc_base=doc_base)
     except ports.PluginError as exc:
         raise ServiceError(str(exc)) from exc
 

@@ -632,6 +632,40 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_prioritize_edited_premise_across_pages_and_revisions(self):
+        name = "规则 [1].md"
+        rule = "企业用户每天最多导出10份报表。"
+        before = "\n\n".join([f"Requires [参考{i}](guide.md)" for i in range(16)] + ["完成认证后：", rule])
+        self.write(name, before)
+        self.write("guide.md", rule)
+        self.commit()
+        original = self.view(name)["maintenance"]
+        self.assertGreater(original["total"], 12)
+        self.write(name, before.replace("完成认证后", "仅当已付费"))
+        for report in (service.context(self.root), self.check(scope="changed")):
+            work = report["architecture"]["documents"]["maintenance"]
+            row = work["items"][0]
+            self.assertTrue(row["touches_edit"])
+            self.assertEqual((row["action"], row["line"]), ("review_proposition", 35))
+        page = self.view(name)["maintenance"]
+        rows = page["items"] + self.view(name, offset=12)["maintenance"]["items"]
+        self.assertEqual(len(rows), original["total"])
+        self.assertEqual(len({r["line"] for r in rows}), len(rows))
+        self.commit()
+        self.assertEqual(self.view(name)["maintenance"], original)
+        historical = self.check(scope="changed", base="HEAD~1")["architecture"]["documents"]
+        self.assertTrue(historical["maintenance"]["items"][0]["touches_edit"])
+
+    def test_edited_same_topic_takes_precedence_over_first_occurrence(self):
+        rule = "如果已付费，开放下载。"
+        self.write("a.md", rule + "\n\n" + rule)
+        self.write("b.md", rule)
+        self.commit()
+        self.write("a.md", rule + "\n\n如果已付费，开放下载！")
+        row = self.view("a.md")["maintenance"]["items"][0]
+        self.assertEqual(row["line"], 3)
+        self.assertTrue(row["touches_edit"])
+
     def test_unparsed_dependency_surfaces_on_change_without_a_line_query(self):
         self.write("rules.md", "办卡当天起算，七日内有效。")
         self.write("faq.md", "周一办卡，周日仍能进场。")

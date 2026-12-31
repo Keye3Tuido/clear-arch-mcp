@@ -152,7 +152,48 @@ def link(root: Path, graph: Graph, inventory: list[str] | None = None, *, is_doc
     return issues
 
 
-def describe(root, graph, selected, lookup=None):
+def _edited_units(root, facts, scope, base):
+    """Rank only. Keep file-level evidence on missing history, deletion or large changes."""
+    pages = {f["file"] for f in facts if f["kind"] == "doc.file" and f["file"] in scope}
+    if not pages or len(pages) > 32 or sum(map(len, pages)) > 4096 or base.startswith("-"):
+        return set()
+    try:
+        patch = ports.vcs().run(root, "-c", "core.quotePath=false", "--literal-pathspecs", "diff",
+                                "--relative", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
+                                "--diff-filter=M", "--dst-prefix=b/", "-U0", base, "--", *sorted(pages))
+    except (ports.VcsError, OSError):
+        return set()
+    lines = set()
+    page = None
+    if len(patch) > 2_000_000:
+        return set()
+    for row in patch.split("\n"):
+        if row.startswith("diff --git "):
+            page = None
+        elif row.startswith("+++ b/") and page is None:
+            page = row[6:].rstrip("\t")
+        elif page in pages and row.startswith("@@ -"):
+            start, _, count = row.split(" ", 3)[2][1:].partition(",")
+            first, size = int(start), int(count or 1)
+            if len(lines) + size > 8192:
+                return set()
+            lines.update((page, n) for n in range(first, first + size))
+    if not lines:
+        return set()
+    for f in facts:
+        if f["kind"] != "doc.unit" or f["file"] not in pages:
+            continue
+        name, start, d = f["file"], f["line"], f["detail"]
+        if (any((name, n) in lines for n in range(start, d["end"] + 1))
+                or any((name, p[1]) in lines for p in d.get("premises", ()))
+                or any(("lead" in part and (name, part["lead"][1]) in lines)
+                       or ("actor_heading" in part and (name, part["actor_heading"][0]) in lines)
+                       for part in d.get("propositions", ()))):
+            lines.add((name, start))
+    return lines
+
+
+def describe(root, graph, selected, lookup=None, doc_base=None):
     facts = [f for f in graph.facts if f["kind"].startswith("doc.")]
     if not facts:
         return {}
@@ -176,8 +217,12 @@ def describe(root, graph, selected, lookup=None):
         if paths and query.strip():
             pages = {f["file"] for f in facts if f["kind"] == "doc.file"}
             cross_file = any(p in graph.files and p not in pages for p in focus)
-        leads = navigation.proposition_leads(facts, scope) if scope and not query.strip() else ()
-        if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file, leads=leads):
+        ordinary = scope and not query.strip()
+        dirty = scope & lookup[5] if lookup and len(lookup) > 5 else scope
+        edited = _edited_units(root, facts, dirty, doc_base) if ordinary and dirty and doc_base else set()
+        leads = navigation.proposition_leads(facts, scope, edited) if ordinary else ()
+        if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file, leads=leads,
+                                        edited=edited):
             result["maintenance"] = work
             if work["total"] > offset + len(work["items"]):
                 result["next_offset"] = offset + len(work["items"])

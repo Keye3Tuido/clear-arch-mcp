@@ -289,7 +289,7 @@ def _pair_judgement(d, subject):
             and "source_context" not in d and "target_context" not in d)
 
 
-def proposition_leads(facts, focus):
+def proposition_leads(facts, focus, edited=()):
     """Return one starting point per topic, without expanding all pairs or reading files."""
     anchors, excluded = {}, set()
     for f in facts:
@@ -297,7 +297,10 @@ def proposition_leads(facts, focus):
         if f["kind"] == "doc.unit" and name in focus and d.get("propositions") and not _private(Path(name)):
             for part in d["propositions"]:
                 if part["kind"] in ("limit", "default", "metric", "conditional") and part.get("role") != "example":
-                    anchors.setdefault(part["topic"], (name, f["line"], len(d["propositions"])))
+                    candidate = (name, f["line"], len(d["propositions"]))
+                    anchor = anchors.setdefault(part["topic"], candidate)
+                    if candidate[:2] in edited and anchor[:2] not in edited:
+                        anchors[part["topic"]] = candidate
         elif f["kind"] in ("doc.candidate", "doc.relation") and (name in focus or d.get("target") in focus):
             if d["role"] == "compare" or (f["kind"] == "doc.relation" and _pair_judgement(d, _PROPOSITION_SUBJECT)):
                 excluded.add(frozenset(((name, f["line"]), (d["target"], d["target_line"]))))

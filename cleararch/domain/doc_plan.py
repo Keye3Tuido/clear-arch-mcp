@@ -12,15 +12,15 @@ _BROKEN = {"missing-file", "missing-anchor", "missing-definition", "unverified-a
            "ambiguous-anchor", "ambiguous"}
 
 
-def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edited=(), mentions=()):
+def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edited=(), mentions=(), evidence=()):
     """Direct evidence for an ordinary change. Never promote spelling matches to edges."""
     terms = {word.strip("`").casefold() for word in query.split()[:8]
              if 2 <= len(word) <= 100 and word.strip("`").replace(".", "_").isidentifier()}
     if not focus and not terms:
         return None
     buckets = {k: [] for k in ("repair_reference", "recheck_relation", "resolve_conflict", "disambiguate",
-                               "direct", "related_name", "constraint", "compare", "sync", "possible_use",
-                               "review_proposition")}
+                               "direct", "related_name", "heading", "option", "constraint", "compare", "sync",
+                               "possible_use", "review_proposition", "other_mentions")}
     priority = 0
     seen = set()
     for f in facts:
@@ -92,10 +92,27 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                 if direct:
                     row["touches_edit"] = True
                 bucket.append(row)
+    # Keep every example address. Repeated inline mentions in one file can follow the first.
+    inline_seen = set()
+    for name, line, option, origin in evidence:
+        identity = (name, line, "possible_use", None, None, option)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        group = "heading" if origin in ("heading", "predicate") else "option"
+        if origin == "inline":
+            if (name, option) in inline_seen:
+                group = "other_mentions"
+            inline_seen.add((name, option))
+        priority += group != "other_mentions"
+        bucket = buckets[group]
+        if len(bucket) < offset + _PAGE:
+            bucket.append({"file": name, "line": line, "action": "possible_use",
+                           "edited_name": option, "match": origin})
     if seen:
         rows = [r for group in buckets.values() for r in group]
         result = {"total": len(seen), "items": rows[offset:offset + _PAGE]}
-        if priority and (buckets["direct"] or buckets["related_name"]):
+        if priority and any(buckets[k] for k in ("direct", "related_name", "heading", "option")):
             result["priority_total"] = priority
             result["offset"] = offset
         return result

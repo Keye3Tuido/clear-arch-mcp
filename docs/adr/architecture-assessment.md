@@ -22,7 +22,7 @@ Full project. 52 rules assessed: info 19, n/a 3, pass 18, review 7, warn 5.
 | DEP-10 | auto | pass | no framework base classes or annotations inside |
 | DEP-11 | semantic | review | 0 type or platform switches found in inner layers |
 | CMP-01 | semantic | review | 21 files with many types or methods in scope |
-| CMP-02 | measure | warn | 108 of 136 frequently co-changing file pairs cross component boundaries (7 direct, 16 indirect, 8... |
+| CMP-02 | measure | warn | 109 of 137 frequently co-changing file pairs cross component boundaries (7 direct, 16 indirect, 8... |
 | CMP-03 | measure | info | no interface has 8 or more methods |
 | CMP-04 | measure | info | release metadata: CHANGELOG.md, pyproject.toml |
 | CMP-05 | measure | info | 13 components; changes often span components: consider grouping by change (CCP) |
@@ -67,7 +67,7 @@ Full project. 52 rules assessed: info 19, n/a 3, pass 18, review 7, warn 5.
 
 - **DEP-03** `{"inner_abstractions":28,"inner_abstractions_implemented_outside":0,"outward_dependencies":0}`
 - **DEP-06** `{"cross_component_dependencies_from_inner_layers":26,"on_concrete_only":0}`
-- **CMP-02** `{"co_changing_pairs":136,"cross_pairs_with_direct_dependency":7,"cross_pairs_with_indirect_dependency":16,"cross_pairs_without_path":85,"pairs_across_components":108,"pairs_within_components":28,"window_days":90}`
+- **CMP-02** `{"co_changing_pairs":137,"cross_pairs_with_direct_dependency":7,"cross_pairs_with_indirect_dependency":16,"cross_pairs_without_path":86,"pairs_across_components":109,"pairs_within_components":28,"window_days":90}`
 - **CMP-03** `{"interfaces":30,"max_methods":7,"wide_interfaces":0}`
 - **CMP-04** `{"change_log":true,"found":["CHANGELOG.md","pyproject.toml"],"version_file":true}`
 - **CMP-05** See full assessment for detailed metrics.
@@ -93,9 +93,9 @@ Full project. 52 rules assessed: info 19, n/a 3, pass 18, review 7, warn 5.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-01** [evidence matches] (2026-12-31, agent): 允许在文档维护中区分代码变更命中和歧义引用 Reason: 文档模块仅对已有文档端点关联的代码读取差异，导航按文档定义匹配同名提及，领域排序保留歧义及未优先项。未将名称当成已证实依赖。
-- **CMP-01** [evidence matches] (2026-12-31, agent): 保留按配置、图、端口、领域类型及测试场景组织的模块 Reason: 本次在既有普通维护测试中补充纯文档同名引用和代码联动回放用例，未增加生产类型，按类型数量拆分将分散同一契约。
-- **DEP-07** [evidence matches] (2026-12-31, agent): 保留内层检查共享的 Violation 类型 Reason: 基线、检查、文档绑定和提取共用领域诊断。本次仅扩展文档维护字典的优先项、字面值对比及同名提示，输出适配器继续接收普通数据。
+- **CLS-01** [evidence matches] (2026-12-31, agent): 允许按代码改动提供文档参数及弃用示例提示 Reason: 文档模块复用只读差异，导航排除私密路径和测试代码，限量读取经过哈希核对的示例。领域层仅调整候选顺序，不创建依赖或修改文档。
+- **CMP-01** [evidence matches] (2026-12-31, agent): 保留按配置、图、端口、领域类型及测试场景组织的模块 Reason: 本次在既有普通维护测试中补充参数弱提示用例，并按语料来源组织历史回放测试，未增加生产类型，按类型数量拆分将分散同一契约。
+- **DEP-07** [evidence matches] (2026-12-31, agent): 保留内层检查共享的 Violation 类型 Reason: 基线、检查、文档绑定和提取共用领域诊断。参数定位仅在维护清单中传递公开名称、匹配类型及文档位置，输出适配器继续接收普通数据。
 - **CLS-03** [historical] (2026-12-31, agent): 保留插件契约名称。 Reason: checks 与 extract 是插件契约名，语料评分仅在测试中使用，没有改变内层接口。
 - **TST-02** [historical] (2026-12-31, agent): 保留纯函数与项目测试两层验证。 Reason: 集合运算直接调用比较函数，ExemptionScope 使用隔离项目核对原文坐标及增量失效。
 - **BND-02** [historical] (2026-12-31, agent): 输出层只格式化结果。 Reason: 输出仅展示作用域状态、总数和行号，数值判断留在领域层。

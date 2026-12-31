@@ -632,6 +632,36 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_option_hints_are_bounded_to_public_changes_and_examples(self):
+        self.write("api.py", "def run(): pass\n")
+        self.write("settings.py", "pass\n")
+        self.write("guide.md", "# cache_mode\n\nUse `old_arg`.\n\nAlso `old_arg`.\n\n"
+                               "```python\nrun(old_arg=1)\nrun(old_arg_extra=1)\n```\n")
+        self.write("other.md", "```python\nrun(hidden_arg=1)\n```\n")
+        self.write("secrets.md", "```python\nrun(old_arg=1)\n```\n")
+        self.commit()
+        self.write("api.py", "def run():\n    warn(\"The 'old_arg' parameter is deprecated.\")\n"
+                             "    return opts.cache_mode\n")
+        self.write("settings.py", "warn(\"'hidden_arg' deprecated\")\n")
+        for report in (service.context(self.root), self.check(scope="changed")):
+            work = report["architecture"]["documents"]["maintenance"]
+            self.assertEqual((work["priority_total"], work["total"]), (3, 4))
+            self.assertEqual([(r["line"], r["match"]) for r in work["items"]],
+                             [(1, "heading"), (3, "inline"), (8, "example"), (5, "inline")])
+            self.assertTrue(all(r["file"] == "guide.md" and r["action"] == "possible_use"
+                                and "target" not in r for r in work["items"]))
+        self.assertNotIn("maintenance", self.view("api.py", query="unrelated"))
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_removed_parameter_surfaces_without_a_live_declaration(self):
+        self.write("client.py", "def send(\n    retries: int = 1,\n): pass\n")
+        self.write("guide.md", "Set `retries` on the client.\n")
+        self.commit()
+        self.write("client.py", "def send(\n): pass\n")
+        row, = self.view("client.py")["maintenance"]["items"]
+        self.assertEqual((row["file"], row["edited_name"]), ("guide.md", "retries"))
+        self.assertNotIn("target", row)
+
     def test_prioritize_edited_premise_across_pages_and_revisions(self):
         name = "规则 [1].md"
         rule = "企业用户每天最多导出10份报表。"

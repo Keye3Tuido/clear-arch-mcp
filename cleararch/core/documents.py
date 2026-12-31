@@ -152,13 +152,17 @@ def link(root: Path, graph: Graph, inventory: list[str] | None = None, *, is_doc
     return issues
 
 
-def _edited_units(root, facts, scope, base):
+def _edited_units(root, facts, scope, base, options, deprecated):
     """Rank only. Keep file-level evidence on missing history, deletion or large changes."""
     pages = {f["file"] for f in facts if f["kind"] == "doc.file" and f["file"] in scope}
-    # Avoid diffing unrelated code or linked binary assets.
+    # Include already bound endpoints even for languages outside symbol search.
     pages.update(f["detail"]["target"] for f in facts
                  if f["kind"] in ("doc.candidate", "doc.relation", "doc.mention")
                  and f["detail"].get("target") in scope)
+    code = navigation.code_paths(scope)
+    # Optional discovery must not displace existing document endpoints in large edits.
+    if len(pages | code) <= 32 and sum(map(len, pages | code)) <= 4096:
+        pages.update(code)
     if not pages or len(pages) > 32 or sum(map(len, pages)) > 4096 or base.startswith("-"):
         return set()
     try:
@@ -169,19 +173,26 @@ def _edited_units(root, facts, scope, base):
         return set()
     lines = set()
     page = None
+    in_hunk = False
     if len(patch) > 2_000_000:
         return set()
     for row in patch.split("\n"):
         if row.startswith("diff --git "):
             page = None
+            in_hunk = False
         elif row.startswith("+++ b/") and page is None:
             page = row[6:].rstrip("\t")
         elif page in pages and row.startswith("@@ -"):
             start, _, count = row.split(" ", 3)[2][1:].partition(",")
             first, size = int(start), int(count or 1)
             if len(lines) + size > 8192:
+                options.clear()
+                deprecated.clear()
                 return set()
             lines.update((page, n) for n in range(first, first + size))
+            in_hunk = True
+        elif in_hunk and page in code and row.startswith(("+", "-")):
+            navigation.option_names(row[1:], options, deprecated)
     if not lines:
         return set()
     for f in facts:
@@ -223,11 +234,14 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
             cross_file = any(p in graph.files and p not in pages for p in focus)
         ordinary = scope and not query.strip()
         dirty = scope & lookup[5] if lookup and len(lookup) > 5 else scope
-        edited = _edited_units(root, facts, dirty, doc_base) if ordinary and dirty and doc_base else set()
+        options, deprecated = set(), set()
+        edited = (_edited_units(root, facts, dirty & graph.files, doc_base, options, deprecated)
+                  if ordinary and dirty and doc_base else set())
+        evidence = navigation.option_evidence(root, facts, options, deprecated)
         mentions = navigation.edited_mentions(facts, edited) if edited else set()
         leads = navigation.proposition_leads(facts, scope, edited) if ordinary else ()
         if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file, leads=leads,
-                                        edited=edited, mentions=mentions):
+                                        edited=edited, mentions=mentions, evidence=evidence):
             result["maintenance"] = work
             if work["total"] > offset + len(work["items"]):
                 result["next_offset"] = offset + len(work["items"])

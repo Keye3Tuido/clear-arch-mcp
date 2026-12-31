@@ -1,8 +1,11 @@
 """Score sentence-initial condition boundaries in pinned, unmodified Markdown files."""
+import io
 import os
 from pathlib import Path
 import subprocess
+import time
 import unittest
+import zipfile
 
 from cleararch.core import service
 from tests.test_doclang import Documents
@@ -116,3 +119,81 @@ class Corpus(Documents):
         print(f"TP={hits} FP={extras} FN={misses} precision={hits/max(1,hits+extras):.1%} recall={hits/(hits+misses):.1%}")
         self.assertEqual(extras, 0)
         self.assertGreaterEqual(hits, minimum)
+
+
+@unittest.skipUnless(os.getenv("DOCLANG_HISTORY"), "requires the pinned revisions and their parents")
+class HistoricalChanges(Documents):
+    """Apply only upstream production edits to the parent. Never execute upstream code."""
+
+    def replay(self, project, revision, witnesses, *, query=""):
+        repo = Path(os.environ["DOCLANG_HISTORY"]) / project
+
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(repo), *args])
+
+        def sources(rev):
+            names = git("ls-tree", "-r", "--name-only", rev, "--", project, "docs").decode().splitlines()
+            return {p for p in names if (p.startswith("docs/") and p.endswith(".md")) or (
+                p.startswith(project + "/") and p.endswith(".py") and "/tests/" not in p)}
+
+        def restore(rev, paths):
+            data = git("archive", "--format=zip", rev, "--", *sorted(paths))
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                for path in paths:
+                    self.assertFalse(Path(path).is_absolute() or ".." in Path(path).parts)
+                    self.write(path, archive.read(path))
+
+        parent = revision + "^"
+        old, new = sources(parent), sources(revision)
+        changed = set(git("diff", "--name-only", parent, revision).decode().splitlines())
+        restore(parent, old)
+        self.commit()
+        before = {p: (self.root / p).read_bytes() for p in old if p.startswith("docs/")}
+        for path, line, marker in witnesses:
+            self.assertIn(path, changed)
+            self.assertIn(marker, before[path].decode().splitlines()[line - 1])
+        code = {p for p in changed if p.startswith(project + "/")}
+        self.assertTrue(new & code)
+        restore(revision, new & code)
+        for path in (old - new) & code:
+            (self.root / path).unlink()
+        start = time.perf_counter()
+        work = service.context(self.root)["architecture"]["documents"].get("maintenance", {})
+        elapsed = time.perf_counter() - start
+        points = {(r["file"], r["line"]) for r in work.get("items", ())}
+        missed = [(p, n) for p, n, _ in witnesses if (p, n) not in points]
+        print(revision[:7], "first page missed", missed, "priority", work.get("priority_total", 0),
+              "total", work.get("total", 0), "seconds", round(elapsed, 3))
+        if query:
+            explicit = service.context(self.root, query=query)["architecture"]["documents"]["maintenance"]
+            points.update((r["file"], r["line"]) for r in explicit["items"])
+        self.assertEqual(before, {p: (self.root / p).read_bytes() for p in before})
+        return points
+
+    def test_httpx_transport(self):
+        rows = [("docs/advanced/transports.md", 60, "Client(app="), ("docs/async.md", 216, "AsyncClient(app=")]
+        hits = self.replay("httpx", "cabd1c095e52e2f67ab63ec17941d3a539d7c877", rows)
+        self.assertTrue(all((p, n) in hits for p, n, _ in rows))
+
+    def test_httpx_proxy(self):
+        row = ("docs/advanced.md", 507, "proxies")
+        self.assertIn(row[:2], self.replay("httpx", "f8981f3d124f9b8db9073fd5c8afa11acb55a738", [row]))
+
+    def test_httpx_ssl(self):
+        row = ("docs/advanced/ssl.md", 7, "verify")
+        self.assertIn(row[:2], self.replay("httpx", "8e36f2bc685dfbe43cd7503bc1c422a6ed6e05a5", [row]))
+
+    def test_mkdocs_script_option(self):
+        row = ("docs/user-guide/configuration.md", 401, "extra_javascript")
+        self.assertIn(row[:2], self.replay("mkdocs", "32d8c3a986e146cb0b549e024335c6910c3070dc", [row]))
+
+    def test_mkdocs_navigation_section(self):
+        row = ("docs/user-guide/configuration.md", 336, "exclude")
+        points = self.replay("mkdocs", "d107e6d32c1d9cdb59f4f58a1f6371d377d6d18f", [row])
+        self.assertIn("not_in_nav", (self.root / row[0]).read_text(encoding="utf8").splitlines()[331])
+        self.assertTrue(row[:2] in points or (row[0], 332) in points)
+
+    def test_mkdocs_private_config_requires_explicit_symbol(self):
+        row = ("docs/user-guide/configuration.md", 145, "google_analytics")
+        hits = self.replay("mkdocs", "80feaf03a42dacdd0740259b647014d5f0f9d839", [row], query=row[2])
+        self.assertIn(row[:2], hits)

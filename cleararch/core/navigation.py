@@ -234,6 +234,69 @@ def _declarations(graph):
             yield fact["file"], fact["line"], fact["detail"].get("name")
 
 
+def code_paths(scope):
+    return {name for name in scope if _candidate(Path(name)) == "use"}
+
+
+def option_names(line, options, deprecated):
+    """Keep only bounded identifier hints, never changed source text or values."""
+    if len(line) > 2048 or len(options) >= 64:
+        return
+    if line.lstrip().startswith(("#", "//")):
+        return
+    if "deprecat" in line.lower():
+        deprecated.update(re.findall(r"""['"\x60]([a-zA-Z]\w{2,63})['"\x60]""", line))
+        options.update(deprecated)
+    options.update(re.findall(r"(?:^|[(,])\s*([a-zA-Z]\w{2,63})\s*:\s*[^,=]{1,120}=(?!=)", line))
+    options.update(re.findall(r"\.([a-zA-Z]\w{1,32}_\w{1,32})\b(?!\s*\()", line))
+    options.update(re.findall(r"\.(is_[a-zA-Z]\w{1,32}_\w{1,32})\(\)", line))
+
+
+def option_evidence(root, facts, options, deprecated):
+    """Read example blocks only for explicit deprecation notices. Never execute their contents."""
+    if not options:
+        return
+    files_by_name = {}
+    examples = defaultdict(list)
+    predicates = {s[3:] for s in options if s.startswith("is_")}
+    for f in facts:
+        name, line, d = f["file"], f["line"], f["detail"]
+        if f["kind"] == "doc.file":
+            if not _private(Path(name)):
+                files_by_name[name] = d["hash"]
+        elif f["kind"] == "doc.unit" and d["type"] == "literal" and deprecated:
+            examples[name].append((line, d["end"]))
+        elif f["kind"] == "doc.unit" and d["type"] == "heading":
+            title = d["title"].strip("\x60")
+            if title in options and not _private(Path(name)):
+                yield name, line, title, "heading"
+            elif title in predicates and not _private(Path(name)):
+                yield name, line, "is_" + title, "predicate"
+        elif f["kind"] == "doc.mention" and d["name"] in options and not _private(Path(name)):
+            yield name, line, d["name"], "inline"
+    if not examples:
+        return
+    pattern = re.compile(r"[(,]\s*(" + "|".join(map(re.escape, sorted(deprecated))) + r")\s*=(?!=)")
+    budget, remaining = 1024 * 1024, 64
+    for name, digest in files_by_name.items():
+        if budget <= 0 or not remaining:
+            break
+        if name not in examples:
+            continue
+        remaining -= 1
+        raw = storage().source(root, Path(name), min(_FILE_LIMIT, budget))
+        budget -= len(raw)
+        if hashlib.sha256(raw).hexdigest() != digest:
+            continue
+        lines = raw.decode("utf-8-sig").splitlines()
+        for start, end in examples[name]:
+            if not lines[start - 1].lstrip().startswith(("\x60\x60\x60", "~~~")):
+                continue
+            for at in range(start, end):
+                for match in pattern.finditer(lines[at]):
+                    yield name, at + 1, match[1], "example"
+
+
 def edited_mentions(facts, edited):
     """Follow documented definitions, including those paired with an edited code value."""
     definitions = {(f["file"], f["detail"]["value_line"]) for f in facts

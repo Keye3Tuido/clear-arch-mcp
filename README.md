@@ -167,7 +167,7 @@ python -m unittest discover -s tests -t .
 
 ### Arch4Docs 的测试语料
 
-[语料测试和历史回放](tests/test_arch4docs_corpus.py) 从本地 Git 仓库读取指定版本。下表列出语料快照或历史选样起点，具体回放提交见测试文件。完整文档和附件不随 ClearArch 分发。
+[语料测试和历史回放](tests/test_arch4docs_corpus.py) 从本地 Git 仓库读取指定版本。下表列出语料快照或历史选样起点，自动化回放提交见测试文件。p-queue 和 Starlette 用于[跨仓维护评测](docs/arch4docs.md#跨仓维护评测)，分别检验事件与类型说明、请求手册与历史归档。完整文档和附件不随 ClearArch 分发。
 
 资源保全测试在 [MkDocs 694a602](https://github.com/mkdocs/mkdocs/tree/694a6028f649de6881ddc13496077856dcb3abc6)、HTTPX 和 Commander.js 的临时副本中移除链接，核对能否定位并恢复原引用。另用 [HTTPX be56b74](https://github.com/encode/httpx/commit/be56b747350008b7b0456242691919f9086c0f32) 检验修改文档锚点是否误报。
 
@@ -185,6 +185,8 @@ Commander.js 的 [选项存储方式变更](https://github.com/tj/commander.js/c
 
 | 来源 | 版本 | 该版本的上游许可 |
 | --- | --- | --- |
+| [p-queue](https://github.com/sindresorhus/p-queue/tree/7f272ab5ff2254c0dc2537b7977e88ede1cd55e8) | 7f272ab | [MIT](https://github.com/sindresorhus/p-queue/blob/7f272ab5ff2254c0dc2537b7977e88ede1cd55e8/license) |
+| [Starlette](https://github.com/encode/starlette/tree/a82d6354056b4a4e6454d95868677077b7fbb60d) | a82d635 | [BSD-3-Clause](https://github.com/encode/starlette/blob/a82d6354056b4a4e6454d95868677077b7fbb60d/LICENSE.md) |
 | [HTTPX](https://github.com/encode/httpx/tree/26d48e0634e6ee9cdc0533996db289ce4b430177) | 26d48e0 | [BSD-3-Clause](https://github.com/encode/httpx/blob/26d48e0634e6ee9cdc0533996db289ce4b430177/LICENSE.md) |
 | [MkDocs](https://github.com/mkdocs/mkdocs/tree/bb7e8b62185b11d9f59bb7f50b13c15134f62f8a) | bb7e8b6 | [BSD-2-Clause](https://github.com/mkdocs/mkdocs/blob/bb7e8b62185b11d9f59bb7f50b13c15134f62f8a/LICENSE) |
 | [阮一峰《ECMAScript 6 入门教程》](https://github.com/ruanyf/es6tutorial/tree/d27a751258f25cb4d27de70161d3bcd7fe19251e) | d27a751 | [CC BY-NC 4.0（署名、非商业性使用）](https://github.com/ruanyf/es6tutorial/blob/d27a751258f25cb4d27de70161d3bcd7fe19251e/README.md) |

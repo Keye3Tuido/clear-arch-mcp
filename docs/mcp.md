@@ -206,6 +206,8 @@ C/C++ 优先按项目根目录或 `build/` 中的 `compile_commands.json` 解析
 
 文档或附件迁移后，单独使用 `actions=["repair"]`。`moves` 指定核实过的新旧路径映射，只处理本页内能定位且原目标已缺失的链接。
 
+跨文档去重时，先核实权威和适用范围。用 `actions=["centralize"]`、`start_line` 和 `canonical` 把一处普通副本替换为指向现有权威章节的引用。详见[集中维护](doclang.md#让重复规则只在一处维护)。
+
 ## 4. 资源与提示
 
 | URI | 内容 |

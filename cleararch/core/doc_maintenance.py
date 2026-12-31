@@ -8,7 +8,7 @@ from pathlib import Path
 
 from cleararch.domain import documents, organization
 
-from . import ServiceError, configstore, doc_relations, ports, project
+from . import ServiceError, configstore, doc_relations, ports, preflight, project
 from .checks import build_graph
 from .documents import bind_link
 
@@ -100,7 +100,28 @@ def _post_image(root, name, body, facts, inventory, graph, changes, adapter):
     return combined
 
 
-def _plan(root, name, actions, start, end, destination, token, order, moves):
+def _canonical(root, graph, digests, name, target):
+    if (not target or target == name or target not in digests
+            or any(part.startswith(".") for part in Path(target).parts)):
+        raise ValueError("select another indexed non-hidden canonical document")
+    dependencies = defaultdict(list)
+    for dep in graph.deps:
+        dependencies[dep.src].append(dep.dst)
+    pending, seen = [target], set()
+    while pending:
+        node = pending.pop()
+        if node == name:
+            raise ValueError("canonical document already depends on this file; avoid a cycle")
+        if node not in seen:
+            seen.add(node)
+            pending.extend(dependencies[node])
+    data = ports.storage().source(root, Path(target), _MAX_BYTES)
+    if len(data) > _MAX_BYTES or hashlib.sha256(data).hexdigest() != digests[target]:
+        raise ValueError("canonical document is unavailable or changed")
+    return data
+
+
+def _plan(root, name, actions, start, end, destination, token, order, moves, canonical):
     cfg = configstore.load(root)
     graph, _ = build_graph(root, cfg, None)
     if any(note["file"] == doc_relations.JOURNAL.as_posix() for note in graph.notes):
@@ -114,7 +135,17 @@ def _plan(root, name, actions, start, end, destination, token, order, moves):
     raw = ports.storage().source(root, path, _MAX_BYTES)
     if len(raw) > _MAX_BYTES or hashlib.sha256(raw).hexdigest() != digests[name]:
         raise ValueError("source is unavailable, larger than 4 MiB or changed; preserve the original")
-    updated, changes = organization.propose(name, raw, facts, actions, start, end, order, moves)
+    if "centralize" in actions or canonical:
+        if actions != {"centralize"} or moves or order or end not in (None, start):
+            raise ValueError("request centralize alone with one start_line and canonical path")
+        kept = _canonical(root, graph, digests, name, canonical)
+        updated, changes = organization.centralize(name, raw, facts, start, canonical, kept)
+        if changes:
+            permission = preflight.resolved_dependency(root, cfg, name, canonical)
+            if not permission["allowed"]:
+                raise ValueError(f"{permission.get('rule') or 'dependency'}: {permission['reason']}")
+    else:
+        updated, changes = organization.propose(name, raw, facts, actions, start, end, order, moves)
     inventory = set(ports.inventory(root))
     if moves and any(target not in inventory for target in moves.values()):
         raise ValueError("a replacement target is missing from the project inventory")
@@ -130,7 +161,7 @@ def _plan(root, name, actions, start, end, destination, token, order, moves):
         resources = sorted({name, *targets})
     expected = {p: digests[p] if p in digests else storage.document_digest(root, Path(p)) for p in resources}
     after = hashlib.sha256(updated).hexdigest()
-    proof = [str(root), name, sorted(actions), start, end, order, moves, expected, after, changes,
+    proof = [str(root), name, sorted(actions), start, end, order, moves, canonical, expected, after, changes,
              str(destination or "")]
     signature = hashlib.sha256(json.dumps(proof, sort_keys=True).encode()).hexdigest()
     report = {"file": name, "before": digests[name], "after": after, "changes": changes,
@@ -155,7 +186,7 @@ def _plan(root, name, actions, start, end, destination, token, order, moves):
 
 
 def organize(project_root, path, *, actions=("deduplicate", "link"), start_line=1, end_line=None,
-             output_dir="", apply_token="", section_order=(), moves=None):
+             output_dir="", apply_token="", section_order=(), moves=None, canonical=""):
     """Preview by default. Tokens identify exact bytes, choices and destination, not user authority."""
     if (not actions or not set(actions).issubset(organization.ACTIONS) or start_line < 1
             or (end_line is not None and end_line < start_line)):
@@ -167,6 +198,7 @@ def organize(project_root, path, *, actions=("deduplicate", "link"), start_line=
             raise ValueError("use a project-relative document path, not a link")
         destination = _destination(root, output_dir)
         with project.config_lock(root), ports.file_snapshot():
-            return _plan(root, name, set(actions), start_line, end_line, destination, apply_token, section_order, moves)
+            return _plan(root, name, set(actions), start_line, end_line, destination, apply_token, section_order,
+                         moves, canonical)
     except (OSError, ValueError, RuntimeError, ports.PluginError) as exc:
         raise ServiceError(str(exc)) from exc

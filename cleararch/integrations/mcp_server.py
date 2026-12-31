@@ -344,7 +344,11 @@ def build() -> MCPServer:
     def arch_organize(
         project_root: ProjectRoot,
         path: Annotated[str, Field(description="One project-relative document path.")],
-        actions: list[Literal["deduplicate", "link", "outline", "reorder", "repair"]] = ["deduplicate", "link"],
+        actions: list[Literal["deduplicate", "link", "outline", "reorder", "repair", "centralize"]] = ["deduplicate", "link"],
+        canonical: Annotated[str, Field(description=(
+            "Only for centralize. After checking audience, version and exceptions, provide the project path "
+            "of a document retaining the exact paragraph selected by start_line. Keep intentional copies."
+        ))] = "",
         moves: Annotated[dict[str, str] | None, Field(description=(
             "With actions=['repair'] only. Map verified old project paths to new ones for missing local files. "
             "Use forward slashes. Never guess moves from similar names."
@@ -360,7 +364,7 @@ def build() -> MCPServer:
     ) -> Annotated[CallToolResult, OrganizationResult]:
         return _report(reports.organize, project_root, path, actions=actions, section_order=section_order,
                        start_line=start_line, end_line=end_line, output_dir=output_dir, apply_token=apply_token,
-                       moves=moves)
+                       moves=moves, canonical=canonical)
 
     @srv.tool(annotations=MAINTAIN, description=(
         "Compute Fan-in, Fan-out, instability I, abstractness A and distance D for components, flag "
@@ -451,7 +455,10 @@ def build() -> MCPServer:
             "Compare claims per fact and version. A code default, a specification and an example may differ "
             "deliberately. Use arch_record_decision with doc_relations for verified relationships. "
             "A dependency can violate its contract. Record uses and conflict under separate subjects, "
-            "keeping the candidate subject for the comparison. "
+            "keeping the candidate subject for the comparison. Check authority before reducing duplicates. "
+            "For a standalone verbatim copy, compare surrounding scope, warnings and inbound dependencies. "
+            "When one copy may become a reference, preview centralize with its start_line and the retained "
+            "canonical document. Preserve deliberate repetitions. "
             "Default to section evidence. Use context=field with field_hash only for independent numeric fields. "
             "Use scope only for a documented partition of mutually exclusive groups for one exact subject. "
             "Headings alone cannot establish independence. Keep unverified claims open. "

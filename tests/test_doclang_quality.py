@@ -56,9 +56,10 @@ def measure(files):
     prose = [content for name, content in files.items() if name.endswith((".txt", ".md"))]
     metrics = {"text_bytes": sum(map(len, prose))}
     if "guide.md" in files:
-        metrics.update(billing_copies=sum(content.count(BILLING.encode()) for content in prose),
-                       direct_quota_link=("[`额度`](policy.md#terms)".encode() in files["guide.md"]
-                                          and files.get("policy.md") == WIKI["policy.md"].encode()))
+        metrics["billing_copies"] = sum(content.count(BILLING.encode()) for content in prose)
+        if "faq.txt" in files:
+            metrics["direct_quota_link"] = ("[`额度`](policy.md#terms)".encode() in files["guide.md"]
+                                            and files.get("policy.md") == WIKI["policy.md"].encode())
     if "restore.md" in files:
         metrics["screen_available"] = ("![界面](media/ui.png?lang=zh#view)".encode() in files["restore.md"]
                                        and files.get("media/ui.png") == RUNBOOK["media/ui.png"])
@@ -71,6 +72,19 @@ def emit(case, **data):
 
 
 class LibraryQuality(Documents):
+    def test_central_edition(self):
+        book = {"policy.md": "# 计费规则\n\n团队账户按月计费。\n",
+                "guide.md": "# 账户设置\n\n团队账户按月计费。\n\n检查账单时请核对币种。\n"}
+        expected = {**book, "guide.md": "# 账户设置\n\n依据：[计费规则](policy.md#%E8%AE%A1%E8%B4%B9%E8%A7%84%E5%88%99)\n\n检查账单时请核对币种。\n"}
+        before, after = self.edition(book, expected, "guide.md", actions=["centralize"],
+                                     start_line=3, canonical="policy.md")
+        self.assertEqual((before["billing_copies"], after["billing_copies"]), (2, 1))
+        self.assertEqual([(d.src, d.dst) for d in self.graph()[0].deps], [("guide.md", "policy.md")])
+        self.write("policy.md", "# 计费规则\n\n团队账户按季度计费。\n")
+        view = service.context(self.root, ["policy.md"], query=":1")["architecture"]["documents"]
+        self.assertEqual(view["unit_impact"]["dependencies"], 1)
+        emit("central", before=before, after=after, affected=view["unit_impact"]["dependencies"])
+
     def edition(self, book, expected, path, **options):
         for name, value in book.items():
             self.write(name, value)

@@ -66,6 +66,14 @@ def can_depend(project_root: str | Path, src: str, targets: Iterable[str]) -> di
     return {"from": src, "results": results, "notes": notes}
 
 
+def resolved_dependency(root, cfg, src, target):
+    """Check an exact project path under an existing snapshot, without re-entering preparation."""
+    result = _judge(root, cfg, src, target, ports.Resolution(file=target), _dt.date.today())
+    if result.get("allowed") and not cfg.is_test(src):
+        result = _unclassified(cfg, src, result)
+    return result
+
+
 def _unclassified(cfg: _config.Config, src: str, res: dict) -> dict:
     """A component without a layer is not checked by layer rules, so it is not a way around them."""
     dst = res.get("resolved")

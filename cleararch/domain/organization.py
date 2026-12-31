@@ -6,7 +6,7 @@ import posixpath
 import re
 from urllib.parse import quote
 
-ACTIONS = frozenset({"deduplicate", "link", "outline", "reorder", "repair"})
+ACTIONS = frozenset({"deduplicate", "link", "outline", "reorder", "repair", "centralize"})
 _SEQUENCE = re.compile(
     r"步骤|流程|过程|顺序|操作指南|第[一二三四五六七八九十\d]+[步章节]|首先|然后|接着|最后|前提|先决|随后|"
     r"此前|之后|之前|期间|直到|警告|注意|否则|例外|除非|不要|不得|必须|先.{1,64}再|紧接|其次|下一步|"
@@ -159,6 +159,92 @@ def _check_size(changes):
         raise ValueError("preview exceeds 24 KiB; narrow the selection")
 
 
+_SCOPE = re.compile(r"仅限|仅适用|适用于|除外|不含|例外|版本|自.{1,12}起|"
+                    r"\b(?:only|except|unless|excluding|version|v\d+(?:\.\d+)*)\b", re.I)
+
+
+def _surroundings(units, lines, line):
+    """A section introduction or a local exception can change the meaning of a verbatim copy."""
+    ancestors = {}
+    for n, d in units.items():
+        if n > line:
+            break
+        if d["type"] == "heading":
+            level = d["level"]
+            ancestors = {k: v for k, v in ancestors.items() if k < level}
+            ancestors[level] = n
+    owners = {units[n]["section"] for n in ancestors.values()} | {""}
+    for n, d in units.items():
+        if d["section"] in owners and n != line:
+            if d["type"] in {"metadata", "opaque", "mixed"} or _SCOPE.search("".join(lines[n - 1:d["end"]])):
+                raise ValueError("keep copies with local scope or exceptions in place")
+    return set(ancestors.values())
+
+
+def centralize(name, raw, facts, line, target, canonical):
+    """Replace one verified copy with a dependency on an existing, unchanged section."""
+    if name.lower().endswith(".txt") or target.lower().endswith(".txt"):
+        raise ValueError("centralize requires two Markdown documents")
+    src = raw.decode("utf-8-sig").splitlines(keepends=True)
+    dst = canonical.decode("utf-8-sig").splitlines(keepends=True)
+    units = {name: {}, target: {}}
+    for f in facts:
+        if f["kind"] == "doc.unit" and f["file"] in units:
+            units[f["file"]][f["line"]] = f["detail"]
+    original = units[name].get(line)
+    if not original or original["type"] != "paragraph" or original["end"] != line:
+        raise ValueError("select the start of one standalone single-line paragraph")
+    old = src[line - 1]
+    text = old.rstrip("\r\n")
+    for f in facts:
+        if f["file"] != name or f["line"] != line:
+            continue
+        d = f["detail"]
+        if (f["kind"] == "doc.link" and d.get("role") == "uses" and d.get("target") == target
+                and d.get("status") == "resolved" and d.get("target_line")):
+            return raw, []
+        if f["kind"] in {"doc.link", "doc.anchor", "doc.mention", "doc.definition", "doc.relation"}:
+            raise ValueError("keep the original reference, definition or reviewed paragraph")
+    if (not text or not text[0].isalnum() or _MARKUP.search(text) or "prose_spans" in original
+            or line in _protected(units[name].items(), src)):
+        raise ValueError("keep marked, sequential or protected content in place")
+    matches = [n for n, d in units[target].items() if d["type"] == "paragraph" and d["end"] == n
+               and dst[n - 1].rstrip("\r\n") == text]
+    if len(matches) != 1 or matches[0] in _protected(units[target].items(), dst):
+        raise ValueError("expected exactly one identical independent paragraph in the canonical document")
+    at, = matches
+    headings_in_use = _surroundings(units[name], src, line)
+    _surroundings(units[target], dst, at)
+    for f in facts:
+        if f["kind"] not in {"doc.link", "doc.relation"}:
+            continue
+        d = f["detail"]
+        if d.get("target") != name:
+            continue
+        if (f["kind"] == "doc.relation" and d.get("target_line") == line
+                or d.get("role") in {"uses", "embed"} and d.get("target_line") in headings_in_use | {None}):
+            raise ValueError("other readers depend on this copy; keep it in place")
+    section = units[target][at]["section"]
+    headings = [(n, d) for n, d in units[target].items()
+                if d["type"] == "heading" and d["section"] == section and n < at]
+    if len(headings) != 1 or not section:
+        raise ValueError("the canonical paragraph needs a unique enclosing heading")
+    heading, detail = headings[0]
+    title = detail["title"]
+    if (not _HEADING.fullmatch(title) or len(title) > 100 or detail.get("explicit_id")
+            or sum(d.get("title") == title for d in units[target].values()) != 1):
+        raise ValueError("choose a simple unique heading for the canonical paragraph")
+    relative = posixpath.relpath(target, posixpath.dirname(name) or ".")
+    url = quote(relative, safe="/-_.").replace("~", "%7E") + "#" + quote(section, safe="-_")
+    prefix = "依据：" if re.search(r"[\u3400-\u9fff]", text) else "Uses: "
+    src[line - 1] = f"{prefix}[{title}]({url})" + old[len(text):]
+    changes = [{"action": "centralize", "line": line, "remove_lines": 1, "before": old,
+                "after": src[line - 1], "target": target, "target_line": heading, "content_line": at}]
+    _check_size(changes)
+    bom = b"\xef\xbb\xbf" if raw.startswith(b"\xef\xbb\xbf") else b""
+    return bom + "".join(src).encode(), changes
+
+
 def propose(name, raw, facts, actions, start=1, end=None, order=(), moves=None):
     """Compute nonoverlapping splices in original line coordinates, preserving encoding and line endings."""
     text = raw.decode("utf-8-sig")
@@ -260,6 +346,18 @@ def _verify_repair(before, after, changes):
 
 def verify(before, after, changes):
     """Check the parsed post-image as well as the byte splices. Reject emergent syntax changes."""
+    if changes and changes[0]["action"] == "centralize":
+        edit, = changes
+        line = edit["line"]
+        def unchanged(items):
+            return [(f["kind"], f["line"], f["detail"].get("content"), f["detail"].get("raw"))
+                    for f in items if f["line"] != line and f["kind"] in ("doc.unit", "doc.link")]
+        links = [f["detail"] for f in after if f["kind"] == "doc.link" and f["line"] == line]
+        if (len(links) != 1 or links[0].get("role") != "uses" or links[0].get("status") != "resolved"
+                or links[0].get("target") != edit["target"] or links[0].get("target_line") != edit["target_line"]
+                or unchanged(before) != unchanged(after)):
+            raise ValueError("centralization changed neighboring content or failed to resolve the exact section")
+        return
     if changes and changes[0]["action"] == "repair":
         _verify_repair(before, after, changes)
         return

@@ -848,4 +848,12 @@ class Semantics(Documents):
                 parallel, = docs["quantity_review"]["items"]
                 self.assertEqual((parallel["file"], parallel["window"]), ("terms.md", "every 24 hours"))
                 self.assertEqual(docs["totals"]["relation"], 3)
+                self.write("fees.md", "# Billing\n\nMembers pay annually.\n")
+                self.write("join.md", "# Join\n\nMembers pay annually.\n")
+                options = dict(path="join.md", actions=["centralize"], start_line=3, canonical="fees.md")
+                preview = await call("arch_organize", **options)
+                self.assertEqual(preview["changes"][0]["content_line"], 3)
+                await call("arch_organize", **options, apply_token=preview["apply_token"])
+                self.assertEqual((await call("arch_organize", **options))["status"], "unchanged")
+                self.assertIn("Uses: [Billing](fees.md#billing)", (self.root / "join.md").read_text())
         asyncio.run(exercise())

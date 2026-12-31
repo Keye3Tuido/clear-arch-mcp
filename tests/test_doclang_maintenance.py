@@ -13,6 +13,79 @@ from tests.test_doclang_semantics import decision, unit
 from tests.test_core import git
 
 
+class Centralize(Documents):
+    statement = "Members pay annually."
+
+    def plan(self, **options):
+        return reports.organize(self.root, "web/guide.md", actions=["centralize"], canonical="core/Plan A.md",
+                                start_line=3, **options)[0]
+
+    def test_stale_target_export_and_replay(self):
+        src = self.write("web/guide.md", b"\xef\xbb\xbf# Guide\r\n\r\nMembers pay annually.\r\n")
+        destination = self.write("core/Plan A.md", "# Fees\n\nMembers pay annually.\n")
+        before = src.read_bytes()
+        token = self.plan()["apply_token"]
+        destination.write_text("# Membership\n\nMembers pay annually.\n", encoding="utf-8")
+        with self.assertRaisesRegex(service.ServiceError, "stale"):
+            self.plan(apply_token=token)
+        self.assertEqual(src.read_bytes(), before)
+        expected = b"\xef\xbb\xbf# Guide\r\n\r\nUses: [Membership](../core/Plan%20A.md#membership)\r\n"
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp).resolve() / "edition"
+            preview = self.plan(output_dir=str(folder))
+            self.plan(apply_token=preview["apply_token"], output_dir=str(folder))
+            self.assertEqual((folder / "web/guide.md").read_bytes(), expected)
+            self.assertEqual((folder / "core/Plan A.md").read_bytes(), destination.read_bytes())
+            self.assertEqual(src.read_bytes(), before)
+        self.plan(apply_token=self.plan()["apply_token"])
+        self.assertEqual(src.read_bytes(), expected)
+        self.assertEqual(self.plan()["status"], "unchanged")
+
+    def test_unsafe_or_uncertain_targets_preserve_source(self):
+        src = self.write("web/guide.md", "# Guide\n\nMembers pay annually.\n")
+        for target in ["# Fees\n\nMembers pay monthly.", "Members pay annually.",
+                       "# Fees\n\nMembers pay annually.\n\nMembers pay annually.",
+                       "# Fees\n\nMembers pay annually.\n\n## Fees\n\nOther.",
+                       "# Fees\n\nMembers pay annually.\n\nWarning: never delete.",
+                       "# Fees\n\nMembers pay annually.\n\nExcept guests.",
+                       "# Fees\n\nMembers pay annually.\n\nUses: [guide](../web/guide.md)"]:
+            with self.subTest(target=target), self.assertRaises(service.ServiceError):
+                self.write("core/Plan A.md", target)
+                self.plan()
+        self.assertEqual(src.read_bytes(), b"# Guide\n\nMembers pay annually.\n")
+
+    def test_inbound_dependency_local_exceptions_and_architecture_boundary(self):
+        self.write("web/guide.md", "# Guide\n\nMembers pay annually.\n")
+        self.write("core/Plan A.md", "# Fees\n\nMembers pay annually.\n")
+        self.write("web/help.md", "Uses: [guide](guide.md#guide)\n")
+        with self.assertRaisesRegex(service.ServiceError, "other readers"):
+            self.plan()
+        self.write("web/help.md", "# Help\n")
+        self.write("web/guide.md", "# Guide v2\n\nMembers pay annually.\n")
+        with self.assertRaisesRegex(service.ServiceError, "local scope"):
+            self.plan()
+        self.write("web/guide.md", "# Guide\n\nMembers pay annually.\n")
+        self.write("core/public.md", "# Public\n")
+        service.layout(self.root, updates=[{"component": "core", "public": ["core/public.md"]}], confirm=True)
+        with self.assertRaisesRegex(service.ServiceError, "DEP-08"):
+            self.plan()
+
+    def test_keep_steps_anchors_definitions_and_existing_reviews(self):
+        for line in ["1. Save files.", "Warning: do not proceed.", "limit: 3", "See [fees](fees.md).",
+                     "First back up the account.", "`code`", "Members pay annually.\nwith an exception."]:
+            with self.subTest(line=line), self.assertRaises(service.ServiceError):
+                self.write("core/Plan A.md", "# Fees\n\n" + line)
+                self.write("web/guide.md", "# Guide\n\n" + line)
+                self.plan()
+        self.write("core/Plan A.md", "# Fees\n\n" + self.statement)
+        self.write("web/guide.md", "# Guide\n\n" + self.statement)
+        view = service.context(self.root)["architecture"]["documents"]
+        service.record_decisions(self.root, [decision(unit(view, "web/guide.md", 3),
+                                                      unit(view, "core/Plan A.md", 3), "independent")])
+        with self.assertRaises(service.ServiceError):
+            self.plan()
+
+
 class Maintenance(Documents):
     def test_lazy_continuations_are_not_independent_repetitions(self):
         for lead in ("> 草案称：", "- 本地套餐", "1. 本地套餐", "> - 本地套餐"):

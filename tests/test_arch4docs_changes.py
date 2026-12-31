@@ -1761,6 +1761,45 @@ class DeclarationSearch(Knowledge):
 
 
 class GroupedSearch(Knowledge):
+    def test_exact_api_reading_context_preserves_links_offsets_and_scope(self):
+        body = ("# Query\n\nUse `.fetch()` to retry.\n\n示例：[文件](client.js)、[说明](guide.md)\n\n"
+                "~~~js\nclient.fetch(123);\n~~~\n\n```console\nretrying\n```\n")
+        self.write("client.js", "function fetch(id) {}\n")
+        self.write("guide.md", body)
+        self.write("CHANGELOG.md", body)
+        self.write("old.md", body.replace("# Query", "# History"))
+        self.write("secrets.md", body)
+        self.write("other.md", body.replace("client.fetch(123)", "client.fetchMore(123)"))
+        terms = [["`.fetch()`"], ["retry"]]
+        data, summary = reports.context(self.root, ["client.js"], doc_terms=terms)
+        docs = data["architecture"]["documents"]
+        rows = {r["file"]: r for r in docs["occurrences"]}
+        self.assertEqual(set(rows), {"guide.md", "CHANGELOG.md", "old.md", "other.md"})
+        self.assertEqual([(name, row["example_context"]) for name, row in rows.items() if "example_context" in row],
+                         [("guide.md", {"caption_line": 5, "line": 7, "example_end": 9, "transcript_line": 11, "end": 13})])
+        self.assertIn("guide.md:5-9 adjacent example", summary)
+        self.assertIn("output at 11-13", summary)
+        self.assertEqual({(r["line"], r["end"]) for r in docs["units"]}, {(3, 3)})
+        self.assertNotIn("123", str(rows["guide.md"]["example_context"]))
+        self.assertEqual((self.root / "guide.md").read_bytes(), body.encode())
+        self.assertFalse(self.find(terms=[["retrying"]])["occurrences"])
+
+    def test_example_context_stops_at_other_prose_and_nonterminal_fences(self):
+        claim = "See `Router`.\n\n"
+        fence = "```js\nnew Router();\n```\n"
+        terms = [["`Router`"]]
+        for index, sep in enumerate(["## Elsewhere", "Nothing to do with this.", "Note: [link](a.md) is optional.",
+                                     "<!-- omitted -->", "- another topic", "\n\n", "```js\nnew Routers();\n```"]):
+            self.write(f"unrelated{index}.md", claim + sep + "\n\n" + fence)
+        self.write("unclosed.md", claim + fence[:-4])
+        self.write("long.md", claim + fence.replace("new", "x\n" * 48 + "new"))
+        self.write("two.md", claim + fence + "\n" + fence)
+        rows = self.find(terms=terms)["occurrences"]
+        self.assertEqual(len(rows), 10)
+        self.assertEqual([(r["file"], r["example_context"]) for r in rows if "example_context" in r],
+                         [("two.md", {"line": 3, "end": 5})])
+        self.assertFalse(any("example_context" in r for r in self.find(terms=[["See"]])["occurrences"]))
+
     def test_source_task_finds_exact_method_forms_with_document_scope_controls(self):
         self.write("lib/command.js", "export function fetch() {}\n")
         self.write("lib/config.js", "export const token = 1;\n")

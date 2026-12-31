@@ -225,6 +225,14 @@ def _architecture(data: dict) -> list[str]:
                     lines.append(f"{row['file']}:{row['line']} {row['literal']} {row['measure']} ({row['window']})")
             for row in docs.get("occurrences", [])[:6]:
                 lines.append(f"{row['file']}:{row['match_line']} text match in unit {row['line']} {row['hash']}")
+            for row in docs.get("occurrences", []):
+                if context := row.get("example_context"):
+                    first = context.get("caption_line", context["line"])
+                    last = context.get("example_end", context["end"])
+                    note = f"{row['file']}:{first}-{last} adjacent example for line {row['line']}."
+                    if transcript := context.get("transcript_line"):
+                        note += f" Check output at {transcript}-{context['end']} if affected."
+                    lines.append(note)
             for row in [*docs.get("relations", []), *docs.get("candidates", [])][:6]:
                 lines.append(f"{row['file']}:{row['line']} {row['status']} {row['role']} "
                              f"{row['target']}:{row['target_line']} ({row['subject']})")

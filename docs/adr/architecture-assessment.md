@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 4 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 1 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -93,9 +93,9 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-01** [evidence matches] (2026-12-31, agent): 限定源码路径的文档检索范围 Reason: 只有全部选中图内公开生产源码时，分组检索才跨文件。目录、文档、私密路径和未知路径维持限制，命中不建立依赖。
+- **CLS-01** [evidence matches] (2026-12-31, agent): 分开表达精确命中和示例上下文 Reason: 只为行内名称命中补充坐标。保留正文命中范围、分页和哈希，示例与输出分开阅读，不形成依赖。
+- **CMP-01** [evidence matches] (2026-12-31, agent): 隔离示例阅读范围判定 Reason: example_context 只处理已校验的行和语法单元。链接说明、代码围栏和终端片段按同一章节与邻接条件判断，没有新增文件扫描或缓存。
 - **CMP-06** [evidence matches] (2026-12-31, agent): 保留打包副本和局部操作标签 Reason: 规则文档和包内资源比对一致，MCP 多处重复的输入标签属于各自操作。新增范围说明与协议和用户手册一致。
-- **CMP-01** [evidence matches] (2026-12-31, agent): 沿用同一历史文件判定 Reason: 任务词检索和维护候选通过 doc_plan.is_archive 区分历史记录。过滤和分页放在读取层，避免重复索引。
 - **DEP-07** [evidence matches] (2026-12-31, agent): 保持检索边界的输入为路径与命中坐标 Reason: 复用图内生产源码集合验证范围，领域层按命中位置顺序取回单元。未新增跨层实体参数。
 - **CLS-03** [evidence matches] (2026-12-31, agent): 维持语言无关的候选协议 Reason: 既有 checks 和 extract 是插件约定。模块切换通过已有 match 字段提供依据，不向内层接口添加 JavaScript 解析器。
 - **CLS-04** [evidence matches] (2026-12-31, agent): 限制单份快照的句子摘要 Reason: 沿用按 Git 对象和工作树摘要校验的单份不可变结果，每次最多保留 16 条摘要及名称，手册位置重新计算。

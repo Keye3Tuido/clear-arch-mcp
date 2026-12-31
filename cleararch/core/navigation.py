@@ -8,7 +8,7 @@ from pathlib import Path
 
 from cleararch.domain import doc_plan
 
-from . import additions, behavior, config_growth, withdrawn
+from . import additions, behavior, config_growth, example_context, withdrawn
 from .ports import files, storage
 
 _SOURCE_SUFFIXES = frozenset("""
@@ -828,7 +828,10 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
             continue
         scanned += 1
         lines = raw.decode("utf-8-sig").splitlines()
-        for line, u in units[name]:
+        history = False
+        for index, (line, u) in enumerate(units[name]):
+            if u["type"] == "heading":
+                history = u.get("section_role") == "history"
             if u["type"] in {"metadata", "comment", "literal", "opaque", "mixed", "destination"}:
                 continue
             if (name, line) in reviewed:
@@ -869,6 +872,11 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
                                 "match_line": hit + 1, "type": u["type"]})
                 if groups or code:
                     matches[-1]["matches"] = evidence
+                if groups and inline and not history and not doc_plan.is_archive(name):
+                    names_here = [group[m["term_index"]] for group, m in zip(groups, evidence)
+                                  if m.get("kind") == "inline_code"]
+                    if context := example_context.following(lines, units[name], index, names_here):
+                        matches[-1]["example_context"] = context
     search = {"scanned": scanned, "skipped": skipped, "limited": bool(skipped or skipped_units or more), "more": more}
     if skipped_units:
         search["skipped_units"] = skipped_units

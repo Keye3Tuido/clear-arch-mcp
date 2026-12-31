@@ -581,9 +581,35 @@ class CommanderHistory(Documents):
          [["error","errors"],["unknown","help"]]),
     )
 
+    # Next four eligible changes, reserved for checking adjacent examples.
+    example_transfer = (
+        ("8571a7590b3a802523a719da82a49a88da687812",
+         [["option","options"],["environment","variable"]],
+         [["`Option`","`.addOption()`"]]),
+        ("4663597b76555a4fa6036c23f899fcda2422c9a3",
+         [["argument","arguments"],["action","handler"]],
+         [["`.action()`","`.argument()`","`.parse()`"]]),
+        ("082717f3f1a4117262a44044b108f79d395282f0",
+         [["help"],["error","errors"]],
+         [["`.help()`","`.outputHelp()`","`.exitOverride()`"]]),
+        ("708527ed128f80d2c3b1a7c5b761a6df566b8e90",
+         [["choice","choices"],["argument","arguments"]],
+         [["`Argument`","`.argument()`","`.addArgument()`","`.choices()`"]]),
+    )
+
     def test_task_words_and_existing_interfaces(self):
-        totals = [0, 0, 0, 0]
-        for rev, task, api in self.tasks:
+        primary = self.measure_tasks(self.tasks)
+        self.assertEqual(primary[2:4], [11, 9])
+        self.assertGreaterEqual(primary[0], 2)
+        self.assertGreaterEqual(primary[1], 4)
+        self.assertGreaterEqual(primary[4], 9)
+        transfer = self.measure_tasks(self.example_transfer)
+        self.assertEqual(transfer[2:4], [10, 5])
+        self.assertGreaterEqual(transfer[4], 3)
+
+    def measure_tasks(self, samples):
+        totals = [0] * 9
+        for rev, task, api in samples:
             with self.subTest(revision=rev):
                 case = CommanderHistory()
                 case.setUp()
@@ -606,16 +632,60 @@ class CommanderHistory(Documents):
                     return sum(any(row["line"] < n + size and row["end"] >= n for row in rows)
                                for n, size in spans if size)
 
-                counts = [hits(pages[0]), hits(pages[0] + pages[1]),
-                          sum(k > 0 for _, k in spans), sum(k == 0 for _, k in spans)]
-                print(rev[:7], "task, combined, old hunks, insertions", counts)
+                matched = pages[0] + pages[1]
+                contexts = [row["example_context"] for row in matched if "example_context" in row]
+                adjacent = [{"line": e.get("caption_line", e["line"]), "end": e["end"]} for e in contexts]
+                examples = [{"line": row["line"], "end": e.get("example_end", e["end"])}
+                            for row, e in zip(adjacent, contexts)]
+
+                def covered(rows):
+                    return {i for row in rows for i in range(row["line"], row["end"] + 1)}
+
+                extra = covered(adjacent) - covered(matched)
+                edited = {i for n, size in spans for i in range(n, n + size)}
+                counts = [hits(pages[0]), hits(matched), sum(k > 0 for _, k in spans),
+                          sum(k == 0 for _, k in spans), hits(matched + adjacent), len(extra), len(extra & edited)]
+                counts.extend([hits(matched + examples), len(covered(examples) - covered(matched))])
+                print(rev[:7], "task, combined, old hunks, insertions, with context, extra lines, changed, "
+                      "without transcript, extra lines without transcript", counts)
                 totals = [a + b for a, b in zip(totals, counts)]
                 if rev.startswith("6e00f44"):
                     row, = pages[1]
                     case.review_value_source(rev, row, before)
-        self.assertEqual(totals[2:], [11, 9])
-        self.assertGreaterEqual(totals[0], 2)
-        self.assertGreaterEqual(totals[1], 4)
+                if rev.startswith("1d27078"):
+                    row, = pages[1]
+                    case.review_example_links(rev, row["example_context"], before)
+        print("panel totals", totals)
+        return totals
+
+    def review_example_links(self, revision, context, before):
+        # The agent selects source paths explicitly after reading the caption.
+        # Never execute examples or modify project ignore rules.
+        path = "examples/options-extra.js"
+        new_path = "examples/options-conflicts.js"
+
+        def read(rev, name):
+            return self.git("show", rev + ":" + name)
+
+        self.restore(revision)
+        source = self.write(path, read(revision, path))
+        example = self.write(new_path, read(revision, new_path))
+        lines = before.splitlines(keepends=True)
+        caption = context["caption_line"] - 1
+        self.assertIn(path.encode(), lines[caption])
+        lines[caption] = lines[caption].rstrip(b"\n") + f", [{example.name}](./{new_path})\n".encode()
+        old = read(revision + "^", path).splitlines(keepends=True)
+        new = source.read_bytes().splitlines(keepends=True)
+        # Match by the old example, never by the upstream manual's new contents.
+        index, = [i for i in range(context["line"], context["example_end"] - 1)
+                  if b".conflicts(" in lines[i] and lines[i] in old]
+        replacement, = [line for line in new if b".conflicts(" in line and b".addOption(" in line]
+        lines[index] = replacement
+        manual = self.write("Readme.md", b"".join(lines))
+        self.assertEqual(manual.read_bytes(), read(revision, "Readme.md"))
+        links = {f["detail"]["target"] for f in self.graph()[0].facts if f["file"] == "Readme.md"
+                 and f["line"] == caption + 1 and f["kind"] == "doc.link" and f["detail"]["status"] == "resolved"}
+        self.assertTrue({path, new_path} <= links)
 
     def review_value_source(self, revision, row, before):
         self.restore(revision)

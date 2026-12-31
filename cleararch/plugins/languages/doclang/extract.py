@@ -64,8 +64,8 @@ def _scopes(lines, parts, refs):
         if refs and "[" in body and kind not in _INERT and kind != "destination":
             # A reference label can be defined after its use, even in a sibling section.
             # Include only the actual destinations consumed by this section.
-            parsed[start] = list(markup.links(_prose(body, kind, detail), refs))
-            for pos, link in parsed[start]:
+            parsed[start] = markup.inline_facts(body, _prose(body, kind, detail), refs)
+            for pos, link in parsed[start][1]:
                 if link["syntax"] == "reference" and link["role"] != "unresolved":
                     digest.update(f"ref:{pos}\0{link['raw']}\0".encode())
     shapes = {n: hashlib.sha256(repr((titles[n], list(group.values()))).encode()).hexdigest()[:24]
@@ -118,10 +118,14 @@ def _facts(path, digest, content):
             shared = (contexts[-1], stack[:-1], stack[-1][:2]) if stack else ()
             field = repr(("field-v1", shared, shapes[section], fingerprint))
             unit["field_hash"] = hashlib.sha256(field.encode()).hexdigest()[:24]
+        if kind not in _INERT and kind != "destination":
+            prose = _prose(body, kind, detail)
+            visible, links, spans = (parsed[start] if start in parsed else markup.inline_facts(body, prose, refs))
+            if spans is None or spans:
+                unit["prose_spans"] = spans
         yield {"file": path, "line": start + 1, "kind": "doc.unit", "detail": unit}
         if kind in _INERT:
             continue
-        body = _prose(body, kind, detail)
         if kind == "table" and detail:
             yield {"file": path, "line": start + 1, "kind": "doc.definition", "detail": detail}
         if kind == "destination":
@@ -129,7 +133,7 @@ def _facts(path, digest, content):
                    "detail": {"syntax": "reference", "role": "destination", "raw": detail[1],
                               "column": detail[2] + 1}}
             continue
-        visible = markup.inline_text(body)
+        body = prose
         if "<" in visible:
             previous, line = 0, start + 1
             for offset, name in markup.anchors(visible, refs):
@@ -141,7 +145,6 @@ def _facts(path, digest, content):
                 for fact, data in markup.concepts(text):
                     yield {"file": path, "line": line, "kind": "doc." + fact, "detail": data}
         previous, line, line_start = 0, start + 1, 0
-        links = parsed[start] if start in parsed else markup.links(body, refs, visible=visible)
         for offset, ref in links:
             if offset < previous:
                 previous, line, line_start = 0, start + 1, 0

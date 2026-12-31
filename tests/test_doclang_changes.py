@@ -515,6 +515,60 @@ class GroupedSearch(Knowledge):
         self.assertEqual(row["file"], "one.md")
         self.assertEqual([item["line"] for item in row["matches"]], [1, 2])
 
+    def test_group_only_uses_rendered_captions_never_addresses_examples_or_titles(self):
+        cases = {
+            "literal": "download",
+            "linked": "[download](api/guide.md)",
+            "alias": "[[manual|download]]",
+            "wiki": "[[download]]",
+            "caption": "[see [download] notes](manual.md)",
+            "code": "``x` download``",
+            "sample": "[`download`](manual.md)",
+            "url": "[https://host/download](manual.md)",
+            "ftp": "ftp://host/download",
+            "wiki_url": "[[manual|https://host/download]]",
+            "image": "![download](manual.png)",
+            "nested_image": "[![download](manual.png)](example.md)",
+            "address": "[read](attachments/charts(download).pdf)",
+            "title": '[read](file.md "download (v2)")',
+            "destination": "[see [notes] please](download.md)",
+            "renamed": "[[download|read]]",
+            "transclusion": "![[download|read]]",
+            "annotation": "<a title='download >' href='x'>read</a>",
+        }
+        for name, phrase in cases.items():
+            self.write(name + ".md", f"The account may {phrase}.\n")
+        result = self.find(terms=[["account"], ["download"]])
+        self.assertEqual([o["file"] for o in result["occurrences"]],
+                         ["alias.md", "caption.md", "linked.md", "literal.md", "wiki.md"])
+        self.assertFalse(any("prose_spans" in unit for unit in result["units"]))
+        self.assertEqual(self.view("address.md", query="download")["occurrences"][0]["line"], 1)
+
+    def test_multiline_reference_captions_preserve_lines_and_text_boundaries(self):
+        self.write("terms.md", "A free [account][basic] may [download](assets/manual(2).md\n"
+                               ' "premium (tier)")\nreports.\n\n[basic]: docs/basic.md\n')
+        self.write("code.md", "A free `blocked` account may download reports.\n")
+        v = self.find(terms=[["free account"], ["download"], ["reports"]])
+        row, = v["occurrences"]
+        self.assertEqual(row["file"], "terms.md")
+        self.assertEqual([item["line"] for item in row["matches"]], [1, 1, 3])
+        self.assertFalse(self.find(terms=[["account"], ["premium", "manual", "basic"]])["occurrences"])
+
+    def test_complex_unit_is_reported_as_skipped_without_hiding_other_units(self):
+        self.write("dense.md", "account download " + "`value` " * 1025 + "\n\naccount download\n")
+        v = self.find(terms=[["account"], ["download"]])
+        self.assertEqual([o["line"] for o in v["occurrences"]], [3])
+        self.assertTrue(v["search"]["limited"])
+        self.assertEqual((v["search"]["skipped_units"], v["search"]["skipped"]), (1, 0))
+        self.assertEqual(len(self.view("dense.md", query="download")["occurrences"]), 2)
+
+    def test_derived_term_lookup_ignores_links_and_code_but_keeps_unmarked_uses(self):
+        self.write("definition.md", "download: 5\n")
+        self.write("body.md", "``x` download``\n\n[download](docs/read(2).md)\n\n"
+                              "[manual](docs/download(2).md)\n\nOrdinary download usage.\n")
+        v = self.view("definition.md", query=":1")
+        self.assertEqual([(o["file"], o["line"]) for o in v["occurrences"]], [("body.md", 7)])
+
     def test_group_pages_only_include_matching_units_and_preserve_original_hashes(self):
         for i in range(27):
             self.write(f"guides/{i:02}.md", f"# 规则 {i}\n\n免费用户每天导出上限为 {i} 次。\n\n无关说明。\n")

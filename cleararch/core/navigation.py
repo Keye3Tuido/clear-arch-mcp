@@ -132,9 +132,6 @@ def locate(root: Path, query: str) -> list[str]:
     return result
 
 
-_PROSE_MARKUP = re.compile(r"`+[^`]*`+|<[^<>\n]+>|!?\[[^\[\]\n]*\](?:\([^\n()]*\)|\[[^\[\]\n]*\])?|\b\w+://\S+")
-
-
 def _literal(term, *, wrapped=False):
     # Latin identifiers have word boundaries. Han text need not have spaces.
     start = r"(?<![a-z0-9_])" if term[0].isascii() and term[0].isalnum() else ""
@@ -157,17 +154,32 @@ def phrase_groups(groups):
     return tuple(tuple(_literal(t.strip(), wrapped=True) for t in group) for group in groups)
 
 
-def _readable(match):
-    """Keep readable link labels. Mask addresses and examples without losing line numbers."""
-    token = match[0]
-    if token.startswith("["):
-        return token[1:token.index("]")]
-    return " " + "\n" * token.count("\n")
+_ADDRESS = re.compile(r"""\b(?:[a-z][a-z0-9+.-]*://|mailto:)[^\s<>\[\]`"'，。；！？\ufffc]+""", re.I)
 
 
-def _group_hits(lines, start, end, groups):
+def _prose(text, spans, *, captions):
+    """Apply parser offsets without letting a phrase bridge a literal or change line numbers."""
+    cuts = []
+    for span in spans:
+        start, end = span[:2]
+        if captions and len(span) == 4:
+            cuts.extend(((start, span[2], ""), (span[3], end, "")))
+        else:
+            cuts.append((start, end, "\ufffc"))
+    chunks, pos = [], 0
+    for left, right, separator in sorted(cuts):
+        if right <= pos:
+            continue
+        chunks.extend((text[pos:left], separator, "\n" * text.count("\n", max(left, pos), right)))
+        pos = right
+    if chunks:
+        text = "".join(chunks) + text[pos:]
+    # A caption can itself be an address, including an unfamiliar URI scheme.
+    return _ADDRESS.sub("\ufffc", text) if ":" in text else text
+
+
+def _group_hits(text, start, groups):
     """Find one witness per group inside this unit, including across hard line wraps."""
-    text = _PROSE_MARKUP.sub(_readable, "\n".join(lines[start - 1:end]))
     hits = []
     for group in groups:
         for k, term in enumerate(group):
@@ -209,6 +221,7 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
         elif f["kind"] == "doc.unit":
             units[name].append((f["line"], f["detail"]))
     matches, consumed, skipped, scanned, seen = [], 0, 0, 0, 0
+    skipped_units = 0
     more = False
     for name, digest in files_by_name.items():
         p = Path(name)
@@ -226,15 +239,21 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
         for line, u in units[name]:
             if u["type"] in {"metadata", "comment", "literal", "opaque", "mixed", "destination"}:
                 continue
+            if groups or lookup:
+                spans = u.get("prose_spans", ())
+                if spans is None:
+                    skipped_units += 1
+                    continue
+                text = _prose("\n".join(lines[line - 1:u["end"]]), spans, captions=bool(groups))
             if groups:
-                evidence = _group_hits(lines, line, u["end"], groups)
+                evidence = _group_hits(text, line, groups)
                 if not evidence:
                     continue
                 hit = min(row["line"] for row in evidence) - 1
             elif lookup:
                 _, pattern, definitions = lookup
-                hit = next((i for i in range(line - 1, u["end"]) if (name, i + 1) not in definitions
-                            and pattern.search(_PROSE_MARKUP.sub(" ", lines[i]))), None)
+                hit = next((i for i, value in enumerate(text.split("\n"), line - 1)
+                            if (name, i + 1) not in definitions and pattern.search(value)), None)
             else:
                 hit = next((i for i in range(line - 1, u["end"])
                             if any(t in lines[i].casefold() for t in terms)), None)
@@ -249,7 +268,9 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
                                 "match_line": hit + 1, "type": u["type"]})
                 if groups:
                     matches[-1]["matches"] = evidence
-    search = {"scanned": scanned, "skipped": skipped, "limited": bool(skipped or more), "more": more}
+    search = {"scanned": scanned, "skipped": skipped, "limited": bool(skipped or skipped_units or more), "more": more}
+    if skipped_units:
+        search["skipped_units"] = skipped_units
     if lookup:
         search.update(term=lookup[0], definitions=len(lookup[2]), kind="possible_usage")
     elif groups:

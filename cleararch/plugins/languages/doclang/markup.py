@@ -142,7 +142,7 @@ def anchors(text, refs):
                 break
 
 
-def inline_text(s):
+def inline_text(s, *, literals=None):
     """Mask complete code spans, keeping newlines and source positions for diagnostics and repairs."""
     if "`" not in s:
         return s
@@ -162,6 +162,8 @@ def inline_text(s):
             continue
         if escaped(s, a):
             continue
+        if literals is not None:
+            literals.append((a, ends[a]))
         parts.extend((s[pos:a], re.sub(r"[^\n]+", lambda v: "\ufffc" * len(v[0]), s[a:ends[a]])))
         pos = ends[a]
     return "".join(parts) + s[pos:]
@@ -286,7 +288,33 @@ def _inline(s, labels, start, refs):
     return None
 
 
-def links(s, refs, *, nested=False, visible=None):
+def inline_facts(raw, body, refs):
+    """Keep just the source offsets needed to search prose without parsing Markdown again.
+
+    Two offsets mask a literal. Four offsets mark the outer link and the
+    caption within it. Captions participate in phrase searches only.
+    """
+    spans = []
+    visible = inline_text(body, literals=spans)
+    found = list(links(body, refs, spans, visible=visible))
+    if len(raw) != len(body):
+        return visible, found, None
+    if body != raw:
+        # Quote prefixes and HTML comments already have position-preserving masks.
+        start = None
+        for i, (before, after) in enumerate(zip(raw, body)):
+            if before != after:
+                if start is None:
+                    start = i
+            elif start is not None:
+                spans.append((start, i))
+                start = None
+        if start is not None:
+            spans.append((start, len(body)))
+    return visible, found, spans if len(spans) <= 1024 else None
+
+
+def links(s, refs, spans, *, nested=False, visible=None):
     """Yield (offset, detail). Literal code and escaped punctuation cannot create edges."""
     if visible is None:
         visible = inline_text(s)
@@ -308,6 +336,7 @@ def links(s, refs, *, nested=False, visible=None):
             tag = _TAG.match(s, start)
             if tag:
                 i = tag.end()
+                spans.append((start, i, i, i))
                 if not _MEDIA.match(tag[0]):
                     continue
                 for attr in _ATTR.finditer(tag[0]):
@@ -326,6 +355,7 @@ def links(s, refs, *, nested=False, visible=None):
             continue
         if (url := _URL.match(s, start)):
             i = url.end()
+            spans.append((start, i))
             raw = url[0].rstrip(",.;:!?")
             excess = raw.count(")") - raw.count("(")
             if excess > 0:
@@ -334,6 +364,8 @@ def links(s, refs, *, nested=False, visible=None):
             continue
         if (wiki := _WIKI.match(s, start)):
             i = wiki.end()
+            caption = 3 if wiki[3] is not None else 2
+            spans.append((start, i) if wiki[1] else (start, i, *wiki.span(caption)))
             if role == "uses":
                 last_dependency = i
             yield wiki.start(2) + len(wiki[2]) - len(wiki[2].lstrip()), {
@@ -342,9 +374,16 @@ def links(s, refs, *, nested=False, visible=None):
         link = _inline(s, labels, i - 1, refs)
         if link:
             i, target, caption, syntax, position = link
+            if token == "![":
+                spans.append((start, i))
+            else:
+                left, right = start + 1, labels[start]
+                spans.append((start, i, left, right))
             if not nested and token == "[" and ("![" in caption or "<" in caption):
-                for pos, child in links(caption, refs, nested=True):
+                children = []
+                for pos, child in links(caption, refs, children, nested=True):
                     yield start + len(token) + pos, child
+                spans.extend(tuple(start + 1 + n for n in span) for span in children)
             if target is None:
                 yield start, {"raw": caption, "role": "unresolved", "syntax": syntax}
             else:

@@ -46,6 +46,8 @@ def _brief(data):
     # Keep an unabridged destination in the source. A preview cannot be used as replacement text.
     row = {}
     for k, v in data.items():
+        if k == "prose_spans":
+            continue
         if isinstance(v, str) and len(v) > 256:
             row[k] = v[:255] + "…"
             row["truncated"] = True

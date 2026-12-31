@@ -21,8 +21,8 @@ Full project. 52 rules assessed: info 20, n/a 3, pass 18, review 6, warn 5.
 | DEP-09 | auto | pass | adapters do not depend on frameworks implementations |
 | DEP-10 | auto | pass | no framework base classes or annotations inside |
 | DEP-11 | semantic | review | 0 type or platform switches found in inner layers |
-| CMP-01 | semantic | review | 18 files with many types or methods in scope |
-| CMP-02 | measure | warn | 75 of 95 frequently co-changing file pairs cross component boundaries (2 direct, 11 indirect, 62 ... |
+| CMP-01 | semantic | review | 19 files with many types or methods in scope |
+| CMP-02 | measure | warn | 71 of 92 frequently co-changing file pairs cross component boundaries (2 direct, 11 indirect, 58 ... |
 | CMP-03 | measure | info | no interface has 8 or more methods |
 | CMP-04 | measure | info | release metadata: CHANGELOG.md, pyproject.toml |
 | CMP-05 | measure | info | 13 components; changes often span components: consider grouping by change (CCP) |
@@ -67,7 +67,7 @@ Full project. 52 rules assessed: info 20, n/a 3, pass 18, review 6, warn 5.
 
 - **DEP-03** `{"inner_abstractions":24,"inner_abstractions_implemented_outside":0,"outward_dependencies":0}`
 - **DEP-06** `{"cross_component_dependencies_from_inner_layers":24,"on_concrete_only":0}`
-- **CMP-02** `{"co_changing_pairs":95,"cross_pairs_with_direct_dependency":2,"cross_pairs_with_indirect_dependency":11,"cross_pairs_without_path":62,"pairs_across_components":75,"pairs_within_components":20,"window_days":90}`
+- **CMP-02** `{"co_changing_pairs":92,"cross_pairs_with_direct_dependency":2,"cross_pairs_with_indirect_dependency":11,"cross_pairs_without_path":58,"pairs_across_components":71,"pairs_within_components":21,"window_days":90}`
 - **CMP-03** `{"interfaces":26,"max_methods":6,"wide_interfaces":0}`
 - **CMP-04** `{"change_log":true,"found":["CHANGELOG.md","pyproject.toml"],"version_file":true}`
 - **CMP-05** See full assessment for detailed metrics.
@@ -93,10 +93,10 @@ Full project. 52 rules assessed: info 20, n/a 3, pass 18, review 6, warn 5.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2026-12-31, agent): 五处 checks 和 extract 均指语言插件协议操作，保留跨实现的通用名。 Reason: 核查 README 中的规则说明和 docs/plugins.md 的请求约定、规则与开发步骤。不同实现可共享协议名称，文档未要求调用特定语言的...
-- **CLS-01** [historical] (2026-12-31, agent): 语法由独立适配器处理，主机负责跨语言绑定和统一评估。 Reason: autoconfig、project 和 ports 负责发现与文件快照。extraction、navigation、preflight、observations 和 service 需看到各插件合并结果。checks、baseline、standa...
-- **CMP-01** [evidence matches] (2026-12-31, agent): 按维护者职责保留配置、图、端口、领域模型、规则评估和宿主接口的分工。 Reason: 配置与图服务架构维护者，端口隔离存储和插件实现，MCP 输入模型与更新由宿主维护者负责。列出的测试按规则、...
-- **DEP-07** [evidence matches] (2026-12-31, agent): 文档检查与代码检查都在内层传递 Violation，交付端接收检查结果字典。 Reason: 核对 baseline、checks、documents、extraction、ports、risk_review 与领域记录的调用方向。checks.finding 在用例出口选取字段，MCP 的同...
+- **CLS-03** [evidence matches] (2026-12-31, agent): 保留插件契约名 checks 和 extract，按协议理解。 Reason: README 第 127 行及 docs/plugins 第 98、128、198、200 行说明插件作者如何实现提取及检查命令。多个语言实现同一协议，仅凭这些名称不能把说明绑定到...
+- **CLS-01** [historical] (2026-12-31, agent): 在 knowledge.describe 内按调用场景收集文档单元。 Reason: 同一个知识图同时为普通检查和按行查找提供结果。只有聚合时才知道调用方是否需要所有单元的位置。插件在单文件提取时不知道查询条件。修改现...
+- **CMP-01** [evidence matches] (2026-12-31, agent): 按配置、依赖事实、插件契约、架构评估、协议和安装维护分别组织。 Reason: core/config 供配置维护者使用，domain/config 限定规则作者可读的策略。graph 和 model 表达组图与评估所需的事实，ports 面向宿主...
+- **DEP-07** [evidence matches] (2026-12-31, agent): 检查结果仍在用例层转成普通数据供外层读取。 Reason: baseline 的 split、prune、relevant 和 checks 的 build_graph、inspect_layout、scoped 只在内部传递 Violation。ports.checks 与 extraction 的 recheck、build 及 documents.link 是...
 - **CMP-06** [evidence matches] (2026-12-31, agent): 保留规则与来源的打包副本及独立示例中的局部提示。 Reason: 核实规则 8 处、来源 7 处相同正文，docs 与 cleararch/data 对应文件各自逐字节一致，由回归检查同步。docs/mcp.md 的三个输入标签属于三个独立...
 - **TST-02** [historical] (2026-12-31, agent): 用例直接驱动，协议进程与文件写入隔离测试。 Reason: 使用临时目录验证链接、顺序、原子替换失败、导出和语义变更。
 - **BND-02** [historical] (2026-12-31, agent): 查询结果来自同一份项目图，文本适配器只格式化。 Reason: 核实 reports.context 与 output 的证据和结构化结果。

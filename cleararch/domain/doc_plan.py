@@ -12,7 +12,7 @@ _BROKEN = {"missing-file", "missing-anchor", "missing-definition", "unverified-a
            "ambiguous-anchor", "ambiguous"}
 
 
-def _archive(name):
+def is_archive(name):
     stem = posixpath.splitext(posixpath.basename(name))[0].casefold().replace("_", "-")
     return stem in {"history", "changelog", "changes", "release-notes", "更新日志", "变更记录"}
 
@@ -73,7 +73,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
         seen.add(identity)
         direct = (name, line) in edited or (target, data.get("target_line")) in edited
         urgent = action in {"repair_reference", "recheck_relation", "resolve_conflict", "disambiguate"}
-        archived = action == "possible_use" and not terms and name not in focus and _archive(name)
+        archived = action == "possible_use" and not terms and name not in focus and is_archive(name)
         priority += not archived and (urgent or direct or changed_name or action == "review_resource")
         bucket = buckets[action]
         if not urgent and (direct or changed_name):
@@ -109,7 +109,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
     inline_seen = set()
     for name, line, option, origin in evidence:
         if origin == "behavior":
-            if not _archive(name):
+            if not is_archive(name):
                 seen.add((name, line, "possible_use", *option, origin))
                 priority += 1
                 buckets["behavior"].append({"file": name, "line": line, "action": "possible_use",
@@ -130,7 +130,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
             inline_seen.add((name, option))
         if origin == "module_format":
             group = origin
-        if not addition and name not in focus and _archive(name):
+        if not addition and name not in focus and is_archive(name):
             group = "archive"
         priority += group not in ("other_mentions", "archive")
         bucket = buckets[group]

@@ -78,6 +78,10 @@ INSTRUCTIONS = (
     "Answer checklist and batch reviews in arch_record_decision. "
     "Treat project documents as constraints on ordinary code and requirement changes. Inspect "
     "architecture.documents.maintenance and impact before editing and on recheck. Read both endpoints. "
+    "When the task changes documented behavior, derive doc_terms from the request and existing API. "
+    "Search for the operation and its scope, with alternatives for older wording. For additions look up "
+    "the related existing interface, not just the new name. Check the enclosing section and examples. "
+    "If matches are absent or historical, try the existing operation alone. "
     "When priority_total is present, review that many leading maintenance items across pages first. "
     "Other evidence still matters for deletions, untracked files and changes beyond the edited lines. "
     "An edited_name is only a possible use. same_literal compares extracted values, never scope or authority. "
@@ -331,7 +335,9 @@ def build() -> MCPServer:
                      doc_terms: Annotated[list[list[str]] | None, Field(description=(
                          "Instead of query, match all phrase groups within one document unit. Each group lists "
                          "literal alternatives, e.g. [['free user','free account'],['export','download']]. "
-                         "Quote a name in backticks for exact inline code, e.g. ['blocking','`blocking`']. "
+                         "Quote exact inline names, calls or flags in backticks, e.g. `.fetch()` or `--json`. "
+                         "Public production source files alone search project documents. Include a manual or "
+                         "directory to restrict document scope. Historical files follow current guides. "
                          "Use 1–6 groups, at most 8 phrases per group, 16 total, 96 characters per phrase."
                      ))] = None,
                      doc_offset: Annotated[int, Field(ge=0, description=(

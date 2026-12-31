@@ -843,6 +843,12 @@ class Semantics(Documents):
                 docs = (await call("arch_context", **args))["architecture"]["documents"]
                 self.assertEqual(docs["search"]["kind"], "possible_code_usage")
                 self.assertEqual(docs["occurrences"][0]["matches"][0]["term"], "job.limit")
+                self.assertIn("derive doc_terms", instructions)
+                self.write("client.md", "使用 `.fetch()` 时，只有管理员可传 `--all`。\n")
+                docs = (await call("arch_context", paths=["jobs.py"],
+                                   doc_terms=[["`.fetch()`"], ["`--all`"]]))["architecture"]["documents"]
+                self.assertEqual(docs["search"]["scope"], "project_documents")
+                self.assertEqual([r["file"] for r in docs["occurrences"]], ["client.md"])
                 self.write("limits.md", "Members may borrow 3 books daily.\n")
                 self.write("terms.md", "Guests may reserve 3 books every 24 hours.\n")
                 args = {"paths": ["limits.md"], "query": ":1"}

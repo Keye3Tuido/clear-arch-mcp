@@ -6,6 +6,8 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
+from cleararch.domain import doc_plan
+
 from . import additions, behavior, config_growth, withdrawn
 from .ports import files, storage
 
@@ -146,6 +148,9 @@ def _literal(term, *, wrapped=False):
     return re.compile(start + phrase + end, re.I)
 
 
+_INLINE_TERM = re.compile(r"(?:\.?[^\W\d]\w*(?:\.[^\W\d]\w*)*(?:\(\))?|--?[a-zA-Z][\w-]*)")
+
+
 def phrase_groups(groups):
     """Compile bounded literal alternatives supplied for one search, never project vocabulary."""
     if groups is None:
@@ -158,9 +163,8 @@ def phrase_groups(groups):
         raise ValueError("doc_terms needs 1–6 groups of 1–8 nonblank phrases, at most 16 phrases "
                          "in total and 96 printable characters per phrase")
     def compile_term(value):
-        # Only an explicitly quoted identifier opts into exact inline-code matching.
-        if match := re.fullmatch(r"`([^\W\d]\w*(?:\.[^\W\d]\w*)*)`", value):
-            return match[1]
+        if value.startswith("`") and value.endswith("`") and _INLINE_TERM.fullmatch(value[1:-1]):
+            return value[1:-1]
         return _literal(value, wrapped=True)
 
     return tuple(tuple(compile_term(t.strip()) for t in group) for group in groups)
@@ -188,7 +192,8 @@ def _prose(text, spans, *, captions, identifiers=None, flags=False):
             continue
         # Outer cuts already exclude link destinations, embedded media and attributes.
         if (identifiers is not None and left >= pos and separator and text.startswith("`", left)
-                and (code := re.fullmatch(r"(`+) *([\w.]{1,94}) *\1", text[left:right]))):
+                and (code := re.fullmatch(r"(`+) *([\w.()-]{1,94}) *\1", text[left:right]))
+                and _INLINE_TERM.fullmatch(code[2])):
             identifiers.setdefault(code[2], left)
         chunks.extend((text[pos:left], separator, "\n" * text.count("\n", max(left, pos), right)))
         pos = right
@@ -808,7 +813,10 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
     matches, consumed, skipped, scanned, seen = [], 0, 0, 0, 0
     skipped_units = 0
     more = False
-    for name, digest in files_by_name.items():
+    # Apply the page boundary after prioritizing live manuals, including on later pages.
+    names = sorted(files_by_name, key=doc_plan.is_archive) if groups else files_by_name
+    for name in names:
+        digest = files_by_name[name]
         p = Path(name)
         if _private(p) or consumed >= _SCAN_LIMIT or more:
             skipped += 1
@@ -871,4 +879,7 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
         search["limited"] |= code[2]
     elif groups:
         search.update(kind="grouped_terms", groups=len(groups))
+        for row in matches:
+            if doc_plan.is_archive(row["file"]):
+                row["archive"] = True
     return {"occurrences": matches, "search": search}

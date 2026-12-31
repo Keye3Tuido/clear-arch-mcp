@@ -243,9 +243,15 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         focus.update(p for p in graph.files if p.startswith(prefixes) or "." in paths)
     if lookup and len(lookup) > 4 and lookup[4]:
         return {"documents": doc_plan.describe(facts, focus, offset)}
-    matches = (navigation.document_matches(root, facts, focus, query, offset=offset, groups=groups, graph=graph)
+    # Only verified public source files can stand for a code task. Keep document,
+    # directory, private and unknown selections confined to the requested paths.
+    from_code = bool(groups and paths and set(paths) <= graph.files and navigation.code_paths(paths) == set(paths))
+    matches = (navigation.document_matches(root, facts, set() if from_code else focus, query, offset=offset,
+                                           groups=groups, graph=graph)
                if query or groups else {})
-    points = {(r["file"], r["line"]) for r in matches["occurrences"]} if groups else None
+    if from_code:
+        matches["search"]["scope"] = "project_documents"
+    points = dict.fromkeys((r["file"], r["line"]) for r in matches["occurrences"]) if groups else None
     result = knowledge.describe(facts, focus, query, context=lookup is not None, deps=graph.deps, offset=offset,
                                 matched=points)
     if not groups and not query.strip().startswith(":"):

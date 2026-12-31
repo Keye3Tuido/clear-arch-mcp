@@ -552,6 +552,97 @@ class CommanderHistory(Documents):
                 if not path.endswith("/"):
                     self.write(path, archive.read(path))
 
+    # Eight subsequent changes. Terms were chosen by the agent from subjects
+    # and old interfaces, before reading the new manual. Never infer them from the diff.
+    tasks = (
+        ("cc2db5b9a20e48cf4d107db50036f8fd1ad4b3ca",
+         [["command","commands","subcommand","subcommands"],["description","description()","summary"]],
+         [["`.description()`","`.command()`"]]),
+        ("1d270784f5282c737ada9036671c591254c9ee71",
+         [["conflict","conflicts","conflicting"]],
+         [["`.conflicts()`","`.option()`"],["`Option`"]]),
+        ("fc4fd417ee3ddde6a8b01b6767bd711f4dfc4347",
+         [["option","options"],["conflicting","conflicts","incompatible"]],
+         [["`.option()`"],["`Option`"]]),
+        ("7a59df49d62c660137f75fb5200d199feb755f68",
+         [["error","errors"],["display","displaying","output","custom"]],
+         [["`.exitOverride()`","errors"],["exit","display","`process.exit()`"]]),
+        ("772eb532d24b39d9fd9c6e017fe7c61fa156afcb",
+         [["options"],["global","parent"]],
+         [["`.opts()`"],["options"]]),
+        ("9a56cc7c11c1b56207ec103173770ae4ca1e0f02",
+         [["option","options"],["default","defaults"]],
+         [["`.option()`"],["`Option`"]]),
+        ("6e00f444c4de8d8179cc68e6c28c85dfe8f9824e",
+         [["option","options"],["value","values"],["source","set","get"]],
+         [["`.getOptionValue()`","`.setOptionValue()`"]]),
+        ("91ccfd5d6329292cc1fa80cc3bd8171c4ea8d733",
+         [["unknown"],["command","option","commands","options"]],
+         [["error","errors"],["unknown","help"]]),
+    )
+
+    def test_task_words_and_existing_interfaces(self):
+        totals = [0, 0, 0, 0]
+        for rev, task, api in self.tasks:
+            with self.subTest(revision=rev):
+                case = CommanderHistory()
+                case.setUp()
+                self.addCleanup(case.doCleanups)
+                case.restore(rev + "^", manual=True)
+                case.commit()
+                manual = case.root / "Readme.md"
+                before = manual.read_bytes()
+                pages = []
+                for terms in (task, api):
+                    data = service.context(case.root, ["lib/command.js"], doc_terms=terms)
+                    docs = data["architecture"]["documents"]
+                    self.assertEqual(docs["search"]["scope"], "project_documents")
+                    pages.append([row for row in docs["occurrences"] if row["file"] == "Readme.md"])
+                self.assertEqual(manual.read_bytes(), before)
+                diff = self.git("diff", "-U0", rev + "^", rev, "--", "Readme.md").decode()
+                spans = [(int(n), int(k or 1)) for n, k in re.findall(r"^@@ -(\d+)(?:,(\d+))? ", diff, re.M)]
+
+                def hits(rows):
+                    return sum(any(row["line"] < n + size and row["end"] >= n for row in rows)
+                               for n, size in spans if size)
+
+                counts = [hits(pages[0]), hits(pages[0] + pages[1]),
+                          sum(k > 0 for _, k in spans), sum(k == 0 for _, k in spans)]
+                print(rev[:7], "task, combined, old hunks, insertions", counts)
+                totals = [a + b for a, b in zip(totals, counts)]
+                if rev.startswith("6e00f44"):
+                    row, = pages[1]
+                    case.review_value_source(rev, row, before)
+        self.assertEqual(totals[2:], [11, 9])
+        self.assertGreaterEqual(totals[0], 2)
+        self.assertGreaterEqual(totals[1], 4)
+
+    def review_value_source(self, revision, row, before):
+        self.restore(revision)
+        names = ["getOptionValueSource", "setOptionValueWithSource"]
+        implementation = (self.root / "lib/command.js").read_bytes()
+        for name in names:
+            self.assertIn(b"\n  " + name.encode() + b"(", implementation)
+        # An agent-approved insertion. Preserve the entire original manual, including
+        # links and the distinction between reading and setting an individual value.
+        line = row["end"]
+        lines = before.splitlines(keepends=True)
+        lines.insert(line, b"Read the origin with `.getOptionValueSource()` or supply it alongside the value "
+                     b"with `.setOptionValueWithSource()`.\n")
+        path = self.write(row["file"], b"".join(lines))
+        terms = [["`." + name + "()`"] for name in names]
+        docs = service.context(self.root, ["lib/command.js"], doc_terms=terms)["architecture"]["documents"]
+        hit, = [r for r in docs["occurrences"] if r["file"] == row["file"]]
+        self.assertEqual(hit["match_line"], line + 1)
+        updated = path.read_bytes().splitlines(keepends=True)
+        actual = updated.pop(line)
+        self.assertEqual(b"".join(updated), before)
+        target = self.git("show", revision + ":Readme.md")
+        # Compare new method references, not upstream wording.
+        methods = rb"`\.(\w+)\(\)`"
+        self.assertEqual(set(re.findall(methods, actual)),
+                         set(re.findall(methods, target)) - set(re.findall(methods, before)))
+
     def test_manual_panel(self):
         for rev in self.revisions + self.transfer:
             with self.subTest(revision=rev):

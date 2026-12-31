@@ -175,6 +175,10 @@ def _architecture(data: dict) -> list[str]:
                         lines.append("Only eight names searched. Check remaining declarations separately.")
                 elif docs.get("search", {}).get("kind") == "grouped_terms":
                     search = docs["search"]
+                    if search.get("scope") == "project_documents":
+                        lines.append("Source-only paths. Searched project documents for the task terms.")
+                    if any(row.get("archive") for row in docs["occurrences"]):
+                        lines.append("Includes historical records. Check current guidance before editing.")
                     lines.append(f"Matching all {search['groups']} phrase groups within each unit. "
                                  f"{search['scanned']} files searched, {search['skipped']} skipped. "
                                  "Read each match to verify conditions and negation.")

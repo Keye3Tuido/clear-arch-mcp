@@ -1761,6 +1761,47 @@ class DeclarationSearch(Knowledge):
 
 
 class GroupedSearch(Knowledge):
+    def test_source_task_finds_exact_method_forms_with_document_scope_controls(self):
+        self.write("lib/command.js", "export function fetch() {}\n")
+        self.write("lib/config.js", "export const token = 1;\n")
+        self.write("guide.md", "To retry, call\n`.fetch()` with `--offline`.\n")
+        self.write("docs/api.md", "Retry using [`.fetch()`](guide.md) and `--offline`.\n")
+        self.write("secrets.md", "Retry `.fetch()` with `--offline`.\n")
+        self.write("skip.md", "\n\n".join("Retry `--offline` " + x for x in [
+            "`.fetch(url)`", "`fetch()`", "`.Fetch()`", "`api.fetch()`", "`.fetch`",
+            "`.fetch() || fallback`", "[text](api.md `.fetch()`)", "<!-- `.fetch()` -->"]))
+        terms = [["retry"], ["`.fetch()`"], ["`--offline`"]]
+        docs = self.find("lib/command.js", terms=terms)
+        self.assertEqual(docs["search"]["scope"], "project_documents")
+        self.assertEqual({o["file"] for o in docs["occurrences"]}, {"guide.md", "docs/api.md"})
+        self.assertEqual([m["line"] for o in docs["occurrences"] if o["file"] == "guide.md"
+                          for m in o["matches"]], [1, 2, 2])
+        self.assertNotIn("maintenance", docs)
+        for selection in (("lib",), ("lib/config.js",), ("missing.js",)):
+            view = self.find(*selection, terms=terms)
+            self.assertFalse(view["occurrences"])
+            self.assertNotIn("scope", view["search"])
+        view = self.find("lib/command.js", "docs", terms=terms)
+        self.assertEqual([r["file"] for r in view["occurrences"]], ["docs/api.md"])
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_task_phrases_prefer_manual_and_keep_history_in_page_order(self):
+        self.write("CHANGELOG.md", "\n\n".join(f"Retry `client.send()` {i}" for i in range(14)))
+        self.write("manual.md", "Retry `client.send()` with `-q`.\n")
+        terms = [["retry"], ["`client.send()`"]]
+        first = self.find(terms=terms)
+        self.assertEqual(first["occurrences"][0]["file"], "manual.md")
+        self.assertNotIn("archive", first["occurrences"][0])
+        self.assertEqual(first["next_offset"], 12)
+        last = self.find(terms=terms, offset=12)
+        self.assertNotIn("next_offset", last)
+        for page in (first, last):
+            self.assertEqual([u["hash"] for u in page["units"]], [o["hash"] for o in page["occurrences"]])
+        rows = first["occurrences"][1:] + last["occurrences"]
+        self.assertTrue(all(r["archive"] for r in rows))
+        self.assertEqual([r["line"] for r in rows], list(range(1, 28, 2)))
+        self.assertEqual(len(self.find(terms=[["`-q`"]])["occurrences"]), 1)
+
     terms = [["免费用户", "免费账号"], ["导出", "下载"], ["每天", "一天"]]
 
     def find(self, *paths, terms=None, offset=0):

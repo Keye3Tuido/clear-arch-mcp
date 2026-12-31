@@ -143,7 +143,7 @@ def describe(facts, focus, query="", *, context=False, deps=(), offset=0, matche
         if groups[kind]:
             result[kind + "s"] = groups[kind]
     if context:
-        requested = list(dict.fromkeys([*groups["unit"], *sorted(matches)]))
+        requested = list(matched) if matched is not None else list(dict.fromkeys([*groups["unit"], *sorted(matches)]))
         result["units"] = [{"file": p, "line": n, **_brief(units[p, n])}
                            for p, n in requested if (p, n) in units][:_LIMIT * 2]
         result["lookup"] = "Use paths plus query=':line' to get a specific unit. Read it before judging meaning."

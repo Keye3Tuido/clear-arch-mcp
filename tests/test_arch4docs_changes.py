@@ -736,6 +736,74 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_release_notes_point_to_the_pending_section_without_requiring_edits(self):
+        path = "CHANGELOG.md"
+        body = "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- Prior change\n\n## 1.0\n\n- Old entry\n"
+        self.write(path, body)
+        self.write("app.py", "pass\n")
+        self.commit()
+        self.write("app.py", "pass\n# internal cleanup\n")
+        data, text = reports.context(self.root, ())
+        compact, summary = reports.for_mcp(reports.context, data, text, compact=True)
+        self.assertIn("Optional release notes", summary)
+        self.assertIn("CHANGELOG.md:3-8", summary)
+        for docs in (compact["architecture"]["documents"], self.check(scope="changed")["architecture"]["documents"]):
+            self.assertEqual(docs["release_notes"], [{"file": path, "line": 3, "end": 8}])
+            self.assertNotIn("maintenance", docs)
+        self.assertNotIn("release_notes", self.view("app.py"))
+        self.assertNotIn("release_notes", self.view(query="app"))
+        self.assertNotIn("release_notes", self.view(offset=12))
+        self.write(path, body.replace("Old entry", "Updated old entry"))
+        self.assertEqual(self.view()["release_notes"], [{"file": path, "line": 3, "end": 8, "file_changed": True}])
+        self.write(path, body.replace("Prior change", "Prior change\n- New entry"))
+        self.assertEqual(self.view()["release_notes"][0]["revision_line"], 8)
+        self.write("app.py", "pass\n")
+        self.assertNotIn("release_notes", self.view())
+
+    def test_release_notes_select_the_package_and_reject_ambiguous_or_closed_sections(self):
+        path = "packages/one/src/main.ts"
+        self.write(path, "export const start = 1;\n")
+        self.write("CHANGELOG.md", "# Unreleased\n")
+        self.write("packages/two/CHANGELOG.md", "# Unreleased\n")
+        self.write("packages/one/docs/更新日志.md", "# 更新日志\n\n## 待发布\n\n## 1.0\n")
+        self.commit()
+        self.write(path, "export const start = 2;\n")
+        self.assertEqual(self.view()["release_notes"], [{"file": "packages/one/docs/更新日志.md", "line": 3, "end": 4}])
+        self.write("packages/one/HISTORY.md", "# Unreleased\n")
+        self.assertNotIn("release_notes", self.view())
+        self.write("packages/one/HISTORY.md", "# Unreleased\n\n# Unreleased\n\n# Unreleased\n")
+        self.write("packages/one/docs/更新日志.md", "# 旧版\n\n## 1.0\n\n### 未发布\n")
+        self.write("CHANGELOG.md", "# Examples\n\n## Unreleased\n")
+        self.assertNotIn("release_notes", self.view())
+
+    def test_release_notes_distinguish_a_command_named_test_from_test_material(self):
+        self.write("src/app/__init__.py", "from app.test import run\n")
+        self.write("src/app/test/__init__.py", "def run(): pass\n")
+        self.write("tests/test_run.py", "pass\n")
+        self.write("docs/history/app.md", "# App history\n\n## Unreleased\n")
+        self.write("docs/history/appkit.md", "# Appkit history\n\n## Unreleased\n")
+        self.commit()
+        self.write("tests/test_run.py", "pass\n# new test\n")
+        self.assertNotIn("release_notes", self.view())
+        self.write("src/app/test/__init__.py", "def run(): return 1\n")
+        self.assertEqual([n["file"] for n in self.view()["release_notes"]], ["docs/history/app.md"])
+
+    def test_release_notes_are_bounded_and_skip_private_or_unrelated_files(self):
+        for k in range(6):
+            self.write(f"src/unit{k}/run.py", "pass\n")
+            self.write(f"docs/history/unit{k}.md", "# History\n\n## [Unreleased](https://example.org/changes)\n")
+        self.write("settings/CHANGELOG.md", "## Unreleased\n")
+        self.write("settings/secret.py", "pass\n")
+        self.write("docs/tutorial.md", "## Unreleased\n")
+        self.commit()
+        self.write("settings/secret.py", "pass\n# note\n")
+        self.assertNotIn("release_notes", self.view())
+        for k in range(6):
+            self.write(f"src/unit{k}/run.py", "pass\n# note\n")
+        docs = self.view()
+        self.assertEqual([n["file"] for n in docs["release_notes"]], [f"docs/history/unit{k}.md" for k in range(4)])
+        self.assertIn("release_notes_budget", docs["discovery_limits"])
+
     def test_policy_scope_requires_a_shared_error_option_and_filter_parameter(self):
         policy = "Use `mode`. With `mode=strict` expect `ImportError`."
         selector = "Choose `importerFilter`.\n\n- Limit the selection by `region`."

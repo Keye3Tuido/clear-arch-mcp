@@ -139,7 +139,8 @@ def link(root: Path, graph: Graph, inventory: list[str] | None = None, *, is_doc
 def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, changes, reviews, limits, replacements):
     """Rank only. Keep file-level evidence on missing history, deletion or large changes."""
     pages = {f["file"] for f in facts if f["kind"] == "doc.file" and f["file"] in scope}
-    manuals = {name for name in pages if navigation.public_manual(name)}
+    public_pages = {name for name in pages if navigation.public_document(name)}
+    manuals = {name for name in public_pages if not doc_plan.is_archive(name)}
 
     def incomplete():
         if manuals:
@@ -283,8 +284,8 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     if not lines:
         return set()
     # Keep exact added lines separate from unit starts inferred for semantic ranking.
-    if (hints or changes.property_locations) and manuals:
-        changes.manual_edits = {(p, n) for p, n in lines if p in manuals}
+    if public_pages:
+        changes.manual_edits = {(p, n) for p, n in lines if p in public_pages}
     for f in facts:
         if f["kind"] != "doc.unit" or f["file"] not in pages:
             continue
@@ -358,6 +359,12 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         edited = (_edited_units(root, graph, facts, dirty & graph.files, doc_base, hints, returns, candidates, changes,
                                 reviews, limits, replacements) if ordinary and dirty and doc_base else set())
         paths_changed = navigation.code_paths(dirty, limits) if ordinary else ()
+        if ordinary and cross_file and doc_base and not offset:
+            sources = navigation.release_sources(paths_changed, dirty, graph.deps)
+            notes = sources and doc_plan.release_notes(facts, sources, dirty, changes.manual_edits,
+                                                       navigation.public_document, limits)
+            if notes:
+                result["release_notes"] = notes
         extras = {}
         metadata = (project_metadata.changes(root, doc_base, limits, extras, dirty)
                     if ordinary and dirty.intersection({"pyproject.toml", "setup.py"}) else ({}, set()))

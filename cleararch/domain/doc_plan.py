@@ -12,10 +12,14 @@ _BROKEN = {"missing-file", "missing-anchor", "missing-definition", "unverified-a
            "ambiguous-anchor", "ambiguous"}
 
 
+_RELEASE_FILES = {"changelog", "change-log", "changes", "history", "release-notes", "更新日志", "变更记录"}
+_PENDING = {"unreleased", "not yet released", "未发布", "尚未发布", "待发布"}
+
+
 def is_archive(name):
     folder, leaf = posixpath.split(name)
     stem = posixpath.splitext(leaf)[0].casefold().replace("_", "-")
-    if stem in {"history", "changelog", "change-log", "changes", "release-notes", "更新日志", "变更记录"}:
+    if stem in _RELEASE_FILES:
         return True
     base, _, version = stem.rpartition("-")
     if base in {"changelog", "change-log", "changes", "release-notes"}:
@@ -28,6 +32,89 @@ def is_archive(name):
         return True
     version = stem.removeprefix("release-").removeprefix("v")
     return all(part.isdecimal() for part in version.split("."))
+
+
+def _release_owner(page):
+    folder, leaf = posixpath.split(page)
+    stem = posixpath.splitext(leaf)[0].casefold().replace("_", "-")
+    parent, directory = posixpath.split(folder)
+    owner = ""
+    if directory.casefold().replace("_", "-") in _RELEASE_FILES:
+        folder = parent
+        if stem not in _RELEASE_FILES and stem not in {"index", "readme"}:
+            owner = stem
+    elif stem not in _RELEASE_FILES:
+        return None
+    if posixpath.basename(folder).casefold() in {"docs", "doc"}:
+        folder = posixpath.dirname(folder)
+    return folder, owner
+
+
+def _pending_title(title):
+    text = title.strip().casefold()
+    if text.startswith("[") and "]" in text:
+        text, _, tail = text[1:].partition("]")
+        if tail and not (tail.startswith("(") and tail.endswith(")")):
+            return False
+    return text in _PENDING
+
+
+def _pending_sections(facts, public):
+    # Keep one range per file even when a changelog has thousands of older headings.
+    pages, pending = {}, {}
+    for f in facts:
+        page, d = f["file"], f["detail"]
+        if f["kind"] == "doc.file" and (owner := _release_owner(page)) and public(page):
+            pages[page] = owner, d["lines"]
+            continue
+        if page not in pages or f["kind"] != "doc.unit" or d["type"] != "heading" or d["level"] > 2:
+            continue
+        if _pending_title(d["title"]) and d.get("section_role") != "example":
+            if page in pending:
+                del pending[page]
+                del pages[page]
+            else:
+                pending[page] = f["line"], d["level"], pages[page][1]
+        elif page in pending:
+            start, level, end = pending[page]
+            if d["level"] <= level and f["line"] <= end:
+                pending[page] = start, level, f["line"] - 1
+    locations = defaultdict(list)
+    for page, (start, _, end) in pending.items():
+        locations[pages[page][0]].append((page, start, end))
+    return locations
+
+
+def release_notes(facts, sources, dirty, edited, public, limits):
+    """Find an optional current section, separate from the queue of affected references."""
+    locations = _pending_sections(facts, public)
+    if not locations:
+        return []
+    chosen = set()
+    for source in sources:
+        parts = source.split("/")
+        # A package-specific section takes precedence over its repository's shared changelog.
+        for depth in range(len(parts) - 1, -1, -1):
+            folder = "/".join(parts[:depth])
+            package = depth + 1 if parts[depth] in {"src", "packages", "libs"} else depth
+            name = parts[package].casefold().replace("_", "-") if package < len(parts) - 1 else ""
+            candidates = locations.get((folder, name)) or locations.get((folder, ""))
+            if candidates:
+                if len(candidates) == 1:
+                    chosen.add(candidates[0])
+                break
+    if len(chosen) > 4:
+        limits.add("release_notes_budget")
+    result = []
+    for page, start, end in sorted(chosen)[:4]:
+        row = dict(file=page, line=start, end=end)
+        if page in dirty:
+            row["file_changed"] = True
+            at = min((n for p, n in edited if p == page and start <= n <= end), default=None)
+            if at:
+                row["revision_line"] = at
+        result.append(row)
+    return result
 
 
 def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edited=(), mentions=(),

@@ -134,6 +134,16 @@ def _architecture(data: dict) -> list[str]:
                 examples = [v for v in limits if v.startswith("example_")]
                 if examples:
                     lines.append("Partial example search (" + ", ".join(examples) + "). Check relevant examples and matching prose manually.")
+            if "release_notes_budget" in docs.get("discovery_limits", ()):
+                lines.append("Showing the first four pending release sections.")
+            if notes := docs.get("release_notes"):
+                lines.append("Optional release notes for user-visible changes. Check project conventions and "
+                             "existing entries. Preserve published history. Skip internal-only edits.")
+                for note in notes:
+                    state = " (file changed)" if note.get("file_changed") else ""
+                    if note.get("revision_line"):
+                        state = f" (section edited at line {note['revision_line']}, verify scope)"
+                    lines.append(f"{note['file']}:{note['line']}-{note['end']}{state}")
             if site := docs.get("site_navigation"):
                 lines.append(f"Site navigation: {site['file']}:{site['line']}-{site['end']}. "
                              "Check where related guides and reference pages belong.")

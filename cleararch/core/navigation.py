@@ -258,6 +258,15 @@ def test_paths(scope):
     return (p for p in scope if p.endswith(".py") and _candidate(Path(p)) == "test")
 
 
+def release_sources(sources, dirty, deps):
+    # A production entry point may import a command named "test".
+    tests = set(test_paths(dirty))
+    if not tests:
+        return sources
+    return sources | {edge.dst for edge in deps if edge.kind == "import" and edge.dst in tests
+                      and _candidate(Path(edge.src)) == "use"}
+
+
 def policy_reviews(facts, paths, limits):
     """Use only a public module basename as a topic hint, never read the source here."""
     if not paths or not any(f["kind"] == "doc.unit" and f["detail"]["type"] == "warning" for f in facts):

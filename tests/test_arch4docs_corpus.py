@@ -896,6 +896,28 @@ class HistoricalChanges(Documents):
         self.assertEqual((row["file"], row["line"], row["detail"]["target"], row["detail"]["target_line"]),
                          ("reference.md", 5, "readme.md", 45))
 
+    def test_hatch_release_notes_follow_imported_test_command(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "hatch"
+        if not repo.is_dir():
+            self.skipTest("requires hatch under ARCH4DOCS_HISTORY")
+        rev = "6744e6038c9f026cde718666f12501545c13556d"
+        module = "src/hatch/cli/test/__init__.py"
+        page = "docs/history/hatch.md"
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        for path in (module, "src/hatch/cli/__init__.py", page, "docs/history/hatchling.md"):
+            self.write(path, read(rev + "^", path))
+        self.commit()
+        self.write(module, read(rev, module))
+        docs = service.context(self.root)["architecture"]["documents"]
+        self.assertEqual(docs["release_notes"], [{"file": page, "line": 9, "end": 14}])
+        self.write(page, read(rev, page))
+        note, = service.context(self.root)["architecture"]["documents"]["release_notes"]
+        self.assertEqual((note["file"], note["line"], note["end"]), (page, 9, 16))
+        self.assertEqual(note["revision_line"], 15)
+
     def test_settings_policy_scope_joins_unknown_inputs_with_prefix_exceptions(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "pydantic-settings"
         if not repo.is_dir():

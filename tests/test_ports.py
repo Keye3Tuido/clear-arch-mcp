@@ -10,6 +10,7 @@ from cleararch.core import baseline, extraction, ports
 from cleararch.core.config import Config
 from cleararch.core.graph import Graph
 from cleararch.infra import storage
+from cleararch.integrations import updates
 
 
 class ExtractionTest(unittest.TestCase):
@@ -37,6 +38,13 @@ class ExtractionTest(unittest.TestCase):
 
 
 class StorageTest(unittest.TestCase):
+    def test_update_home_uses_active_storage(self):
+        fake = Mock(spec=ports.Storage)
+        fake.default_home.return_value = Path("isolated")
+        token = ports.configure(replace(ports.current(), storage=fake))
+        self.addCleanup(ports.reset, token)
+        self.assertEqual(updates.default_home(), Path("isolated"))
+
     def test_failed_replace_keeps_old_data_and_removes_temp_file(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "nested" / "state"

@@ -98,6 +98,68 @@ def count_evidence(name, lines, locations, prose, limits):
             yield name, at, (*info, line), "count_scope"
 
 
+def policy_reviews(facts, topics, public, limits):
+    """Bind an option, its failure and a scoped warning within a single manual section."""
+    sections = {}
+    for f in facts:
+        d = f["detail"]
+        if f["kind"] != "doc.unit" or d["type"] != "heading" or d.get("section_role"):
+            continue
+        names = topics.intersection(re.findall(r"[a-zA-Z]\w*", d["title"].lower()))
+        if len(names) == 1 and public(f["file"]):
+            sections[f["file"], d["section"]] = names.pop()
+    if not sections:
+        return
+    units, active = {}, {}
+    remaining = 512
+    for f in facts:
+        page, at, d = f["file"], f["line"], f["detail"]
+        if f["kind"] == "doc.unit":
+            key = page, d["section"]
+            active.pop(page, None)
+            if key in sections and d["type"] in ("paragraph", "warning", "item") and not d.get("section_role"):
+                if not remaining:
+                    limits.add("behavior_budget")
+                    return
+                remaining -= 1
+                terms = set()
+                units.setdefault(key, []).append((at, d["type"], terms))
+                active[page] = d["end"], terms
+        elif f["kind"] == "doc.mention" and page in active and at <= active[page][0]:
+            active[page][1].add(d["name"])
+    for key, entries in units.items():
+        topic = sections[key]
+        for i, (line, kind, terms) in enumerate(entries):
+            if kind != "warning":
+                continue
+            errors = {t for t in terms if t.isidentifier() and t.endswith(("Error", "Exception"))}
+            options = {t for t in terms if t.isidentifier() and _CAMEL.sub("_", t).lower().startswith(topic + "_")}
+            if len(errors) != 1 or len(options) != 1:
+                continue
+            vicinity = [(n, role, names) for n, role, names in entries[max(0, i - 12):i + 13]
+                        if abs(line - n) <= 48]
+            nearby = [(n, names) for n, role, names in vicinity if role == "paragraph"]
+            settings = [n for n, names in nearby if options & names]
+            rules = {(n, field) for n, names in nearby if errors & names
+                     for t in names if "=" in t and (field := t.partition("=")[0].strip()) in names and field.isidentifier()}
+            if len(settings) != 1 or len(rules) != 1:
+                continue
+            rule, field = rules.pop()
+            scopes = {t for n, role, names in vicinity if role == "item" and 0 < n - settings[0] <= 12
+                      for t in (terms & names) - errors - options if t.isidentifier()}
+            if len(scopes) != 1:
+                continue
+            scope = scopes.pop()
+            # A manual may already discuss the field and filter together.
+            if any(scope in names and any(t.partition("=")[0].strip() == field for t in names)
+                   for _, names in nearby):
+                continue
+            yield dict(file=key[0], line=rule, action="review_policy_scope", status="candidate",
+                       policy_name=field, option_line=settings[0], warning_line=line,
+                       scope_option=next(iter(options)), scope_parameter=scope)
+            break
+
+
 def _boundaries(rows):
     """Locate paired evidence in adjacent added lines, even without a manual term."""
     for i, (path, line, raw) in enumerate(rows):

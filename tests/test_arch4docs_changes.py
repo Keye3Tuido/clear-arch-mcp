@@ -736,6 +736,54 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_policy_scope_requires_a_shared_error_option_and_filter_parameter(self):
+        policy = "Use `mode`. With `mode=strict` expect `ImportError`."
+        selector = "Choose `importerFilter`.\n\n- Limit the selection by `region`."
+        warning = "Warning: `importerFilter` affects `region` and can raise `ImportError`."
+        page = "# Importer\n\n" + policy + "\n\n" + selector + "\n\n" + warning
+        self.write("importer.py", "pass\n")
+        self.write("guide.md", page)
+        self.write("reversed.md", "# Importer 导入\n\n警告：`region`、`importerFilter` 会影响 `ImportError`。"
+                   "\n\n选择 `importerFilter`。\n\n- 根据 `region` 筛选。\n\n`mode` 取 `mode=strict` 时会引发 `ImportError`。")
+        self.write("other.md", page.replace("# Importer", "# Exporter"))
+        self.write("unrelated.md", page.replace("raise `ImportError`", "raise `ValueError`"))
+        self.write("unbound.md", page.replace("by `region`", "by `zone`"))
+        self.write("split.md", page.replace("Warning:", "## Other\n\nWarning:"))
+        self.write("example.md", "# Importer\n\n```md\n" + page + "\n```\n")
+        for path in ("CHANGELOG.md", "tests/guide.md", "secrets.md"):
+            self.write(path, page)
+        self.commit()
+        self.write("importer.py", "pass\n# refactor\n")
+        data, summary = reports.context(self.root, ())
+        self.assertIn("outside region", summary)
+        self.assertIn("release evidence", summary)
+        _, compact = reports.for_mcp(reports.context, data, summary, compact=True)
+        self.assertIn("empty vs absent", compact)
+        for docs in (data["architecture"]["documents"], self.check(scope="changed")["architecture"]["documents"]):
+            rows = [r for r in docs["maintenance"]["items"] if r["action"] == "review_policy_scope"]
+            self.assertCountEqual([(r["file"], r["line"], r["option_line"], r["warning_line"]) for r in rows],
+                                  [("guide.md", 3, 5, 9), ("reversed.md", 9, 5, 3)])
+            self.assertTrue(all(r["status"] == "candidate" and "target" not in r for r in rows))
+        self.assertNotIn("review_policy_scope", str(self.view("importer.py")))
+        self.assertNotIn("review_policy_scope", str(self.view(query="Importer")))
+        self.write("importer.py", "pass\n")
+        self.write("tests/importer.py", "pass\n")
+        self.write("secrets/importer.py", "pass\n")
+        self.assertNotIn("review_policy_scope", str(self.view()))
+
+    def test_policy_scope_limits_and_ambiguous_settings(self):
+        body = ("# Upload\n\n`limit` set to `limit=zero` causes `SizeError`.\n\nChoose `upload_filter`.\n\n"
+                "- Match `extension`.\n\nWarning: `extension` and `upload_filter` can trigger `SizeError`.")
+        self.write("upload.py", "pass\n")
+        self.write("guide.md", body + "\n\nAlso choose `upload_filter`.")
+        self.commit()
+        self.write("upload.py", "pass\n# refactor\n")
+        self.assertNotIn("review_policy_scope", str(self.view()))
+        self.write("guide.md", body + "\n\n" + ("Another entry.\n\n" * 520))
+        docs = self.view()
+        self.assertIn("behavior_budget", docs["discovery_limits"])
+        self.assertNotIn("review_policy_scope", str(docs))
+
     def test_property_prose_needs_a_shared_sentence_and_matching_field(self):
         old = "A failed upload counts as a completed operation for quota purposes."
         new = "A failed upload is excluded when calculating the available quota."

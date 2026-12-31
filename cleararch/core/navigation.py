@@ -258,6 +258,26 @@ def test_paths(scope):
     return (p for p in scope if p.endswith(".py") and _candidate(Path(p)) == "test")
 
 
+def policy_reviews(facts, paths, limits):
+    """Use only a public module basename as a topic hint, never read the source here."""
+    if not paths or not any(f["kind"] == "doc.unit" and f["detail"]["type"] == "warning" for f in facts):
+        return
+    topics = set()
+    excluded = _SKIP_PARTS | {"tests", "test", "spec", "__tests__", "config", "settings", "passwords"}
+    for path in paths:
+        p = Path(path)
+        if (p.suffix.lower() not in _SOURCE_SUFFIXES or not 4 <= len(p.stem) <= 48
+                or not p.stem.isidentifier() or _candidate(Path(p.name)) != "use"
+                or any(part.startswith(".") or part.lower() in excluded for part in p.parts[:-1])):
+            continue
+        topics.add(p.stem.lower())
+        if len(topics) > 32:
+            limits.add("behavior_budget")
+            return
+    if topics:
+        yield from behavior.policy_reviews(facts, topics, current_manual, limits)
+
+
 def code_paths(scope, limits=None):
     result = set()
     for name in scope:

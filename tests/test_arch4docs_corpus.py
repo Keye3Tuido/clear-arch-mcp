@@ -896,6 +896,35 @@ class HistoricalChanges(Documents):
         self.assertEqual((row["file"], row["line"], row["detail"]["target"], row["detail"]["target_line"]),
                          ("reference.md", 5, "readme.md", 45))
 
+    def test_settings_policy_scope_joins_unknown_inputs_with_prefix_exceptions(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "pydantic-settings"
+        if not repo.is_dir():
+            self.skipTest("requires pydantic-settings under ARCH4DOCS_HISTORY")
+        rev = "b72048ec1e4c10e74ab55d551febd3696d95ebe8"
+        source = "pydantic_settings/sources/providers/dotenv.py"
+        manual = "docs/index.md"
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        def hits():
+            docs = service.context(self.root)["architecture"]["documents"]
+            self.assertIn("private_source", docs["discovery_limits"])
+            return [(r["line"], r["option_line"], r["warning_line"], r["scope_parameter"])
+                    for r in docs.get("maintenance", {}).get("items", []) if r["action"] == "review_policy_scope"]
+
+        for path in (source, manual):
+            self.write(path, read(rev + "^", path))
+        self.commit()
+        self.write(source, read(rev, source))
+        self.assertEqual(hits(), [(1019, 1023, 1037, "env_prefix")])
+        lines = read(rev + "^", manual).splitlines(keepends=True)
+        lines.insert(1022, b"Empty values also follow `extra=forbid`.\n\n")
+        self.write(manual, b"".join(lines))
+        self.assertEqual(hits(), [(1019, 1025, 1039, "env_prefix")])
+        self.write(manual, read(rev, manual))
+        self.assertFalse(hits())
+
     def test_retry_property_prose_finds_changed_and_inserted_conditions(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "p-retry"
         if not repo.is_dir():

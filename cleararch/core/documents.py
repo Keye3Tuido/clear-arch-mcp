@@ -350,9 +350,10 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         dirty = scope & lookup[5] if lookup and len(lookup) > 5 else scope
         hints, returns, candidates = {}, {}, {}
         changes = behavior.Changes()
+        reviews, limits = [], set()
         if ordinary and cross_file:
             changes.changed_sources = dirty
-        reviews, limits = [], set()
+            reviews.extend(navigation.policy_reviews(facts, dirty & graph.files, limits))
         replacements = document_edits.Replacements()
         edited = (_edited_units(root, graph, facts, dirty & graph.files, doc_base, hints, returns, candidates, changes,
                                 reviews, limits, replacements) if ordinary and dirty and doc_base else set())

@@ -16,6 +16,62 @@ def _fence(lines, start, end):
     return opening[2].lower()
 
 
+def _query_pattern(word):
+    """Recognize a call or an exact event argument without interpreting the query as a regex."""
+    if re.fullmatch(r"[a-zA-Z_][\w-]{1,48}:(?:[\w.-]{1,32}|\*)", word):
+        return re.compile(r"""[(,]\s*(?P<quote>['"])""" + re.escape(word) + r"(?P=quote)")
+    name = word.removeprefix(".").removesuffix("()")
+    if 4 <= len(name) <= 96 and re.fullmatch(r"[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*){0,5}", name):
+        prefix = r"(?<![\w$.-])" if "." in name else r"(?<![\w$-])"
+        return re.compile(prefix + re.escape(name) + r"\s*\(")
+
+
+class ExampleSearch:
+    """Collect a bounded set of reading locations alongside ordinary prose results."""
+    def __init__(self, query):
+        self.patterns = [p for word in query.split()[:8] if (p := _query_pattern(word))]
+        self.rows = []
+        self.pages = set()
+        self.limited = False
+        self.remaining = 1024 * 1024
+
+    def inspect(self, path, lines, start, end):
+        if not self.patterns or self.remaining < 0:
+            return
+        language = _fence(lines, start, end)
+        if language is None or language in _TERMINAL:
+            return
+        for at in range(start, end - 1):
+            line = lines[at]
+            self.remaining -= len(line) + 1
+            if self.remaining < 0:
+                self.limited = True
+                return
+            if len(line) > 2048:
+                self.limited = True
+                continue
+            if line.lstrip().startswith(("#", "//", "/*", "*", "-- ")):
+                continue
+            if any(p.search(line) for p in self.patterns):
+                # Keep at least one location per manual before filling the page with
+                # repeated examples from the same file.
+                if len(self.rows) == 6:
+                    self.limited = True
+                    if len(self.pages) == 6:
+                        self.remaining = -1
+                        return
+                    if path in self.pages:
+                        return
+                    self.rows.pop()
+                row = {"file": path, "line": at + 1, "start": start, "end": end}
+                if path in self.pages:
+                    self.rows.append(row)
+                else:
+                    self.rows.insert(len(self.pages), row)
+                    self.pages.add(path)
+                return
+
+
 def _mentions_api(lines, names):
     for name in names:
         # A documented empty call can be illustrated with concrete arguments.

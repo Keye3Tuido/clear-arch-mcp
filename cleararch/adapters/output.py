@@ -266,6 +266,10 @@ def _architecture(data: dict) -> list[str]:
                     lines.append("Common quantity. Narrow with doc_terms before reviewing more results.")
                 for row in review["items"][:6]:
                     lines.append(f"{row['file']}:{row['line']} {row['literal']} {row['measure']} ({row['window']})")
+            for hit in docs.get("example_hits", ()):
+                lines.append(f"{hit['file']}:{hit['line']} example only, check lines {hit['start']}-{hit['end']}.")
+            if docs.get("search", {}).get("examples_limited"):
+                lines.append("Example results incomplete. Narrow the query or document scope.")
             for section in docs.get("sections", []):
                 if "toc_line" in section:
                     lines.append(f"{section['file']}:{section['heading_line']} section for lines "

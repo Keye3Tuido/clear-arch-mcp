@@ -2341,6 +2341,45 @@ class GroupedSearch(Knowledge):
         self.assertFalse(self.graph()[0].deps)
         self.assertFalse(self.find("notes")["occurrences"])
 
+    def test_task_query_keeps_example_pointers_separate_from_prose(self):
+        block = "~~~js\nbus.on('task:*', receive)\nclient.publishItem('hidden-argument')\n~~~\n"
+        self.write("CHANGELOG.md", "Deprecated.\n\n" * 14 + block)
+        self.write("changelogs/CHANGELOG-v1.2.md", "Deprecated.\n\n" * 14 + block)
+        self.write("docs/retired.md", "# Deprecated\n")
+        self.write("README.md", block + "\n# History\n\n" + block)
+        self.write("中文.md", block)
+        self.write("secrets.md", block)
+        self.write("noise.md", "~~~js\n// publishItem()\nclient.publishItems()\nbus.on('task:added', cb)\n~~~\n"
+                               "\n~~~console\npublishItem()\n~~~\n\n~~~js\npublishItem()\n")
+        for term, line in (("task:*", 2), ("publishItem", 3), (".publishItem()", 3)):
+            data, summary = reports.context(self.root, [], query="deprecate " + term)
+            d = data["architecture"]["documents"]
+            self.assertEqual(d["occurrences"][0]["file"], "docs/retired.md")
+            self.assertCountEqual([(r["file"], r["line"]) for r in d["example_hits"]],
+                                  [("README.md", line), ("中文.md", line)])
+            self.assertNotIn("hidden-argument", str(data) + summary)
+            self.assertIn("example only", summary)
+        self.assertEqual([r["file"] for r in self.view("中文.md", query="task:*")["example_hits"]], ["中文.md"])
+        self.assertNotIn("example_hits", self.find(terms=[["publishItem"]]))
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_example_query_respects_qualified_call_and_case(self):
+        self.write("api.md", "~~~py\nnotapi.Client()\nother.api.Client()\napi.client()\napi.Client (42)\n~~~\n")
+        for query in ("api.Client", "api.Client()"):
+            hit, = self.view(query=query)["example_hits"]
+            self.assertEqual(hit["line"], 5)
+        self.assertNotIn("example_hits", self.view(query="api.*"))
+        self.assertNotIn("example_hits", self.view(query="api.Clients"))
+
+    def test_example_search_shares_a_bounded_page_across_manuals(self):
+        self.write("a.md", "~~~py\nfetchData(1)\n~~~\n\n" * 15)
+        self.write("b.md", "~~~py\nfetchData(2)\n~~~\n")
+        docs = self.view(query="fetchData")
+        self.assertEqual(len(docs["example_hits"]), 6)
+        self.assertEqual([r["file"] for r in docs["example_hits"][:2]], ["a.md", "b.md"])
+        self.assertTrue(docs["search"]["examples_limited"])
+        self.assertFalse(docs["occurrences"])
+
     def test_explicit_inline_name_is_local_exact_and_preserves_witness_lines(self):
         self.write("rules.md", "完成检查后请修复\n所有 `blocking` 项。\n\n阻断时重查。\n")
         self.write("workflow.md", "`blocking` 非空时修复后重查。\n")

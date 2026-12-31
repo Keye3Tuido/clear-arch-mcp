@@ -123,7 +123,10 @@ def locate(root: Path, query: str) -> list[str]:
                     priority = int(exact is None)
                 choices = ranked.setdefault((term, category), {})
                 if relative not in choices or priority < choices[relative][0]:
-                    choices[relative] = priority, _pointer(relative, number, line, match.start())
+                    # A documentation hit may be a fenced example with private arguments.
+                    pointer = (f"{relative.as_posix()}:{number}" if kind == "docs"
+                               else _pointer(relative, number, line, match.start()))
+                    choices[relative] = priority, pointer
 
     result: list[str] = []
     remaining = _RESULT_LIMIT
@@ -862,7 +865,9 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
     skipped_units = 0
     more = False
     # Apply the page boundary after prioritizing live manuals, including on later pages.
-    names = sorted(files_by_name, key=doc_plan.is_archive) if groups else files_by_name
+    ordinary = not (groups or lookup or code)
+    examples = example_context.ExampleSearch(query) if ordinary else None
+    names = sorted(files_by_name, key=doc_plan.is_archive) if groups or ordinary else files_by_name
     for name in names:
         digest = files_by_name[name]
         p = Path(name)
@@ -877,9 +882,12 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
         scanned += 1
         lines = raw.decode("utf-8-sig").splitlines()
         history = False
+        inspect_examples = examples and examples.patterns and not doc_plan.is_archive(name)
         for index, (line, u) in enumerate(units[name]):
             if u["type"] == "heading":
                 history = u.get("section_role") == "history"
+            if inspect_examples and u["type"] == "literal" and not history:
+                examples.inspect(name, lines, line, u["end"])
             if u["type"] in {"metadata", "comment", "literal", "opaque", "mixed", "destination"}:
                 continue
             if (name, line) in reviewed:
@@ -935,10 +943,16 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
         search["limited"] |= code[2]
     elif groups:
         search.update(kind="grouped_terms", groups=len(groups))
+    if groups or ordinary:
         for row in matches:
             if doc_plan.is_archive(row["file"]):
                 row["archive"] = True
     result = {"occurrences": matches, "search": search}
+    if examples and examples.rows:
+        result["example_hits"] = examples.rows
+    if examples and examples.limited:
+        search["examples_limited"] = True
+        search["limited"] = True
     if groups and (sections := doc_outline.sections(facts, matches)):
         result["sections"] = sections
     return result

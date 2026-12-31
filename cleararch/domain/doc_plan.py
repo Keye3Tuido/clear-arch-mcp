@@ -14,6 +14,10 @@ _BROKEN = {"missing-file", "missing-anchor", "missing-definition", "unverified-a
 
 def is_archive(name):
     stem = posixpath.splitext(posixpath.basename(name))[0].casefold().replace("_", "-")
+    base, _, version = stem.rpartition("-")
+    if base in {"changelog", "changes", "release-notes"} and all(
+            part.isdecimal() for part in version.removeprefix("v").split(".")):
+        return True
     return stem in {"history", "changelog", "changes", "release-notes", "更新日志", "变更记录"}
 
 

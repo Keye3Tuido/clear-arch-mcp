@@ -909,4 +909,9 @@ class Semantics(Documents):
                 self.assertEqual((row["action"], row["removed"]), ("review_removed_references", {"external": 1}))
                 self.assertNotIn("hidden-marker", str(data))
                 self.assertIn("review_removed_references", instructions)
+                self.write("docs/events.md", "~~~js\nqueue.on('task:*', cb)\n~~~\n")
+                data = await call("arch_context", query="task:*")
+                hit, = data["architecture"]["documents"]["example_hits"]
+                self.assertEqual((hit["file"], hit["line"]), ("docs/events.md", 2))
+                self.assertIn("example_hits", instructions)
         asyncio.run(exercise())

@@ -820,6 +820,24 @@ class CommanderHistory(Documents):
         return subprocess.check_output(["git", "-C", os.environ["ARCH4DOCS_COMMANDER"],
                                         "-c", "core.autocrlf=false", *args])
 
+    def test_task_lookup_surfaces_both_manuals_and_deprecation_guide(self):
+        cases = [
+            ("832e62a40e1ee466cb1e2fd083d78e6a1a43cda7", "storeOptionsAsProperties", 1029, 963),
+            ("a546970f42082d6ecc617a757bce46bcfe78b25f", "command:*", 782, 735),
+        ]
+        for rev, term, en, zh in cases:
+            with self.subTest(revision=rev):
+                case = CommanderHistory()
+                case.setUp()
+                self.addCleanup(case.doCleanups)
+                case.restore(rev + "^", manual=True)
+                case.commit()
+                docs = service.context(case.root, query="deprecate " + term)["architecture"]["documents"]
+                self.assertIn("docs/deprecated.md", {r["file"] for r in docs["occurrences"]})
+                self.assertCountEqual([(r["file"], r["line"]) for r in docs["example_hits"]],
+                                      [("Readme.md", en), ("Readme_zh-CN.md", zh)])
+                self.assertFalse(any(r["type"] == "literal" for r in docs["occurrences"]))
+
     def test_lost_translated_heading_points_back_to_encoded_contents_entry(self):
         rev = "74a23dd262cd16e180386dd389ea621bfd113cc1"
         name = "Readme_zh-CN.md"

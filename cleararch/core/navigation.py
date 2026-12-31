@@ -350,8 +350,8 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
     public = set()
     if changes.limited:
         limits.add("behavior_budget")
-    contracts = changes.contracts
-    if extras or any(growth) or search or contracts:
+    contracts, requirements = changes.contracts, changes.requirements
+    if extras or any(growth) or search or contracts or requirements:
         public = {f["file"] for f in facts if f["kind"] == "doc.file" and not _private(Path(f["file"]))}
         if neighbors or groups or extras:
             for row in additions.evidence(facts, public, neighbors, groups, extras):
@@ -359,7 +359,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                     yield row
         if sentences:
             prose, ignored = withdrawn.located(facts, public, sentences)
-        if search or restrictions or contracts:
+        if search or restrictions or contracts or requirements:
             ignored.update((f["file"], f["detail"]["section"]) for f in facts
                            if f["kind"] == "doc.unit" and f["detail"].get("section_role"))
         if configs:
@@ -370,7 +370,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                                or replacements.addresses)
     commands = replacements.commands if copies else {}
     if not (hints or paths or runtime or removed or eligible or prose or module or search or restrictions
-            or removed_env or copies or contracts or api_rows):
+            or removed_env or copies or contracts or requirements or api_rows):
         return
     linked = defaultdict(dict)
     linked_units = defaultdict(list)
@@ -407,7 +407,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             section = name, d["section"]
             ordinary = d["type"] in ("paragraph", "warning")
             compare = ordinary and (search or restrictions and not doc_plan.is_archive(name))
-            contract = (ordinary or d["type"] == "quote") and section in contracts
+            contract = (ordinary or d["type"] == "quote") and (section in contracts or section in requirements)
             if (compare or contract) and section not in ignored:
                 units[name].append((line, d))
         if removed and f["kind"] == "doc.unit" and d.get("package") in removed and not _private(Path(name)):
@@ -423,7 +423,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             if (subject in hints or subject in predicates) and not _private(Path(name)):
                 yield name, line, subject if subject in hints else "is_" + subject, "option_behavior"
         if f["kind"] == "doc.file":
-            if ((search or contracts or restrictions or patterns or module or eligible or name in prose
+            if ((search or contracts or requirements or restrictions or patterns or module or eligible or name in prose
                  or name in linked or commands or name in api_rows)
                     and not _private(Path(name))):
                 files_by_name[name] = d["hash"]
@@ -489,6 +489,9 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             source = "\n".join(lines[start - 1:unit["end"]])
             if len(source) <= 1024:
                 contract = contracts.get((name, unit["section"]))
+                requirement = requirements.get((name, unit["section"]))
+                if requirement and return_contracts.missing_condition(source, *requirement[2:]):
+                    yield name, start, requirement[:3], "option_requirement"
                 if contract and contract[3] == "property_note" and return_contracts.note_matches(source, contract[2]):
                     yield name, start, contract[:2], "property_note"
                 if unit["type"] == "quote":
@@ -512,6 +515,8 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                     search.limited = True
                 if restrictions:
                     limits.add("support_budget")
+                if (name, unit["section"]) in requirements:
+                    limits.add("option_requirement_budget")
         for start, end in paragraphs.get(name, ()):
             for key, _ in withdrawn.sentences("\n".join(lines[start - 1:end])):
                 if key in owners:

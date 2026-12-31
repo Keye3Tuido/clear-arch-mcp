@@ -153,6 +153,15 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
     # Keep every example address. Repeated inline mentions in one file can follow the first.
     inline_seen = set()
     for name, line, option, origin in evidence:
+        if origin == "option_requirement":
+            target, at, member = option
+            seen.add((name, line, origin, target, member))
+            priority += 1
+            if len(buckets["direct"]) < offset + _PAGE:
+                buckets["direct"].append({"file": name, "line": line, "action": "possible_use",
+                                          "target": target, "target_line": at, "edited_name": member,
+                                          "match": origin})
+            continue
         if origin == "former_declaration":
             target, old_line, label = option
             seen.add((name, line, origin, target, label))

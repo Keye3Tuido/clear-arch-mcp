@@ -845,6 +845,31 @@ class HistoricalChanges(Documents):
         self.assertTrue(any(f["kind"] == "doc.link" and f["line"] == 833 and f["detail"]["status"] == "resolved"
                             and f["detail"].get("fragment") == "hooksbeforeretry" for f in self.graph()[0].facts))
 
+    def test_globby_new_option_checks_existing_adapter_requirement(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "globby"
+        if not repo.is_dir():
+            self.skipTest("requires globby under ARCH4DOCS_HISTORY")
+        rev = "51555b26d780002f2fe7b2aaddc45f36d8ad339d"
+
+        def read(version, name):
+            return subprocess.check_output(["git", "-C", str(repo), "show", version + ":" + name])
+
+        for name in ("index.d.ts", "readme.md"):
+            self.write(name, read(rev + "^", name))
+        self.commit()
+        self.write("index.d.ts", read(rev, "index.d.ts"))
+        for docs in (service.context(self.root)["architecture"]["documents"],
+                     self.check(scope="changed")["architecture"]["documents"]):
+            rows = [r for r in docs["maintenance"]["items"] if r.get("match") == "option_requirement"]
+            self.assertEqual([(r["line"], r["edited_name"], r["target_line"]) for r in rows],
+                             [(137, "globalGitignore", 106)])
+        lines = read(rev + "^", "readme.md").splitlines(keepends=True)
+        lines[136] = lines[136].rstrip() + b" With `globalGitignore` also provide `fs.stat`.\n"
+        self.write("readme.md", b"".join(lines))
+        self.assertIn("option_requirement", str(service.context(self.root)["architecture"]["documents"]["maintenance"]))
+        self.write("readme.md", read(rev, "readme.md"))
+        self.assertNotIn("option_requirement", str(service.context(self.root)["architecture"]["documents"]["maintenance"]))
+
     def test_markdown_release_pages_follow_current_api_evidence(self):
         if not (Path(os.environ["ARCH4DOCS_HISTORY"]) / "markdown").is_dir():
             self.skipTest("requires Python-Markdown under ARCH4DOCS_HISTORY/markdown")

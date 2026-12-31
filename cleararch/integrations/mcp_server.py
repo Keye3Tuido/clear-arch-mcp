@@ -108,6 +108,8 @@ INSTRUCTIONS = (
     "and the active theme before editing. Preserve links and attachments. "
     "For previous_link verify whether the other page still needs that URL. "
     "For source_address compare the former URL or repository with the current code. Verify labels and fragments. "
+    "For option_requirement check whether the changed option also needs the methods in the existing rule. "
+    "Trace each call path, including sync and async variants, before extending a condition. "
     "For property_note check the changed option comment against the old manual note. Preserve the original "
     "constraints and link to the related section when it explains a new exception or workaround. "
     "For return_contract compare the old manual sentence with the changed return annotation. "

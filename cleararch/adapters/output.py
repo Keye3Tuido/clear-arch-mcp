@@ -99,6 +99,8 @@ def _architecture(data: dict) -> list[str]:
                                  "Use known public option names to check the manual.")
                 if any(v.startswith("addition_") for v in limits):
                     lines.append("Some new interfaces or changed docstrings could not be checked for documentation locations.")
+                if any(v.startswith("option_requirement_") for v in limits):
+                    lines.append("Some cross-option requirements could not be checked.")
                 if any(v.startswith("property_note_") for v in limits):
                     lines.append("Some option notes could not be checked against the manual.")
                 if any(v.startswith("return_contract_") for v in limits):
@@ -199,6 +201,8 @@ def _architecture(data: dict) -> list[str]:
                         if "caption_links" in context:
                             marker += f" [shared caption with {context['caption_links']} links]"
                         marker += f" [verify linked example and output at lines {context['line']}-{context['end']}]"
+                    elif row.get("match") == "option_requirement":
+                        marker += f" [check whether {row['edited_name']} also needs these existing methods]"
                     elif row.get("match") == "property_note":
                         marker += " [compare the option note with its declaration and check related sections]"
                     elif row.get("match") == "return_contract":

@@ -189,7 +189,9 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
             changes.flush()
             first, size = int(start), int(count or 1)
             number = first
-            single = size == 1 and row.split(" ", 3)[1].partition(",")[2] in ("", "1")
+            removed_one = row.split(" ", 3)[1].partition(",")[2] in ("", "1")
+            single = size == 1 and removed_one
+            old_return = None
             if page in manuals:
                 old, _, deleted = row.split(" ", 3)[1][1:].partition(",")
                 hunks.setdefault(page, []).append((int(old), int(deleted or 1), first, size))
@@ -210,12 +212,21 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
             if row.startswith("+") and previous.startswith("-") and single:
                 replacements.add(page, first, previous[1:], row[1:], limits, hunks[page][-1][0])
         elif in_hunk and page in code and row.startswith(("+", "-")):
+            if row.startswith("-") and removed_one and 1 < size <= 128 and len(row) <= 1025 and "@return" in row:
+                old_return = row[1:]
             if row.startswith("+"):
                 if single and previous.startswith("-"):
                     replacements.source_address(page, number, previous[1:], row[1:], limits)
                     return_contracts.observe(contracts, page, number, previous[1:], row[1:], limits)
+                elif old_return and "@return" in row:
+                    # Inserted comments can share the old opener. Only the final line
+                    # borders the preserved suffix, and a second tag is ambiguous.
+                    if number == first + size - 1:
+                        return_contracts.observe(contracts, page, number, old_return, row[1:], limits)
+                    old_return = None
                 if "deprecat" in row.lower() or single and "deprecat" in previous.lower():
                     deprecations.observe(notices, page, number, row[1:], previous[1:] if single else "", limits)
+                return_contracts.requirement(contracts, page, number, row[1:], limits)
                 changes.add(page, number, row[1:])
                 number += 1
             navigation.option_names(row[1:], hints, removed=row.startswith("-"))
@@ -238,7 +249,7 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
                                         lambda p: ports.storage().source(root, Path(p), 262144), hints, limits))
     changes.contracts = return_contracts.bind(contracts, facts,
                                               lambda p: ports.storage().source(root, Path(p), 262144),
-                                              navigation.public_manual, limits)
+                                              navigation.public_manual, limits, changes.requirements)
     replacements.bind(facts, reviews)
     reviews.extend(reference_review.review(root, base, facts, references, hunks, limits, replacements))
     if removed_read:

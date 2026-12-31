@@ -1,4 +1,4 @@
-"""Match public JSDoc return contracts and property notes to their old manual text."""
+"""Match public JSDoc contracts and option requirements to manual sections."""
 import re
 
 
@@ -10,6 +10,41 @@ _DECL = re.compile(r"\s*(?:(?:public|static|export|default|async|function)\s+){0
                    r"([a-zA-Z]\w{1,63})\s*(?:<[^;{}()]{1,180}>)?\s*\(")
 _TITLE = re.compile(r"\.?([a-zA-Z]\w{1,63})(?:\([^()]{0,180}\))?")
 _PREFIX = re.compile(r"^(?:returns?\s+|返回\s*)", re.I)
+
+
+_REQUIRES = re.compile(r"\b(?:requires?|must|needs?)\b|必须|需要", re.I)
+_NEGATIVE = re.compile(r"\b(?:not|no|never|without|doesn['’]t)\b|无需|不必|不需要", re.I)
+_CODE = re.compile(r"`([a-zA-Z]\w{1,63})`")
+_CALLED = re.compile(r"`([a-zA-Z]\w{1,63})\(\)`")
+_ACCESS = re.compile(r"`([a-zA-Z]\w{1,63})(?:\.\w{1,64}){1,3}`")
+
+
+_ORDER = {"return_contract": 0, "property_note": 1, "option_requirement": 2}
+
+
+def _record(rows, path, line, key, text, kind, limits):
+    if len(rows) == 24:
+        # A large option edit must not displace a return annotation.
+        last = max(range(len(rows)), key=lambda i: _ORDER[rows[i][-1]])
+        displaced = rows[last][-1]
+        if _ORDER[displaced] <= _ORDER[kind]:
+            limits.add(kind + "_budget")
+            return
+        limits.add(displaced + "_budget")
+        rows.pop(last)
+    rows.append((path, line, key, text, kind))
+
+
+def requirement(rows, path, line, text, limits):
+    """A changed option comment explicitly names both a caller and another option's members."""
+    if (not path.endswith((".ts", ".tsx")) or path.endswith((".test-d.ts", ".spec-d.ts"))
+            or len(text) > 1024 or text.count("`") < 6 or not _REQUIRES.search(text) or _NEGATIVE.search(text)
+            or any(tag in text for tag in ("@example", "```", "~~~", "*/", "/*"))):
+        return
+    callers = frozenset(_CALLED.findall(text))
+    owners = set(_CODE.findall(text)) & set(_ACCESS.findall(text))
+    if callers and len(owners) == 1:
+        _record(rows, path, line, (owners.pop(), callers), text, "option_requirement", limits)
 
 
 def _key(text):
@@ -32,15 +67,7 @@ def observe(rows, path, line, before, after, limits):
     key, updated = normalize(old[1]), normalize(new[1])
     if len(key) < 16 or key == updated or not updated:
         return
-    if len(rows) >= 24:
-        # A large option edit must not displace a return annotation.
-        note = next((i for i, row in enumerate(rows) if row[-1] == "property_note"), None)
-        if kind == "property_note" or note is None:
-            limits.add(kind + "_budget")
-            return
-        limits.add("property_note_budget")
-        rows.pop(note)
-    rows.append((path, line, key, after, kind))
+    _record(rows, path, line, key, after, kind, limits)
 
 
 def _member(lines, line, after, kind):
@@ -49,7 +76,7 @@ def _member(lines, line, after, kind):
     for prior in reversed(lines[max(0, line - 33):line - 1]):
         if "*/" in prior or "@private" in prior or "@internal" in prior:
             return
-        if kind == "property_note" and any(t in prior for t in ("@example", "```", "~~~")):
+        if kind != "return_contract" and any(t in prior for t in ("@example", "```", "~~~")):
             return
         if prior.strip().startswith("/**"):
             break
@@ -57,7 +84,7 @@ def _member(lines, line, after, kind):
         return
     for i in range(line, min(line + 48, len(lines) - 1)):
         if lines[i].strip() == "*/":
-            pattern = _PROPERTY if kind == "property_note" else _DECL
+            pattern = _DECL if kind == "return_contract" else _PROPERTY
             match = pattern.match(lines[i + 1][:512])
             if match and match[1] not in {"if", "for", "while", "switch", "catch", "constructor"}:
                 return match[1]
@@ -66,22 +93,32 @@ def _member(lines, line, after, kind):
             return
 
 
-def bind(rows, facts, read, public, limits):
+def _prefix(page):
+    prefix = "" if page.startswith(("docs/", "doc/")) else page.rpartition("/")[0]
+    return prefix.split("/docs/")[0].removesuffix("/docs")
+
+
+def bind(rows, facts, read, public, limits, requirements):
     if not rows:
         return {}
-    files, declarations = {}, {}
-    # Keep the established return checks first within the shared source budget.
-    for path, line, key, after, kind in sorted(rows, key=lambda row: row[-1] != "return_contract"):
+    files, declarations, related = {}, {}, {}
+    for path, line, key, after, kind in sorted(rows, key=lambda row: _ORDER[row[-1]]):
         if path not in files:
             if len(files) >= 4:
                 limits.add(kind + "_budget")
                 continue
             files[path] = read(path).decode("utf-8-sig", "replace").splitlines()
         member = _member(files[path], line, after, kind)
-        if member:
-            declarations.setdefault(member, []).append((path, line, key, kind))
-        else:
+        if not member:
             limits.add(kind + "_unverified")
+        elif kind == "option_requirement":
+            owner, callers = key
+            if owner != member:
+                related.setdefault(owner, []).append((path, line, member, callers))
+        else:
+            declarations.setdefault(member, []).append((path, line, key, kind))
+    if related:
+        _bind_requirements(related, facts, public, requirements, limits)
     if not declarations:
         return {}
     sections = {}
@@ -92,14 +129,60 @@ def bind(rows, facts, read, public, limits):
         title = _TITLE.fullmatch(d["title"].strip("`"))
         if not title or title[1] not in declarations or not public(page):
             continue
-        prefix = "" if page.startswith(("docs/", "doc/")) else page.rpartition("/")[0]
-        prefix = prefix.split("/docs/")[0].removesuffix("/docs")
+        prefix = _prefix(page)
         candidates = [row for row in declarations[title[1]] if not prefix or row[0].startswith(prefix + "/")]
         if len(candidates) == 1:
             sections[page, d["section"]] = candidates[0]
         elif candidates:
             limits.update(row[3] + "_unverified" for row in candidates)
     return sections
+
+
+def _bind_requirements(related, facts, public, requirements, limits):
+    pages = {f["file"] for f in facts if f["kind"] == "doc.unit" and f["detail"]["type"] == "heading"
+             and f["detail"]["title"].strip("`") in related and public(f["file"])}
+    if not pages:
+        return
+    headings = {}
+    for f in facts:
+        if f["file"] in pages and f["kind"] == "doc.unit" and f["detail"]["type"] == "heading":
+            headings.setdefault(f["file"], []).append((f["line"], f["detail"]))
+    for page, entries in headings.items():
+        prefix = _prefix(page)
+        stack, groups = [], {}
+        for at, d in sorted(entries, key=lambda item: item[0]):
+            while stack and stack[-1][0] >= d["level"]:
+                stack.pop()
+            title = d["title"].strip("`")
+            caller = stack[-1][1] if stack else None
+            skip = d.get("section_role") or (bool(stack) and stack[-1][2])
+            if caller and not skip:
+                # Share the set so sibling options after this heading count as well.
+                peers = groups.setdefault((stack[-1][3], d["level"]), set())
+                if title in related:
+                    matches = [row[:3] for row in related[title] if caller in row[3]
+                               and (not prefix or row[0].startswith(prefix + "/"))]
+                    if len(matches) == 1:
+                        requirements[page, d["section"]] = (*matches[0], peers)
+                    elif matches:
+                        limits.add("option_requirement_unverified")
+                if title.isidentifier():
+                    peers.add(title)
+            call = _TITLE.fullmatch(title) if "(" in title else None
+            stack.append((d["level"], call[1] if call else caller, bool(skip), at))
+
+
+def missing_condition(source, member, peers):
+    """Check each requirement independently. Naming the new option in a later sentence is insufficient."""
+    for sentence in re.split(r"(?<=[.!?;])\s+|[。！？；]", source):
+        modal = _REQUIRES.search(sentence)
+        if not modal or _NEGATIVE.search(sentence):
+            continue
+        conditions = set(_CODE.findall(sentence[:modal.start()]))
+        methods = set(_CODE.findall(sentence[modal.end():]))
+        if len(conditions & peers) >= 2 and methods and member not in conditions:
+            return True
+    return False
 
 
 def note_matches(source, key):

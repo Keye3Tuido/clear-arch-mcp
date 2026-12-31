@@ -822,6 +822,55 @@ class OrdinaryMaintenance(Knowledge):
         self.assertFalse(any(r["action"] == "review_navigation"
                              for r in self.view().get("maintenance", {}).get("items", [])))
 
+    def test_option_requirement_ties_each_prerequisite_to_its_call_and_sibling_options(self):
+        rule = "When using `fast` or `safe`, the adapter must provide `read`."
+        manual = ("## send(items)\n\n### Options\n\n#### fast\n\n#### adapter\n\n" + rule +
+                  "\n\n#### safe\n\n## receive(items)\n\n### fast\n\n### safe\n\n### adapter\n\n" + rule)
+        base = "export interface Options {\n}\n"
+        self.write("client.ts", base)
+        for page in ("guide.md", "CHANGELOG.md", "secrets.md", "packages/other/docs/guide.md"):
+            self.write(page, manual)
+        self.write("other.md", manual.replace("#### safe", "#### strict"))
+        self.write("negative.md", manual.replace("must provide", "must not provide"))
+        self.write("example.md", manual.replace(rule, "```text\n" + rule + "\n```"))
+        self.write("cn.md", manual.replace(rule, "使用 `fast` 或 `safe` 时，适配器必须提供 `read`。"))
+        self.commit()
+        note = " * With `adapter`, `send()` requires `adapter.open`. internalMarker"
+        updated = base.replace("}", "/**\n" + note + "\n */\nreadonly local?: boolean;\n}")
+        self.write("client.ts", updated)
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            hits = [r for r in docs["maintenance"]["items"] if r.get("match") == "option_requirement"]
+            self.assertEqual(sorted((r["file"], r["line"], r["target_line"], r["edited_name"]) for r in hits),
+                             [("cn.md", 9, 3, "local"), ("guide.md", 9, 3, "local")])
+            self.assertNotIn("internalMarker", str(hits))
+        self.write("guide.md", manual.replace(rule, rule + " With `local` the adapter must provide `open`."))
+        self.assertTrue(any(r["file"] == "guide.md" and r.get("match") == "option_requirement"
+                            for r in self.view()["maintenance"]["items"]))
+        self.write("guide.md", manual.replace("`fast` or", "`fast`, `local` or"))
+        self.assertFalse(any(r["file"] == "guide.md" and r.get("match") == "option_requirement"
+                             for r in self.view()["maintenance"]["items"]))
+        for invalid in (updated.replace("readonly", "private"), updated.replace("/**", "/** @example"),
+                        updated.replace("requires", "does not require"), updated.replace("adapter.open", "other.open"),
+                        updated.replace("send()", "record()"), updated.replace("/**", "/** @internal")):
+            self.write("client.ts", invalid)
+            self.assertNotIn("option_requirement", str(self.view().get("maintenance")))
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_option_requirement_yields_to_return_contract_under_shared_budget(self):
+        old = "Items sorted in input order."
+        base = "/**\n * @returns " + old + "\n */\nexport function run() {}\n"
+        self.write("lib.ts", base)
+        self.write("guide.md", "## run()\n\nReturns " + old)
+        self.commit()
+        rows = "".join(f"/**\n * With `store`, `run()` needs `store.read`.\n */\nreadonly flag{i}?: boolean;\n"
+                       for i in range(25))
+        self.write("lib.ts", "interface Settings {\n" + rows + "}\n" + base.replace("input", "reverse"))
+        docs = self.view()
+        self.assertIn("option_requirement_budget", docs["discovery_limits"])
+        self.assertIn("return_contract", str(docs["maintenance"]["items"]))
+        self.write("lib.ts", base.replace(old, "Another promise.\n * @returns Different contents."))
+        self.assertNotIn("return_contract", str(self.view().get("maintenance")))
+
     def test_property_note_tracks_a_changed_condition_and_keeps_the_original_link(self):
         old = "Streaming requires [a transport](https://example.org/transport) with upload support."
         source = "interface Policy {\n/**\n * Note: " + old + "\n * @example\n * send()\n */\nreadonly stream?: boolean;\n}\n"

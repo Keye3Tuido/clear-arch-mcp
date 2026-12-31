@@ -36,6 +36,7 @@ class Changes:
         self.sources = []
         self.events = {}
         self.contracts = {}
+        self.requirements = {}
         self.hunk = []
         self.has_comment = False
         self.limited = False

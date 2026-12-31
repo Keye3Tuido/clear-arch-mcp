@@ -22,7 +22,7 @@ Full project. 52 rules assessed: info 22, n/a 3, pass 20, review 6, warn 1.
 | DEP-10 | auto | pass | no framework base classes or annotations inside |
 | DEP-11 | semantic | review | 0 type or platform switches found in inner layers |
 | CMP-01 | semantic | review | 17 files with many types or methods in scope |
-| CMP-02 | measure | info | Reviewed with matching evidence. 23 of 36 frequently co-changing file pairs cross component bound... |
+| CMP-02 | measure | info | Reviewed with matching evidence. 23 of 38 frequently co-changing file pairs cross component bound... |
 | CMP-03 | measure | info | no interface has 8 or more methods |
 | CMP-04 | measure | info | release metadata: CHANGELOG.md, pyproject.toml |
 | CMP-05 | measure | info | 10 components; changes often span components: consider grouping by change (CCP) |
@@ -48,7 +48,7 @@ Full project. 52 rules assessed: info 22, n/a 3, pass 20, review 6, warn 1.
 | BND-04 | measure | info | main holds 1 types and 26 branches |
 | BND-05 | measure | info | 0 partial boundaries (interface and its only implementations in one component) |
 | TST-01 | auto | pass | production code does not depend on tests |
-| TST-02 | measure | info | 6 test files exercise inner layers directly, 14 go through outer layers |
+| TST-02 | measure | info | 7 test files exercise inner layers directly, 14 go through outer layers |
 | TST-03 | measure | info | 0 test references to component internals, 0 tests coupled to 8 or more production files |
 | TST-04 | auto | pass | no test-support code inside production components |
 | TST-05 | measure | info | 0 inner components have no tests; 0 platform ties in inner layers |
@@ -67,7 +67,7 @@ Full project. 52 rules assessed: info 22, n/a 3, pass 20, review 6, warn 1.
 
 - **DEP-03** `{"inner_abstractions":27,"inner_abstractions_implemented_outside":0,"outward_dependencies":0}`
 - **DEP-06** `{"cross_component_dependencies_from_inner_layers":16,"on_concrete_only":0}`
-- **CMP-02** `{"co_changing_pairs":36,"cross_pairs_with_direct_dependency":3,"cross_pairs_with_indirect_dependency":10,"cross_pairs_without_path":10,"pairs_across_components":23,"pairs_within_components":13,"window_days":90}`
+- **CMP-02** `{"co_changing_pairs":38,"cross_pairs_with_direct_dependency":3,"cross_pairs_with_indirect_dependency":10,"cross_pairs_without_path":10,"pairs_across_components":23,"pairs_within_components":15,"window_days":90}`
 - **CMP-03** `{"interfaces":29,"max_methods":7,"wide_interfaces":0}`
 - **CMP-04** `{"change_log":true,"found":["CHANGELOG.md","pyproject.toml"],"version_file":true}`
 - **CMP-05** See full assessment for detailed metrics.
@@ -79,7 +79,7 @@ Full project. 52 rules assessed: info 22, n/a 3, pass 20, review 6, warn 1.
 - **STR-03** `{"targets":0}`
 - **BND-02** `{"presenters":[]}`
 - **BND-04** `{"branches":26,"main_files":8,"types":1}`
-- **TST-02** `{"test_files":23,"test_only_inner_layers":6,"tests_through_outer_layers":14}`
+- **TST-02** `{"test_files":24,"test_only_inner_layers":7,"tests_through_outer_layers":14}`
 - **TST-03** `{"tests_coupled_to_many_files":0,"tests_using_internals":0}`
 - **TST-05** `{"inner_components":["cleararch-core","cleararch-domain"],"platform_ties_in_inner":0,"without_tests":[]}`
 - **DEC-01** `{"baseline_debt":0,"exceptions":0,"expired_exceptions":0}`
@@ -93,11 +93,11 @@ Full project. 52 rules assessed: info 22, n/a 3, pass 20, review 6, warn 1.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **DEC-03** [evidence matches] (2026-12-31, agent): 六个候选组件保留分层，关注 integrations 的距离增长。 Reason: 复核 90 天记录及 f907bc9 至 509b75e 的变更。核心与领域分开评估和策略，适配器共享报告，基础设施校验语言插件输出，集成经端口访问存储...
-- **CMP-02** [evidence matches] (2026-12-31, agent): 23 对跨组件共同变更的依赖方向符合分层，保留端口和报告接口。 Reason: 核对至 509b75e 的共同提交，9069687 让更新目录经存储端口获取。3 对直接、10 对间接、10 对未检出路径，未新增跨组件文件对。35...
-- **CLS-01** [historical] (2026-12-31, agent): 历史评估负责匹配复核证据，领域配置接口仍按调用者拆分。 Reason: assess 仅在风险复核确认当前凭据后更新显示，变化后重开；核实配置和存储协议未被报告逻辑引用。
-- **CMP-01** [evidence matches] (2026-12-31, agent): 保持按用途划分的协议、数据结构及场景测试。 Reason: 复查端口、配置与 MCP 数据模型；异常响应验证和缓存测试各在对应模块，未增加生产组件依赖。
-- **DEP-07** [evidence matches] (2026-12-31, agent): 实体仅用于内部计算和插件端口，面向调用者的响应独立。 Reason: 核对基线、提取和检查流程，插件校验后生成 Violation，checks.finding 转为输出数据。Inputs 与 Evaluation 仅参与内部复核。
+- **DEC-03** [evidence matches] (2026-12-31, agent): 六个候选保留现有边界，继续关注集成层距离变化。 Reason: 核对 90dd3d7 后的 90 天记录。core、infra、plugins 分别变更 20、10、14 次。端口承载通用结果，插件解析脚本，CLI 与 MCP 验证均检出跨层违规。
+- **CMP-02** [evidence matches] (2026-12-31, agent): 23 对跨组件共同修改的依赖方向未变。 Reason: 对照 509b75e 与 90dd3d7，ports 与 updates 共同修改降至 57%，其余 22 对未变。Shell 依赖解析在插件内，364 项测试通过。
+- **CLS-01** [historical] (2026-12-31, agent): 导航和依赖预检只承担各自的职责。 Reason: navigation 补齐扩展名，ports 增加通用未解析原因，preflight 保留未知状态，静态路径判断均由语言插件完成。
+- **CMP-01** [evidence matches] (2026-12-31, agent): 沿用插件端口和解析结果类型。 Reason: 核对 ports、配置、传输模型及测试分组，Shell 扩展复用已有协议和通用检查逻辑。
+- **DEP-07** [evidence matches] (2026-12-31, agent): 未向外部返回内部实体。 Reason: ports 的 Resolution 只新增可选原因文本。Violation 仍经 checks.finding 转为结构化结果，MCP 实测返回既有类型。
 - **BND-02** [historical] (2026-12-30, agent): 由输出适配器生成检查摘要、告警明细及处理建议。 Reason: MCP 只选择返回的详细程度，不再自行截取证据。独立进程验证默认和完整模式均列出五个候选。
 - **CMP-06** [historical] (2026-12-30, agent): CLI 和 MCP 共用同一组风险与证据。预检和建图共用插件分配。 Reason: 同一文件应由同一插件处理，同一风险在两种输出中都要能定位。各客户端仍各自处理协议。
 - **TST-02** [historical] (2026-12-30, agent): 新增领域测试直接向规则与指标传入不可变快照及最小依赖集合。 Reason: 对照样例仍能触发 MET-03、MET-04 和 MET-05，旧版与新版检查器对相同代码的 52 条结果一致。

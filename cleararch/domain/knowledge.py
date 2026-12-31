@@ -228,7 +228,15 @@ def describe(facts, focus, query="", *, context=False, deps=(), offset=0):
         totals[kind] += 1
         if kind == "unit":
             unit = (name, n)
-            units[unit] = data
+            # Ordinary checks return counts and dependency routes, not a second
+            # project-wide index of paragraphs. Only lookups need unit contents.
+            if context or line:
+                units[unit] = data
+            if focus and name not in focus:
+                continue
+            if not context and not line and not terms:
+                selected[kind] += 1
+                continue
         if kind in ("file", "anchor"):
             continue
         target = data.get("target")

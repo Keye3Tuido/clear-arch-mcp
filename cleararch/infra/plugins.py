@@ -11,6 +11,7 @@ import json
 import shlex
 import subprocess
 import sys
+import zlib
 from collections import OrderedDict
 from dataclasses import dataclass
 from functools import cached_property
@@ -289,11 +290,23 @@ class _FragmentCache:
                 if key in self._entries:
                     self._entries.move_to_end(key)
                     result[f] = self._entries[key]
-        return {f: json.loads(entry) for f, entry in result.items()}
+        # Deserialize a private copy for graph binding. Keep work outside the LRU lock.
+        return {f: json.loads(zlib.decompress(entry[1:]) if entry.startswith(b"\0") else entry)
+                for f, entry in result.items()}
+
+    @staticmethod
+    def _encode(entry) -> bytes:
+        data = json.dumps(entry, separators=(",", ":"), ensure_ascii=False).encode()
+        # Long pages repeat field names and paths in every fact. Short fragments
+        # are cheaper to keep as JSON. A NUL prefix cannot begin a JSON value.
+        if len(data) >= 4096:
+            packed = zlib.compress(data, level=1)
+            if len(packed) + 1 < len(data):
+                return b"\0" + packed
+        return data
 
     def update(self, namespace: tuple, fragments: dict) -> None:
-        encoded = {f: json.dumps(entry, separators=(",", ":"), ensure_ascii=False).encode()
-                   for f, entry in fragments.items()}
+        encoded = {f: self._encode(entry) for f, entry in fragments.items()}
         with self._lock:
             for f, entry in encoded.items():
                 key = (*namespace, f)
@@ -355,7 +368,8 @@ def extract(plugin: Plugin, root: Path, files: list[str], timeout: int = DEFAULT
     cached = _FRAGMENTS.snapshot(namespace, files)
     # Send just the signatures needed to decide which files need parsing.
     key = plugin.name + "_cache"
-    if plugin.name == "doclang":
+    independent = plugin.name == "doclang"
+    if independent:
         # Only DocLang fragments are independent of all other files until graph merge.
         request["files"] = [f for f in files if f not in cached or not _unchanged_document(root, f, cached[f])]
     request[key] = {f: cached[f][:2] for f in request["files"] if f in cached}
@@ -363,11 +377,27 @@ def extract(plugin: Plugin, root: Path, files: list[str], timeout: int = DEFAULT
     if not isinstance(data, dict) or key + "_updates" not in data:
         return parse_graph(root, data)
     updates = data[key + "_updates"]
+    pending = {}
     graph = Graph()
     for f in files:
         entry = updates[f] if f in updates else cached[f]
-        graph.merge(parse_graph(root, {"api": API_VERSION, **entry[2]}))
-    _FRAGMENTS.update(namespace, updates)
+        # A private list in the bundled DocLang cache contains validated facts, never
+        # a plugin response. Snapshot decoding gives each graph its own mutable copy.
+        if independent and f not in updates and isinstance(entry[2], list):
+            graph.files.add(f)
+            graph.facts.extend(entry[2])
+            continue
+        if not isinstance(entry[2], dict):
+            raise PluginError("plugin cache update must contain a graph fragment")
+        fragment = parse_graph(root, {"api": API_VERSION, **entry[2]})
+        graph.merge(fragment)
+        if f in updates:
+            if independent and fragment.files == {f} and entry[2].keys() == {"files", "facts"}:
+                pending[f] = [entry[0], entry[1], fragment.facts]
+            else:
+                pending[f] = entry
+    if pending:
+        _FRAGMENTS.update(namespace, pending)
     return graph
 
 

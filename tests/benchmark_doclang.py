@@ -31,8 +31,24 @@ def _fixture(root, size):
     return policy, doc, asset
 
 
-def measure(root: Path, size: int, budget: int):
+def _extend_guides(root, size, sections):
+    """Vary chapter count independently of the number of consuming documents."""
+    for n in range(1, size):
+        with (root / f"web/guide-{n}.md").open("ab") as stream:
+            for j in range(1, sections + 1):
+                text = (f"\n## 选项 {j}\n\n接口 {n} 的第 {j} 个筛选项适用于团队套餐。"
+                        f"每个账户每周可以更改 {j + 1} 次筛选条件，临时项目沿用父组的区域设置。\n\n"
+                        f"页面 {n} 的示例 {j} 只展示当前季度的汇总数据。"
+                        f"查看明细请使用报表 {n}-{j}，历史记录保留在原始账户中。\n")
+                if j in (3, 11, 15, 22):
+                    text += "\n[计费条款](../domain/policy.md#policy)\n"
+                stream.write(text.encode())
+
+
+def measure(root: Path, size: int, budget: int, *, sections: int = 0):
     policy, local, asset = _fixture(root, size)
+    if sections:
+        _extend_guides(root, size, sections)
     corpus = sum(p.stat().st_size for p in root.rglob("*.md"))
     service.prepare(root)
     cache = plugins._FragmentCache()
@@ -106,22 +122,24 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--sizes", nargs="+", type=int, default=[100, 1000])
     p.add_argument("--rounds", type=int, default=3)
+    p.add_argument("--sections", type=int, default=0, help="additional sections per guide")
     p.add_argument("--cache-kib", type=int, default=plugins.FRAGMENT_CACHE_MAX_BYTES // 1024)
     args = p.parse_args()
-    if min(args.sizes) < 2 or args.rounds < 1 or args.cache_kib < 0:
-        p.error("use at least two documents, one round and a non-negative cache budget")
+    if min(args.sizes) < 2 or args.rounds < 1 or args.cache_kib < 0 or args.sections < 0:
+        p.error("use at least two documents, one round and non-negative cache and section counts")
     results = []
     for size in args.sizes:
         samples = []
         for _ in range(args.rounds):
             with tempfile.TemporaryDirectory() as tmp:
-                samples.append(measure(Path(tmp).resolve(), size, args.cache_kib * 1024))
+                samples.append(measure(Path(tmp).resolve(), size, args.cache_kib * 1024, sections=args.sections))
         result = samples[0]
         for i, scenario in enumerate(result["scenarios"]):
             times = [s["scenarios"][i]["ms"] for s in samples]
             scenario.update(ms=round(median(times), 2), max_ms=max(times))
         results.append(result)
-    print(json.dumps({"rounds": args.rounds, "cache_kib": args.cache_kib, "results": results}, indent=2))
+    print(json.dumps({"rounds": args.rounds, "cache_kib": args.cache_kib, "sections": args.sections,
+                      "results": results}, indent=2))
 
 
 if __name__ == "__main__":

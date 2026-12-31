@@ -495,6 +495,67 @@ example: [sample](schema.md)
                 self.assertEqual(one, plugins.extract(plugin, self.root, ["a.md", "b.md"]))
                 self.assertEqual(cache._size, 0)
 
+    def test_large_fragments_fit_without_cache_mutation_or_extra_parses(self):
+        names = [f"guide-{n}.md" for n in range(12)]
+        for n, name in enumerate(names):
+            self.write(name, f"# Guide {n}\n" + "".join(
+                f"\n## Topic {i}\n\nUse plan {n}-{i}.\n\n[Terms](guide-0.md#topic-0)\n"
+                for i in range(20)))
+        budget = 64 * 1024
+        cache = plugins._FragmentCache()
+        run = plugins._run
+        parsed = []
+
+        def capture(cmd, request, timeout):
+            data = run(cmd, request, timeout)
+            parsed.extend(data.get("doclang_cache_updates", {}))
+            return data
+
+        service.prepare(self.root)
+        with patch.object(plugins, "_FRAGMENTS", cache), patch.object(plugins, "_run", capture), \
+                patch.object(plugins, "FRAGMENT_CACHE_MAX_BYTES", budget):
+            cold, _ = self.graph()
+            self.assertCountEqual(parsed, names)
+            self.assertLessEqual(cache._size, budget)
+            self.assertEqual(cache._size, sum(map(len, cache._entries.values())))
+            self.assertEqual(len(cache._entries), len(names))
+            parsed.clear()
+            with patch.object(plugins, "parse_graph", wraps=plugins.parse_graph) as validate:
+                warm, _ = self.graph()
+                validate.assert_not_called()
+            self.assertEqual(warm, cold)
+            self.assertEqual(parsed, [])
+            warm.facts[0]["detail"]["hash"] = "tampered"
+            self.assertEqual(self.graph()[0], cold)
+            self.write(names[0], "# Replaced\n")
+            with patch.object(plugins, "parse_graph", wraps=plugins.parse_graph) as validate:
+                changed, issues = self.graph()
+                validate.assert_called_once()
+            self.assertEqual(parsed, [names[0]])
+            self.assertEqual(len(issues), 20 * (len(names) - 1))
+            with patch.object(plugins, "_FRAGMENTS", plugins._FragmentCache()):
+                self.assertEqual(self.graph(), (changed, issues))
+
+    def test_invalid_facts_and_unverified_documents_cannot_enter_the_validated_cache(self):
+        plugin = plugins.discover()["doclang"]
+        self.write("a.md", b"\xff")
+        cache = plugins._FragmentCache()
+        with patch.object(plugins, "_FRAGMENTS", cache):
+            bad = {"files": ["a.md"], "facts": [{"file": "../out.md", "kind": "doc.file"}]}
+            for fragment in (bad, bad["facts"]):
+                data = {"doclang_cache_updates": {"a.md": ["abc", 1, fragment]}}
+                with patch.object(plugins, "_run", return_value=data), self.assertRaises(plugins.PluginError):
+                    plugins.extract(plugin, self.root, ["a.md"])
+                self.assertFalse(cache._entries)
+            for _ in range(2):
+                result = plugins.extract(plugin, self.root, ["a.md"])
+                self.assertFalse(result.facts)
+                self.assertIn("preserve original", result.notes[0]["message"])
+            self.write("a.md", "# Readable\n")
+            result = plugins.extract(plugin, self.root, ["a.md"])
+            self.assertTrue(result.facts)
+            self.assertFalse(result.notes)
+
     def test_source_lines_are_checked_even_when_only_code_changes(self):
         self.write("web/notes.md", "Uses: [defaults](../domain/config.py#L1-L2)\n")
         self.write("domain/config.py", "limit = 4\ntimeout = 10\n")

@@ -144,17 +144,23 @@ def _facts(path, digest, content):
             visible, links, spans = (parsed[start] if start in parsed else markup.inline_facts(body, prose, refs))
             if spans is None or spans:
                 unit["prose_spans"] = spans
-            elif kind == "paragraph":
-                if quantity := claims.quantity(body):
-                    unit["quantity"] = quantity
+            if spans is not None and kind in ("paragraph", "continuation", "warning"):
                 example, actor, conditions = scopes[-1] if scopes else (None, None, ())
-                intro = claims.premise(lines[start], start + 1) if not example else None
-                offset = len(lines[start]) + 1 if intro else 0
-                if intro and end == start + 1:
-                    lead = intro
-                elif propositions := claims.propositions(body, example, actor, offset):
+                intro, offset = None, 0
+                if spans or kind != "paragraph":
+                    propositions = [] if example else claims.marked_conditions(body, spans, kind == "warning")
+                else:
+                    if quantity := claims.quantity(body):
+                        unit["quantity"] = quantity
+                    intro = claims.premise(lines[start], start + 1) if not example else None
+                    if intro:
+                        offset = len(lines[start]) + 1
+                        if end == start + 1:
+                            lead = intro
+                    propositions = [] if lead else claims.propositions(body, example, actor, offset)
+                if propositions:
                     unit["propositions"] = propositions
-                    if candidate := intro or previous:
+                    if kind == "paragraph" and (candidate := intro or previous):
                         lead = claims.attach_lead(propositions, body, offset, candidate)
                     if conditions and not example:
                         unit["premises"] = conditions

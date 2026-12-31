@@ -631,6 +631,40 @@ class StatementRoles(Knowledge):
             self.assertEqual(pair["constraint"]["relation"], expected, bound)
 
 
+class FormattedConditions(Knowledge):
+    def test_punctuation_is_masked_only_for_parsing_and_different_keys_stay_distinct(self):
+        body = "If `f(x, y). ok?` is set, see [the guide](guide.md#go) and ![map](pic.png)."
+        self.write("a.md", body)
+        self.write("b.md", body.replace("x, y", "y, x"))
+        self.write("guide.md", "# Go")
+        self.write("pic.png", b"image")
+        review = self.view("a.md", query=":1")["proposition_review"]
+        self.assertEqual(review["count"], 0)
+        row, = review["selected"]
+        self.assertEqual(row["evidence"]["condition"], "`f(x, y). ok?` is set")
+        self.assertEqual(row["evidence"]["consequence"], body.split("set, ")[1][:-1])
+        self.assertEqual(row["evidence"], {k: body[a:b] for k, (a, b) in row["fields"].items()})
+        links = {f["detail"]["raw"] for f in self.graph()[0].facts if f["kind"] == "doc.link"}
+        self.assertTrue({"guide.md#go", "pic.png"} <= links)
+        self.assertEqual((self.root / "a.md").read_bytes(), body.encode())
+
+    def test_marked_literals_never_supply_triggers_or_numeric_constraints(self):
+        for body in ("`If paid, delete the file.`", "[If paid, delete it.](a.md)", "If `paid, delete it`.",
+                     "If `paid`, delete it?", "Members must borrow at most five books daily. See [info](a.md).",
+                     "# 示例\n\n如果已支付，打开[文档](a.md)。"):
+            self.write("a.md", body)
+            self.assertFalse(any(f["detail"].get("propositions") for f in self.graph()[0].facts
+                                 if f["kind"] == "doc.unit"), body)
+
+    def test_visible_condition_in_later_sentence_and_warning(self):
+        for body in ("用 `x` 传值。如果已认证，打开[控制台](ui.md)。", "WARNING:\n如果已认证，打开[控制台](ui.md)。"):
+            self.write("a.md", body)
+            row, = self.view("a.md", query=":1")["proposition_review"]["selected"]
+            self.assertEqual(row["evidence"]["condition"], "已认证")
+            self.assertEqual(row["sentence_line"], 1 + body.count("\n"))
+            self.assertEqual(row["kind"], "conditional")
+
+
 class ConditionScope(Knowledge):
     rule = "企业用户每天最多导出10份报表。"
 

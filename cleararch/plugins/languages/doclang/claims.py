@@ -128,7 +128,8 @@ _UNSAFE = re.compile(
 _BREAK = re.compile(r"[。！？!?；;]|\.(?=\s|$)|\Z")
 _GUARD = re.compile(
     r"(?P<trigger>" + _TRIGGER + r"|只要|只有|除非|(?:only if|if|when|unless)\b)\s*"
-    r"(?P<condition>[^，,]{2,150})[，,]\s*(?P<consequence>.{2,220}?)"
+    r"(?P<condition>[^，,]{2,150}(?:,\s+(?:for example|such as)\s+[^，,]{2,90})?)"
+    r"[，,]\s*(?P<consequence>.{2,220}?)"
     r"(?:[，,]\s*(?P<otherwise>(?:否则|otherwise\b).{1,100}))?", re.I | re.S)
 _MODAL = re.compile(
     r"(?P<actor>[\w -]{1,72}?)\s*(?P<modal>必须|不得|禁止|不允许|不能|不应|应当|可以|只能|"
@@ -144,14 +145,33 @@ def _record(kind, identity, match, start, **data):
                        for k, v in match.groupdict().items() if v}, **data}
 
 
-def _qualitative(sentence, start):
+def marked_conditions(body, spans, warning=False):
+    """Only expose conditional candidates in formatted prose, never numeric inference."""
+    if len(body) > 4096 or ("," not in body and "，" not in body):
+        return []
+    folded = body.lower()
+    if not any(word in folded for word in ("如果", "若", "当", "只有", "只要", "除非", "if", "when", "unless")):
+        return []
+    mask = list(body)
+    for a, b, *_ in spans:
+        mask[a:b] = "■" * (b - a)
+    text = "".join(mask)
+    prefix = re.match(r"(?:warning|caution|注意|警告)\s*[:：]\s*", text, re.I) if warning else None
+    cursor = prefix.end() if prefix else 0
+    return propositions(text, start=cursor, original=body)
+
+
+def _qualitative(sentence, start, original=None):
     """Record surface form. A modal can express ability, permission or speculation."""
     if re.search(r"[`<>{}\[\]*|]|\.\.|…|[:：]$", sentence):
         return None
     if m := _GUARD.fullmatch(sentence):
-        # Compare statements with the same premise, not just the same conclusion.
-        # A necessary condition and a sufficient condition remain distinct.
-        return _record("conditional", (m["condition"],), m, start)
+        # Keep the original identifiers in the key even when the punctuation is masked.
+        a, b = m.span("condition")
+        condition = m["condition"] if original is None else original[start + a:start + b]
+        return _record("conditional", (condition,), m, start)
+    if original is not None:
+        return None
     if _LIMIT.search(sentence) or re.match(r"如果|若|只有|除非|只要|当|(?:if|when|unless)\b", sentence, re.I):
         return None
     if m := _MODAL.fullmatch(sentence):
@@ -267,9 +287,9 @@ def _clause(sentence, start, example, heading):
     return item
 
 
-def propositions(body, example_line=None, heading=None, start=0):
+def propositions(body, example_line=None, heading=None, start=0, *, original=None):
     """Keep offsets into the LF-normalized unit, never a second copy of its text."""
-    if len(body) > 4096 or not (example_line or EXEMPT_CUE.search(body) or re.search(
+    if len(body) > 4096 or not (original is not None or example_line or EXEMPT_CUE.search(body) or re.search(
             r"默认|每|滚动|过去|最近|如果|只要|只有|若|除非|当|必须|不得|禁止|允许|不能|不应|可以|只能|"
             r"当前|保证|承诺|例如|假设|比如|示例|"
             r"\b(?:default|if|when|unless|may|must|should|can|cannot|currently|guaranteed|example|suppose)\b", body, re.I)):
@@ -286,7 +306,10 @@ def propositions(body, example_line=None, heading=None, start=0):
         sentence = clause.strip()
         prefix = _EXAMPLE.match(sentence)
         skip = prefix.end() if prefix else 0
-        item = _clause(sentence[skip:], pos + skip, bool(prefix or example_line), heading)
+        if original is not None:
+            item = _qualitative(sentence[skip:], pos + skip, original)
+        else:
+            item = _clause(sentence[skip:], pos + skip, bool(prefix or example_line), heading)
         # Only a continuous run of limits for the same audience can share a heading.
         if heading:
             actor = item["fields"].get("actor") if item else None

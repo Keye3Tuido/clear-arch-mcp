@@ -164,6 +164,8 @@ def _architecture(data: dict) -> list[str]:
                                 marker += f" [{field}: {', '.join(map(str, row[field]))}]"
                         if "site_theme_line" in row:
                             marker += f" [active theme at mkdocs.yml:{row['site_theme_line']}]"
+                    elif row["action"] == "review_external_navigation":
+                        marker += " [site entry now external, verify archive coverage and relative links before moving]"
                     elif row["action"] == "review_site_navigation":
                         marker += f" [new page unlisted, check navigation at line {row['site_group']}]"
                     elif row["action"] == "review_navigation":

@@ -282,10 +282,11 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
     result = knowledge.describe(facts, focus, query, context=lookup is not None, deps=graph.deps, offset=offset,
                                 matched=points)
 
-    def site_for(dirty, limits):
+    def site_for(dirty, limits, reviews=None):
         public = (f["file"] for f in facts if f["kind"] == "doc.file"
                   and navigation.public_manual(f["file"]))
-        return site_navigation.inspect(root, public, dirty, doc_base, limits, facts)
+        return site_navigation.inspect(root, public, dirty, doc_base, limits, facts,
+                                       reviews=reviews, visible=navigation.public_document)
 
     if groups and points and (not paths or from_code):
         limits = set()
@@ -321,7 +322,7 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         leads = navigation.proposition_leads(facts, scope, edited) if ordinary else ()
         site, listed, unlisted = None, {}, ()
         if ordinary and dirty:
-            site, listed, unlisted = site_for(dirty, limits)
+            site, listed, unlisted = site_for(dirty, limits, reviews)
         if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file, leads=leads,
                                         edited=edited, mentions=mentions, evidence=evidence, reviews=reviews,
                                         lost_anchors=replacements.lost_anchors,

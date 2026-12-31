@@ -518,8 +518,12 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             limits.add("behavior_budget")
 
 
+def public_document(name):
+    return not _private(Path(name))
+
+
 def public_manual(name):
-    return not _private(Path(name)) and not doc_plan.is_archive(name)
+    return public_document(name) and not doc_plan.is_archive(name)
 
 
 def navigation_gaps(facts, edited):

@@ -185,6 +185,8 @@ Commander.js 的 [选项存储方式变更](https://github.com/tj/commander.js/c
 
 [p-queue 的事件条件变更](https://github.com/sindresorhus/p-queue/commit/aeedf53ccdbff336dfbacdea13cee24516f87978) 用于复测同一调用影响多种事件时的默认定位。将 `ARCH4DOCS_HISTORY` 指向包含 `p-queue` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_event_guard_covers_every_changed_event`。同一测试类的 `test_queue_return_contract_points_to_general_result` 使用[返回契约变更](https://github.com/sindresorhus/p-queue/commit/36e83aa7c58deed3be055001e4786eed5bc17281)，验证通用返回说明与源码注释的对应位置。两项复测均不计入新样本成绩。
 
+[Starlette 的发布记录迁移](https://github.com/encode/starlette/commit/c150aac30f5933b51147745f7810363676076db8) 用于检查站点入口转向外部服务后，能否找到仍留在本地的历史页面。将 `ARCH4DOCS_HISTORY` 指向包含 `starlette` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_starlette_external_navigation_preserves_archived_links`。测试在临时副本中迁移页面，核对正文、相对链接与锚点。
+
 | 来源 | 版本 | 该版本的上游许可 |
 | --- | --- | --- |
 | [p-queue](https://github.com/sindresorhus/p-queue/tree/7f272ab5ff2254c0dc2537b7977e88ede1cd55e8) | 7f272ab | [MIT](https://github.com/sindresorhus/p-queue/blob/7f272ab5ff2254c0dc2537b7977e88ede1cd55e8/license) |

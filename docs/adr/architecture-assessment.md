@@ -22,7 +22,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | DEP-10 | auto | pass | no framework base classes or annotations inside |
 | DEP-11 | semantic | review | 0 type or platform switches found in inner layers |
 | CMP-01 | semantic | review | 22 files with many types or methods in scope |
-| CMP-02 | measure | warn | 117 of 150 frequently co-changing file pairs cross component boundaries (8 direct, 20 indirect, 8... |
+| CMP-02 | measure | warn | 119 of 153 frequently co-changing file pairs cross component boundaries (8 direct, 20 indirect, 9... |
 | CMP-03 | measure | info | no interface has 8 or more methods |
 | CMP-04 | measure | info | release metadata: CHANGELOG.md, pyproject.toml |
 | CMP-05 | measure | info | 13 components; changes often span components: consider grouping by change (CCP) |
@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 4 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 3 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -67,7 +67,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 - **DEP-03** `{"inner_abstractions":28,"inner_abstractions_implemented_outside":0,"outward_dependencies":0}`
 - **DEP-06** `{"cross_component_dependencies_from_inner_layers":29,"on_concrete_only":0}`
-- **CMP-02** `{"co_changing_pairs":150,"cross_pairs_with_direct_dependency":8,"cross_pairs_with_indirect_dependency":20,"cross_pairs_without_path":89,"pairs_across_components":117,"pairs_within_components":33,"window_days":90}`
+- **CMP-02** `{"co_changing_pairs":153,"cross_pairs_with_direct_dependency":8,"cross_pairs_with_indirect_dependency":20,"cross_pairs_without_path":91,"pairs_across_components":119,"pairs_within_components":34,"window_days":90}`
 - **CMP-03** `{"interfaces":30,"max_methods":7,"wide_interfaces":0}`
 - **CMP-04** `{"change_log":true,"found":["CHANGELOG.md","pyproject.toml"],"version_file":true}`
 - **CMP-05** See full assessment for detailed metrics.
@@ -93,9 +93,9 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 将返回契约表达为待核实的行为 Reason: 领域只识别契约这一概念，语言专有注释及方法语法不进入领域规则。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 分离源码契约匹配与维护清单优先级 Reason: 应用层核对声明及旧句，领域只将可核对的直接证据排序，输出由适配器负责。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 独立处理返回契约的识别与绑定 Reason: 变更识别不访问仓库，手册定位复用已有读取限额和可见段落过滤。
-- **DEP-07** [evidence matches] (2027-01-01, agent): 复用只读源码端口和文档坐标 Reason: 比对只在请求内保留旧句，外部提示只有文件位置和契约类型，不传递注释或 AST。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 导航置换只触发复核 Reason: 配置变更不表示正文已迁移。使用原有审查动作结构，不把服务名称引入领域。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 将归档可见性与普通维护范围分开 Reason: 仅当站点入口改指外部服务时考虑历史页，普通维护保留原筛选。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 导航迁移归入站点导航模块 Reason: 两版配置共用解析与限额，外部地址仅判断协议，结果不包含目标内容。
+- **DEP-07** [evidence matches] (2027-01-01, agent): 复用已有版本和存储端口 Reason: 读取历史配置前检查对象类型和大小。维护结果只带旧页面路径和配置行号。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 复用单项比较缓存，保留原有风险记录 Reason: 缓存键含基准文件身份和现有源码摘要，选项结果使用不可变元组，不保存帮助正文或语法树。
 - **CMP-06** [evidence matches] (2026-12-31, agent): 保留打包副本和局部操作标签 Reason: 规则文档和包内资源比对一致，MCP 多处重复的输入标签属于各自操作。新增范围说明与协议和用户手册一致。

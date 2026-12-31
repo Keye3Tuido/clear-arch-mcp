@@ -1105,6 +1105,41 @@ class OrdinaryMaintenance(Knowledge):
         self.write(index, links + "- [新增](new.md)\n")
         self.assertFalse(gaps())
 
+    def test_external_navigation_reviews_retained_pages_only_for_a_unique_switch(self):
+        config = ("nav:\n  - Start: index.md\n  - Guide: guide.md\n  - Updates: release-notes.md\n"
+                  "  - Keys: secrets.md\n  - FAQ: faq.md\n")
+        self.write("mkdocs.yml", config)
+        for page in ("index", "guide", "release-notes", "secrets", "faq"):
+            self.write(f"docs/{page}.md", "# Page\n")
+        self.commit()
+        remote = "https://example.org/private-detail"
+        changed = config.replace("release-notes.md", remote).replace("secrets.md", remote).replace("faq.md", remote)
+        self.write("mkdocs.yml", changed)
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            hits = [(r["file"], r["target_line"]) for r in docs["maintenance"]["items"]
+                    if r["action"] == "review_external_navigation"]
+            self.assertEqual(hits, [("docs/release-notes.md", 4), ("docs/faq.md", 6)])
+            self.assertNotIn("private-detail", str(docs))
+            self.assertNotIn("secrets.md", str(docs["maintenance"]))
+        self.assertNotIn("review_external_navigation", str(self.view("docs/guide.md")))
+        for suffix in ("  - Updates: https://example.org/other\n", "  - Keep: release-notes.md#old\n"):
+            self.write("mkdocs.yml", config.replace("release-notes.md", remote) + suffix)
+            self.assertNotIn("review_external_navigation", str(self.view().get("maintenance")))
+        self.write("mkdocs.yml", config.replace("release-notes.md", remote))
+        (self.root / "docs/release-notes.md").rename(self.root / "CHANGELOG.md")
+        self.assertNotIn("review_external_navigation", str(self.view().get("maintenance")))
+
+    def test_external_navigation_does_not_match_ambiguous_old_labels_or_renames(self):
+        nav = ("nav:\n  - Start: index.md\n  - Guide: guide.md\n  - Book: a.md\n"
+               "  - Book: b.md\n  - Old: c.md\n")
+        self.write("mkdocs.yml", nav)
+        for name in ("index", "guide", "a", "b", "c"):
+            self.write(f"docs/{name}.md", "# Topic\n")
+        self.commit()
+        self.write("mkdocs.yml", nav.split("  - Book")[0] +
+                   "  - Book: https://example.org/\n  - New: https://example.org/new\n")
+        self.assertNotIn("review_external_navigation", str(self.view().get("maintenance")))
+
     def test_site_navigation_only_flags_new_pages_and_rechecks_config_without_cache(self):
         config = "site_name: Local\ndocs_dir: pages\nnav:\n  - 中文指南:\n    - One: a.md\n    - './b.md'\n"
         self.write("mkdocs.yml", config)

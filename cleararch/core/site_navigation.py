@@ -5,22 +5,25 @@ import re
 from . import ports, yamlsubset
 
 
-def _entries(items, positions, group):
+def _entries(items, positions, group, labels):
     for item in items:
         line = next(positions, None)
         if line is None:
             raise ValueError("missing navigation position")
+        label = None
         if isinstance(item, dict) and len(item) == 1:
-            item = next(iter(item.values()))
+            label, item = next(iter(item.items()))
         if isinstance(item, list):
-            yield from _entries(item, positions, line)
+            yield from _entries(item, positions, line, labels)
         elif isinstance(item, str):
+            if labels is not None and isinstance(label, str) and label.strip():
+                labels[label] = (item, line) if label not in labels else None
             yield item, line, group
         else:
             raise ValueError("unsupported navigation item")
 
 
-def _parse(raw):
+def _parse(raw, labels=None):
     text = raw.decode("utf-8-sig")
     lines = text.splitlines()
     if len(lines) > 512:
@@ -46,7 +49,7 @@ def _parse(raw):
         else:
             return None
     positions = iter(rows)
-    entries = list(_entries(data["nav"], positions, start))
+    entries = list(_entries(data["nav"], positions, start, labels))
     if not entries or next(positions, None) is not None:
         return None
     plugins = data.get("plugins")
@@ -95,13 +98,60 @@ def _indexes(facts, pages, entries, folder, index):
     return result
 
 
-def inspect(root, pages, dirty, base, limits, facts):
+def _externalized(root, base, folder, labels, entries, pages, limits):
+    """Compare only uniquely labelled entries. Never fetch a destination."""
+    external = {key: pair[1] for key, pair in labels.items()
+                if pair and re.fullmatch(r"https?://[^/\s?#]+(?:[/?#][^\s]*)?", pair[0], re.I)}
+    if not external or not base or base.startswith("-"):
+        return
+    run = ports.vcs().run
+    prior = {}
+    try:
+        listing = run(root, "--literal-pathspecs", "ls-tree", "-lz", base, "--", "mkdocs.yml")
+        if not listing:
+            return
+        mode, kind, oid, size = listing.partition("\t")[0].split()
+        if mode not in ("100644", "100755") or kind != "blob" or int(size) > 32768:
+            limits.add("site_navigation_unverified")
+            return
+        old = _parse(run(root, "cat-file", "blob", oid).encode(), prior)
+    except (ports.VcsError, OSError, ValueError, RecursionError):
+        limits.add("site_navigation_unverified")
+        return
+    if not old or old[0] != folder:
+        limits.add("site_navigation_unverified")
+        return
+
+    def local(value):
+        return value.partition("#")[0].partition("?")[0].removeprefix("./")
+
+    retained = {local(value) for value, _, _ in entries}
+    directories = tuple(value for value in retained if value.endswith("/"))
+    previous = [local(value) for value, _, _ in old[3]]
+    count = 0
+    for key, line in external.items():
+        if not (entry := prior.get(key)):
+            continue
+        path = entry[0].removeprefix("./")
+        page = folder + path
+        if page not in pages or path in retained or path.startswith(directories) or previous.count(path) != 1:
+            continue
+        if count >= 16:
+            limits.add("site_navigation_unverified")
+            break
+        count += 1
+        yield {"file": page, "line": 1, "action": "review_external_navigation",
+               "target": "mkdocs.yml", "target_line": line, "touches_edit": True}
+
+
+def inspect(root, pages, dirty, base, limits, facts, *, reviews=None, visible=None):
     """Only use known public document paths. Never follow a path from YAML."""
     raw = ports.storage().source(root, Path("mkdocs.yml"), 32768)
     if not raw:
         return None, {}, []
+    labels = {} if reviews is not None and "mkdocs.yml" in dirty else None
     try:
-        parsed = _parse(raw)
+        parsed = _parse(raw, labels)
     except (ValueError, RecursionError):
         limits.add("site_navigation_unverified")
         return None, {}, []
@@ -126,6 +176,10 @@ def inspect(root, pages, dirty, base, limits, facts):
         siblings.setdefault(Path(page).parent, []).append(pair[1] if pair else None)
     if len(listed) < 2:
         return None, {}, []
+    if labels and visible:
+        # Historical pages are outside ordinary edits but can lose their site entry.
+        known = {f["file"] for f in facts if f["kind"] == "doc.file" and visible(f["file"])}
+        reviews.extend(_externalized(root, base, folder, labels, entries, known, limits))
     site = {"file": "mkdocs.yml", "line": first, "end": last}
     delegated = {folder + value for value, _, _ in entries if value.endswith("/")}
     if indexes:
@@ -164,7 +218,8 @@ def attach(result, site, listed, rows, *, search=False):
     for row in rows:
         path = row["file"]
         pair = listed.get(path)
-        if path in locations or not pair and row.get("action") != "review_site_navigation":
+        if path in locations or not pair and row.get("action") not in (
+                "review_site_navigation", "review_external_navigation"):
             continue
         position = {}
         if pair:

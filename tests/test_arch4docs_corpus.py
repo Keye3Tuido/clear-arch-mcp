@@ -818,6 +818,32 @@ class HistoricalChanges(Documents):
         self.commit()
         return git
 
+    def test_starlette_external_navigation_preserves_archived_links(self):
+        if not (Path(os.environ["ARCH4DOCS_HISTORY"]) / "starlette").is_dir():
+            self.skipTest("requires starlette under ARCH4DOCS_HISTORY")
+        revision = "c150aac30f5933b51147745f7810363676076db8"
+        git = self.restore_site("starlette", revision)
+        self.write("mkdocs.yml", git("show", revision + ":mkdocs.yml"))
+        docs = service.context(self.root)["architecture"]["documents"]
+        row, = [r for r in docs["maintenance"]["items"] if r["action"] == "review_external_navigation"]
+        self.assertEqual((row["file"], row["target_line"]), ("docs/release-notes.md", 56))
+
+        def links(page):
+            return sorted((d["status"], d.get("target") or d["raw"], d.get("fragment", ""))
+                          for f in self.graph()[0].facts if f["file"] == page and f["kind"] == "doc.link"
+                          for d in [f["detail"]])
+
+        before = links(row["file"])
+        self.assertEqual(sum(status == "resolved" for status, _, _ in before), 2)
+        source = self.root / row["file"]
+        raw = source.read_bytes()
+        moved = self.write("CHANGELOG.md", raw.replace(b"](lifespan.md", b"](docs/lifespan.md"))
+        self.assertEqual(moved.read_bytes().replace(b"](docs/lifespan.md", b"](lifespan.md"), raw)
+        source.unlink()
+        self.assertEqual(links("CHANGELOG.md"), before)
+        work = self.check(scope="changed")["architecture"]["documents"].get("maintenance", {})
+        self.assertFalse(any(r["action"] == "review_external_navigation" for r in work.get("items", [])))
+
     def review_new_page(self, project, revision, path, group):
         git = self.restore_site(project, revision)
         self.assertFalse((self.root / path).exists())

@@ -88,6 +88,12 @@ def _facts(path, digest, content):
         body = "\n".join(lines[start:end])
         fingerprint = hashlib.sha256(body.encode()).hexdigest()[:24]
         unit = {"end": end, "type": kind, "content": fingerprint}
+        # API indexes often list bare class names. This is a lookup hint only.
+        if kind == "item" and len(body) <= 140 and (
+                item := re.fullmatch(r"\s*[-+*]\s+([^\W\d]\w*(?:\.[^\W\d]\w*)*)\s*", body)):
+            identifier = item[1]
+            if "." in identifier or "_" in identifier or any(c.isupper() for c in identifier[1:]):
+                unit["identifier"] = identifier
         if kind == "heading":
             section = start
             level, title = detail
@@ -129,6 +135,13 @@ def _facts(path, digest, content):
         yield {"file": path, "line": start + 1, "kind": "doc.unit", "detail": unit}
         if kind in _INERT:
             continue
+        # A quoted heading is addressable, but must not start a new document
+        # section or change the authority of the paragraphs that follow it.
+        if kind == "quote" and (heading := re.fullmatch(
+                r" {0,3}>[ \t]{0,3}#{1,6}[ \t]+([^<>\n]+)", lines[start])):
+            anchor = markup.slug(re.sub(r"\s+#+$", "", heading[1]))
+            if anchor:
+                yield {"file": path, "line": start + 1, "kind": "doc.anchor", "detail": {"name": anchor}}
         if kind == "table" and detail:
             yield {"file": path, "line": start + 1, "kind": "doc.definition", "detail": detail}
         if kind == "destination":
@@ -149,6 +162,9 @@ def _facts(path, digest, content):
                     yield {"file": path, "line": line, "kind": "doc." + fact, "detail": data}
         previous, line, line_start = 0, start + 1, 0
         for offset, ref in links:
+            if (kind == "heading" and ref["syntax"] == "wiki" and ref["raw"].isidentifier()
+                    and title.strip() == "[[" + ref["raw"] + "]]"):
+                ref["notation"] = True
             if offset < previous:
                 previous, line, line_start = 0, start + 1, 0
             line += body.count("\n", previous, offset)

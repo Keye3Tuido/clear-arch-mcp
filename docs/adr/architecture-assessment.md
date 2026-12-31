@@ -22,7 +22,7 @@ Full project. 52 rules assessed: info 19, n/a 3, pass 18, review 7, warn 5.
 | DEP-10 | auto | pass | no framework base classes or annotations inside |
 | DEP-11 | semantic | review | 0 type or platform switches found in inner layers |
 | CMP-01 | semantic | review | 21 files with many types or methods in scope |
-| CMP-02 | measure | warn | 92 of 116 frequently co-changing file pairs cross component boundaries (6 direct, 15 indirect, 71... |
+| CMP-02 | measure | warn | 90 of 114 frequently co-changing file pairs cross component boundaries (6 direct, 15 indirect, 69... |
 | CMP-03 | measure | info | no interface has 8 or more methods |
 | CMP-04 | measure | info | release metadata: CHANGELOG.md, pyproject.toml |
 | CMP-05 | measure | info | 13 components; changes often span components: consider grouping by change (CCP) |
@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 19, n/a 3, pass 18, review 7, warn 5.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 6 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 3 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | info | no module-level or static mutable state in inner layers |
@@ -67,7 +67,7 @@ Full project. 52 rules assessed: info 19, n/a 3, pass 18, review 7, warn 5.
 
 - **DEP-03** `{"inner_abstractions":28,"inner_abstractions_implemented_outside":0,"outward_dependencies":0}`
 - **DEP-06** `{"cross_component_dependencies_from_inner_layers":26,"on_concrete_only":0}`
-- **CMP-02** `{"co_changing_pairs":116,"cross_pairs_with_direct_dependency":6,"cross_pairs_with_indirect_dependency":15,"cross_pairs_without_path":71,"pairs_across_components":92,"pairs_within_components":24,"window_days":90}`
+- **CMP-02** `{"co_changing_pairs":114,"cross_pairs_with_direct_dependency":6,"cross_pairs_with_indirect_dependency":15,"cross_pairs_without_path":69,"pairs_across_components":90,"pairs_within_components":24,"window_days":90}`
 - **CMP-03** `{"interfaces":30,"max_methods":7,"wide_interfaces":0}`
 - **CMP-04** `{"change_log":true,"found":["CHANGELOG.md","pyproject.toml"],"version_file":true}`
 - **CMP-05** See full assessment for detailed metrics.
@@ -93,11 +93,8 @@ Full project. 52 rules assessed: info 19, n/a 3, pass 18, review 7, warn 5.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2026-12-31, agent): 保留 checks、extract 字段。 Reason: README 与 docs/plugins 这五处是插件协议的命令名，未绑定具体实现类。
-- **CLS-01** [evidence matches] (2026-12-31, agent): 复用当前配置接口和历史复核。 Reason: assess 按证据令牌匹配，ports 增补存储入口。changes、metrics、rules 与 config 共同缩小读取契约，保留文档大候选集相交优化，不另增规则开关。
+- **CLS-01** [evidence matches] (2026-12-31, agent): 在已有文档上下文默认提供直接关联证据。 Reason: core/documents 负责把路径、查询与变更范围交给领域模块。domain/doc_plan 统一处理优先级、截断和直接证据；不会把关键词推断为真实依赖。 domain/documents...
 - **CMP-01** [evidence matches] (2026-12-31, agent): 按使用方区分配置、图、评估与接入。 Reason: core/config、graph、ports 服务项目分析，domain/config 已按读取能力拆分协议，assessment 与 model 服务规则评估，mcp_server 与 updates 分别负责接入与安装。测试按命...
+- **CMP-06** [evidence matches] (2026-12-31, agent): 保留发行镜像与独立工具输入标签。 Reason: 规则和来源的 8+7 个段落分别随包分发并有一致性校验。docs/mcp.md 的三处输入标签具有独立上下文。
+- **CLS-03** [evidence matches] (2026-12-31, agent): 保留 checks、extract 字段。 Reason: README 与 docs/plugins 这五处是插件协议的命令名，未绑定具体实现类。
 - **DEP-07** [evidence matches] (2026-12-31, agent): 可保留内层诊断对象。 Reason: baseline、checks、documents、extraction 与 ports 内部传递 Violation，risk_review.apply 在用例内处理 Inputs、Evaluation。插件响应在 plugin_results 校验转换，未向 MCP 直接暴露内部对象。
-- **CMP-06** [historical] (2026-12-31, agent): 保留各工具的输入标签。 Reason: docs/mcp.md 第 66、78、104 行各自标记不同工具的参数段，不能集中替换。
-- **TST-02** [historical] (2026-12-31, agent): 用例直接驱动，协议进程与文件写入隔离测试。 Reason: 使用临时目录验证链接、顺序、原子替换失败、导出和语义变更。
-- **BND-02** [historical] (2026-12-31, agent): 查询结果来自同一份项目图，文本适配器只格式化。 Reason: 核实 reports.context 与 output 的证据和结构化结果。
-- **DEP-11** [historical] (2026-12-31, agent): 插件分派经既有目录和清单，链接问题与文档语义集中处理。 Reason: 增量范围和严格复核都需要文档反向引用，后续分别复核两种范围。

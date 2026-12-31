@@ -76,8 +76,14 @@ INSTRUCTIONS = (
     "For CMP-02 and DEC-03, report current paths and historical evidence. Only after verifying every item "
     "and testing the fix, include its review_token and reason in decisions. Keep unresolved risks open. "
     "Answer checklist and batch reviews in arch_record_decision. "
-    "For knowledge documents, inspect architecture.documents and the original units. Separate references from "
-    "dependencies. Record only evidence-backed doc_relations. Use arch_organize only for requested document edits. "
+    "Treat project documents as constraints on ordinary code and requirement changes. Inspect "
+    "architecture.documents.maintenance and impact before editing and on recheck. Read both endpoints. "
+    "Maintain directly affected code and documentation together by default without asking for a separate "
+    "prompt or routine approval. Respect narrower instructions and project rules. Never infer authority "
+    "from matches alone. Preserve meaning, attribution, conditions, exceptions, sequence, links, assets "
+    "and unknown syntax. Use ordinary edits for content and preview structural edits with arch_organize. "
+    "Record verified doc_relations. If authority or loss is genuinely ambiguous, keep disputed content "
+    "and ask only about the unresolved choice. Leave unrelated files alone. "
     "By default, track `arch.yml` and `.cleararch/` in Git, including archives, unless project policy says otherwise. Exclude `.cleararch/arch.lock`. "
     "Review layout_evidence examples and caller directions against source roles. Do not confirm a "
     "blanket layer or guess roles to clear findings. Leave uncertain components pending and continue. "
@@ -293,6 +299,7 @@ def build() -> MCPServer:
 
     @srv.tool(annotations=MAINTAIN, description=(
         "Start here. Pass query with symbols or command names for definition, caller, test and doc locations. "
+        "Read applicable contracts and affected docs in architecture.documents.maintenance by default. "
         "Optional paths for layer rules and DocLang units. Use paths plus query=':line' for an exact location. "
         "Select one code declaration line to find possible document uses without supplying keywords. "
         "Read the source before using doc_relations. Candidates do not establish authority."))
@@ -446,7 +453,9 @@ def build() -> MCPServer:
     @srv.prompt(description="Maintain a knowledge document with the current Agent. Optional editorial constraints.")
     def doclang(instructions: str = "") -> str:
         return (
-            "For library maintenance start with arch_context(doc_plan=true). Inspect coverage and plan.items. "
+            "For ordinary changes maintain the affected contracts, implementation and guides together. "
+            "Use arch_context with task identifiers and paths. Only for a library-wide review use "
+            "arch_context(doc_plan=true). Inspect coverage and plan.items. "
             "Recheck stale evidence and resolve contradictions before consolidating copies. Review access from "
             "the reader's entry page, separate unrelated topics and keep ordered procedures together. "
             "After each edit refresh the plan from the first page. Counts do not determine authority. "

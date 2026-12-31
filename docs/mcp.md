@@ -57,7 +57,9 @@ MCP 只能提供工具，不能强制 AI 调用。AI 可能跳过检查直接提
 
 变更使依赖证据过期或明确的使用链接失效时，查看 `impact.review` 和 `unit_impact.review`。`additional` 给出有效依赖之外还需复核的文件数，`examples` 按离失效环节的步数展示路径。先核实失效位置，再沿路径检查下游。
 
-要规划整个知识库的维护，传 `doc_plan=true`，省略 `query` 和 `doc_terms`。`architecture.documents.plan` 给出入口可达性、问题数量和按优先级排列的原文位置。用 `paths` 缩小范围，`doc_offset` 翻页。见[知识库规划](doclang.md#从整个知识库开始)。
+日常开发沿用普通查询和变更检查。针对当前路径的直接约束、待复核关系和标识符线索见 `architecture.documents.maintenance`，跨文件影响见 `impact`。`possible_use` 只用于定位原文，不能据此自动改写。Agent 默认一并维护已核实受影响的内容，遵守项目规则和用户限定范围。
+
+仅在规划整个知识库时传 `doc_plan=true`，省略 `query` 和 `doc_terms`。`architecture.documents.plan` 给出入口可达性、问题数量和按优先级排列的原文位置。用 `paths` 缩小范围，`doc_offset` 翻页。见[知识库规划](doclang.md#从整个知识库开始)。
 
 选中代码声明行时，例如 `paths=["api.py"]`、`query=":1"`，可通过 `architecture.documents.occurrences` 查看[可能遗漏的说明](doclang.md#从代码声明查找可能遗漏的说明)。同名声明数量和证据类型帮助判断是否值得追踪。
 

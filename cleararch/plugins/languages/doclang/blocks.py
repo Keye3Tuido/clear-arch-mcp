@@ -15,6 +15,7 @@ _HTML_BLOCK = re.compile(
     r"figcaption|figure|footer|form|header|html|main|nav|ol|section|summary|table|tbody|td|th|thead|tr|ul)"
     r"(?=[\s/>]|$)", re.I)
 _DIRECTIVE = re.compile(r"^\s*(?:[:]{3,}|\$\$|\{%|\{\{[<%])")
+_API_DIRECTIVE = re.compile(r"^::: +[^\W\d]\w*(?:\.[^\W\d]\w*)+\s*$")
 _REF_START = re.compile(r"^ {0,3}\[[^\]\n]+\]:[ \t]*$")
 _QUOTE = re.compile(r" {0,3}>[ \t]?")
 _FENCE = re.compile(r"^ {0,3}(`{3,}(?![^`]*`)|~{3,})")
@@ -150,6 +151,9 @@ def parts(lines):
 
 def _blocks(lines):
     scan = markup.block_scan(lines)
+    # A paired extension fence takes precedence over a standalone API directive.
+    last_close = next((n for n in reversed(range(len(lines)))
+                       if re.fullmatch(r"\s*:{3,}\s*", lines[n])), -1)
     i, parents = 0, []
     while i < len(lines):
         start, raw = i, lines[i]
@@ -183,6 +187,13 @@ def _blocks(lines):
                 if closing.match(nxt):
                     break
             yield start, i, "literal", None
+            continue
+        if not parents and start > last_close and _API_DIRECTIVE.fullmatch(line):
+            # Only indented options belong to this directive. Do not import the
+            # named object or guess the anchors produced by a documentation build.
+            while i < len(lines) and (not lines[i].strip() or lines[i].startswith(("    ", "\t"))):
+                i += 1
+            yield start, i, "opaque", None
             continue
         if end := _opaque_end(line):
             if not end.search(line.lstrip()[2:]):

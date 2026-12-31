@@ -67,6 +67,12 @@ def _architecture(data: dict) -> list[str]:
             n = docs["totals"]
             lines.append(prefix + f"DocLang: {n.get('file', 0)} documents, {n.get('definition', 0)} definitions, "
                          f"{n.get('link', 0)} references, {n.get('candidate', 0)} comparison candidates.")
+            if work := docs.get("maintenance"):
+                lines.append(f"Related document evidence ({work['total']}). Verify scope before editing. "
+                             "Possible uses alone do not establish dependencies.")
+                for row in work["items"]:
+                    target = " -> " + row["target"] if row.get("target") else ""
+                    lines.append(f"{row['action']} {row['file']}:{row['line']}{target}")
             if plan := docs.get("plan"):
                 lines.append(f"Review {plan['total']} items across {plan['selected_files']} selected documents. "
                              "Read both sides before choosing an authority.")

@@ -169,6 +169,17 @@ def describe(root, graph, selected, lookup=None):
     points = {(r["file"], r["line"]) for r in matches["occurrences"]} if groups else None
     result = knowledge.describe(facts, focus, query, context=lookup is not None, deps=graph.deps, offset=offset,
                                 matched=points)
+    if not groups and not query.strip().startswith(":"):
+        # Explicit paths take precedence. Do not mix unrelated worktree edits into a search.
+        scope = focus if paths or query.strip() else set(selected or ())
+        cross_file = not paths
+        if paths and query.strip():
+            pages = {f["file"] for f in facts if f["kind"] == "doc.file"}
+            cross_file = any(p in graph.files and p not in pages for p in focus)
+        if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file):
+            result["maintenance"] = work
+            if work["total"] > offset + len(work["items"]):
+                result["next_offset"] = offset + len(work["items"])
     if matches:
         result.update(matches)
         if result.get("search", {}).get("more"):

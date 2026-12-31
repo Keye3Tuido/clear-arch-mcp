@@ -72,6 +72,75 @@ def emit(case, **data):
 
 
 class LibraryQuality(Documents):
+    def test_formal_notation_in_a_heading_needs_evidence_before_repair(self):
+        self.write("spec.md", "### [[Slot]]\n\nThe field is `[[Slot]]`.\n")
+        self.write("wiki.md", "See [[Slot]].\n")
+        def links():
+            graph, _ = self.graph()
+            return {f["file"]: f["detail"]["status"] for f in graph.facts if f["kind"] == "doc.link"}
+        self.assertEqual(links(), {"spec.md": "ambiguous", "wiki.md": "missing-file"})
+        d = service.context(self.root, ["spec.md"])["architecture"]["documents"]
+        self.assertEqual(d["maintenance"]["items"][0]["action"], "disambiguate")
+        self.write("Slot.md", "# Slot\n")
+        self.assertEqual(links(), {"spec.md": "resolved", "wiki.md": "resolved"})
+
+    def test_api_options_stay_opaque_but_do_not_hide_remaining_contracts(self):
+        self.write("api.md", "# Manual\n\n::: package.events.on_build\n"
+                   "    options:\n        sample: [demo](hidden.md)\n\n"
+                   "## Events\n\n> #### custom_dir\n\nUses: [Terms](terms.md)\n")
+        self.write("terms.md", "# Terms\n")
+        self.write("guide.md", "[Events](api.md#events) and [option](api.md#custom_dir)\n")
+        self.write("extension.md", "::: example.panel\n\n[hidden](hidden.md)\n\n:::\n")
+        graph, issues = self.graph()
+        self.assertFalse(issues)
+        self.assertEqual([(e.src, e.dst) for e in graph.deps], [("api.md", "terms.md")])
+        self.assertFalse(any(f["kind"] == "doc.unit" and f["detail"].get("title") == "custom_dir"
+                             for f in graph.facts))
+
+    def test_manual_index_and_reference_captions_supply_only_weak_evidence(self):
+        self.write("lib.py", "class UploadError(Exception): pass\n")
+        self.write("ref.md", "# UploadError\n")
+        self.write("client.md", "See [the exception][err].\n\n[err]: ref.md#uploaderror\n")
+        self.write("index.md", "* Public\n    * UploadError\n")
+        self.write("indented.md", "    * UploadError\n")
+        self.write("sample.md", "```\n* UploadError\n```\n")
+        view = service.context(self.root, ["lib.py"], query="UploadError")["architecture"]["documents"]
+        items = view["maintenance"]["items"]
+        self.assertEqual({r["file"] for r in items}, {"ref.md", "client.md", "index.md"})
+        self.assertEqual({r["action"] for r in items}, {"possible_use"})
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_ordinary_change_surfaces_contract_even_with_a_different_task_identifier(self):
+        self.write("lib.py", "LIMIT = 20\n")
+        self.write("policy.md", "# Rate\n\nLIMIT: 20\n")
+        self.write("guide.md", "Uses: [Rate](policy.md#rate)\n")
+        self.commit()
+        view = service.context(self.root, ["lib.py"], query="redirects")["architecture"]["documents"]
+        self.assertEqual(view["maintenance"]["items"][0]["file"], "policy.md")
+        self.write("lib.py", "LIMIT = 30\n")
+        for report in (service.context(self.root), self.check(scope="changed")):
+            items = report["architecture"]["documents"]["maintenance"]["items"]
+            self.assertEqual([(p["file"], p["action"]) for p in items], [("policy.md", "compare")])
+        view = service.context(self.root, ["policy.md"])["architecture"]["documents"]
+        self.assertEqual(view["maintenance"]["items"][0]["action"], "constraint")
+        self.assertEqual(view["impact"]["dependencies"], 1)
+
+    def test_ordinary_symbol_lookup_includes_qualified_spellings_without_creating_edges(self):
+        self.write("client.py", "class UploadError(Exception): pass\n")
+        for i in range(15):
+            self.write(f"guide{i}.md", "Catch `api.UploadError` here.\n")
+        self.write("more.md", "Catch `OtherUploadError` here.\n")
+        self.write("notes.md", "```py\nraise UploadError()\n```\n")
+        def view(name, offset=0):
+            return service.context(self.root, [name], query="UploadError",
+                                   doc_offset=offset)["architecture"]["documents"]
+        page = view("client.py")
+        rows = page["maintenance"]["items"] + view("client.py", page["next_offset"])["maintenance"]["items"]
+        self.assertEqual({x["file"] for x in rows}, {f"guide{i}.md" for i in range(15)})
+        self.assertTrue(all(x["action"] == "possible_use" for x in rows))
+        self.assertNotIn("maintenance", view("more.md"))
+        self.assertFalse(self.graph()[0].deps)
+
     def test_plan_prioritizes_evidence_and_converges_after_verified_edits(self):
         self.write("README.md", "# Help\n\n[Join](join.md)\n\n![Logo](old.png)\n")
         self.write("logo.png", b"image")

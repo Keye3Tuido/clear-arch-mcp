@@ -145,6 +145,10 @@ class Index:
                 return {"status": "ambiguous", "candidates": choices, "count": len(choices)}
             if choices:
                 path = choices[0]
+            elif detail.get("notation"):
+                # A bare [[identifier]] heading can name a formal notation.
+                # Keep it visible for review without inventing a missing file.
+                return {"status": "ambiguous", "candidates": ()}
             elif not posixpath.splitext(path)[1]:
                 path += ".md"
         if path in self.directories:
@@ -217,5 +221,7 @@ def problem(fact: dict) -> Violation | None:
     return Violation(
         "DOC-LINK", fact["file"], fact["line"], f"{status}:{name}",
         f"DocLang {status} ({data['role']}): {name}",
-        "Verify the intended destination in this checkout. Repair the reference or restore the resource.",
+        ("Check whether the heading is literal notation or a Wiki reference. Preserve it until verified."
+         if data.get("notation") and status == "ambiguous" else
+         "Verify the intended destination in this checkout. Repair the reference or restore the resource."),
         "warning", files=paths)

@@ -784,6 +784,8 @@ class Semantics(Documents):
                     self.assertFalse(r.is_error, str(r.content)[:512])
                     return r.structured_content
 
+                instructions = client.instructions
+                self.assertIn("Maintain directly affected code and documentation together by default", instructions)
                 v = (await call("arch_context"))["architecture"]["documents"]
                 more = (await call("arch_context", doc_offset=12))["architecture"]["documents"]
                 self.assertEqual(more["offset"], 12)

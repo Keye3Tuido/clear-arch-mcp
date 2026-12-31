@@ -103,9 +103,10 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                     row[k] = data[k]
             bucket.append(row)
     for row in reviews:
-        seen.add((row["file"], row["line"], row["action"], None, None, None))
+        seen.add((row["file"], row["line"], row["action"], row.get("target"), row.get("target_line"),
+                  row.get("edited_name")))
         priority += 1
-        buckets["edited_risk"].append(row)
+        buckets["review_addition" if row["action"] == "review_deprecation" else "edited_risk"].append(row)
     for row in options:
         seen.add((row["file"], row["line"], row["action"], row["target"], None, None))
         priority += 1

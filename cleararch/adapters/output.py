@@ -147,6 +147,14 @@ def _architecture(data: dict) -> list[str]:
                         marker += f" [compare Git base lines {', '.join(map(str, row['base_lines']))}]"
                         if extra := row.get("additional_base_lines"):
                             marker += f" [{extra} more lines in diff]"
+                    elif row["action"] == "review_deprecation":
+                        status = "marker removed" if row["signal"] == "marker_removed" else "deprecation"
+                        marker += f" [verify {status} for {row['edited_name']}"
+                        if row.get("alias_of"):
+                            marker += f", alias of {row['alias_of']}"
+                        if row.get("since"):
+                            marker += f" since {row['since']}"
+                        marker += "]"
                     elif row["action"] == "review_option_list":
                         marker += f" [check defaults for {', '.join(row['missing_keys'])}]"
                         for field in ("peer_lines", "asset_lines", "example_lines"):

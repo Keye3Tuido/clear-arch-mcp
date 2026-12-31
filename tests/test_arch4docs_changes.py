@@ -633,6 +633,49 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_deprecated_alias_locates_missing_guide_entries_without_inventing_a_version(self):
+        source = "class Store {\n  constructor() {\n    this.oldKey = [];\n  }\n}\n"
+        self.write("lib/store.js", source)
+        for name in ("docs/legacy.md", "CHANGELOG.md", "secrets.md", "packages/other/docs/old.md"):
+            self.write(name, "# Deprecated\n\n## oldKeys\n")
+        self.write("docs/说明.md", "# 已弃用\n\n## store.oldKey\n")
+        self.commit()
+        alias = source.replace("this.oldKey = [];", "this.oldKey = this.newKey;")
+        for suffix in ("", " // not deprecated", " // deprecate later"):
+            self.write("lib/store.js", alias.replace(";", ";" + suffix))
+            self.assertNotIn("review_deprecation", str(self.view().get("maintenance")))
+        self.write("lib/store.js", alias.replace(";", "; // deprecated old name"))
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            row, = [r for r in docs["maintenance"]["items"] if r["action"] == "review_deprecation"]
+            self.assertEqual((row["file"], row["target_line"], row["edited_name"], row["alias_of"]),
+                             ("docs/legacy.md", 3, "oldKey", "newKey"))
+            self.assertNotIn("since", row)
+
+    def test_deprecated_method_overloads_and_reversed_alias_have_distinct_meanings(self):
+        api = "export { Fail as OldFail }; // Deprecated\nclass Session {\n  fetch(): void;\n  fetch(n: number): void;\n}\n"
+        self.write("api.d.ts", api)
+        self.write("docs/old.md", "# Deprecated features\n\n## OldFail\n")
+        self.write("docs/中文.md", "# 弃用\n")
+        self.commit()
+        self.write("api.d.ts", api.replace(" // Deprecated", "").replace("  fetch(", "  /** @deprecated since v2.1 */\n  fetch("))
+        data, summary = reports.context(self.root, [])
+        rows = [r for r in data["architecture"]["documents"]["maintenance"]["items"]
+                if r["action"] == "review_deprecation"]
+        self.assertCountEqual([(r["file"], r["edited_name"], r["signal"], r.get("since")) for r in rows],
+                              [("docs/old.md", "OldFail", "marker_removed", None),
+                               ("docs/old.md", "fetch", "tag", "v2.1"), ("docs/中文.md", "fetch", "tag", "v2.1")])
+        self.assertIn("marker removed", summary)
+        self.assertIn("since v2.1", summary)
+        self.write("docs/old.md", "# Deprecated features\n\n## Withdrawn deprecations\n\n### OldFail\n"
+                   "\n## Current\n\n### fetch()\n")
+        revised = [r for r in self.view()["maintenance"]["items"] if r["action"] == "review_deprecation"]
+        self.assertEqual([(r["file"], r["edited_name"]) for r in revised], [("docs/中文.md", "fetch")])
+        self.write("api.d.ts", api + "/** @deprecated */\n// unrelated\nnext(): void;\n")
+        docs = self.view()
+        self.assertIn("deprecation_unverified", docs["discovery_limits"])
+        self.assertNotIn("review_deprecation", str(docs.get("maintenance")))
+
+
     def test_new_command_flag_checks_only_its_direct_limitations(self):
         old = '@cli.command(name="preview")\n@cli.option("--port")\ndef preview(): pass\n'
         self.write("cli.py", old)

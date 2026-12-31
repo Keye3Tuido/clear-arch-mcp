@@ -93,6 +93,8 @@ INSTRUCTIONS = (
     "check the suggested group and any intentional exclusions before listing a new page. "
     "For review_removed_references use base_lines in the Git base to verify intentional changes or moves. "
     "When additional_base_lines is present, inspect the full diff. Restore accidental losses without adding provenance links. "
+    "For review_deprecation check compatibility, version, examples and contents in each applicable guide. "
+    "An alias does not establish a removal date. A removed marker alone does not reinstate an API. "
     "For review_option_list compare missing_keys with peer_lines and check related figures, examples "
     "and the active theme before editing. Preserve links and attachments. "
     "For previous_link verify whether the other page still needs that URL. "

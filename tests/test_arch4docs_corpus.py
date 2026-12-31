@@ -926,6 +926,37 @@ class CommanderHistory(Documents):
         return subprocess.check_output(["git", "-C", os.environ["ARCH4DOCS_COMMANDER"],
                                         "-c", "core.autocrlf=false", *args])
 
+    def test_source_deprecations_reach_guides_without_query(self):
+        cases = [
+            ("7d234372fb7d23b948a756c572d3350fef19191c", "_args", "alias", "registeredArguments"),
+            ("580286c9f21f72d4b6ff7f3f01fbfb057e94dbe3", "combineFlagAndOptionalValue", "tag", None),
+            ("2e76741f46de787518b2ce321d0ab4d02d1501e3", "InvalidOptionArgumentError",
+             "marker_removed", "InvalidArgumentError"),
+        ]
+        for rev, member, signal, alias in cases:
+            with self.subTest(rev=rev):
+                case = CommanderHistory()
+                case.setUp()
+                self.addCleanup(case.doCleanups)
+                case.restore(rev + "^", manual=True)
+                types = "typings/index.d.ts"
+                case.write(types, self.git("show", rev + "^:" + types))
+                case.commit()
+                for path in (types, "lib/command.js", "index.js"):
+                    case.write(path, self.git("show", rev + ":" + path))
+                docs = service.context(case.root)["architecture"]["documents"]
+                items = docs["maintenance"]["items"]
+                rows = [r for r in items if r["action"] == "review_deprecation"]
+                self.assertCountEqual([(r["file"], r["line"]) for r in rows], [
+                    ("docs/deprecated.md", 143 if signal == "marker_removed" else 1),
+                    ("docs/zh-CN/不再推荐使用的功能.md", 157 if signal == "marker_removed" else 1)])
+                for row in rows:
+                    self.assertEqual((row["edited_name"], row["signal"], row.get("alias_of")),
+                                     (member, signal, alias))
+                    self.assertEqual(row.get("since"), "v15" if signal == "tag" else None)
+                if signal == "tag":
+                    self.assertIn(("docs/options-in-depth.md", 202), [(x["file"], x["line"]) for x in items])
+
     def test_task_lookup_surfaces_both_manuals_and_deprecation_guide(self):
         cases = [
             ("832e62a40e1ee466cb1e2fd083d78e6a1a43cda7", "storeOptionsAsProperties", 1029, 963),

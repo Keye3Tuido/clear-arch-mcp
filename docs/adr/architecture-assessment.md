@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 5 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 2 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -93,9 +93,9 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
+- **CLS-03** [evidence matches] (2027-01-01, agent): 维护计划使用弃用复核动作 Reason: 应用层处理具体声明形式，领域按复核优先级分页。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 将注释变动视为待核对的兼容性信息 Reason: 撤销标记只触发现有条目复核，不推断接口恢复或移除日期。已撤销声明和现行内容分开。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 将弃用识别和指南定位放入同一职责模块 Reason: 调用位置复用已有扫描和分页。信号比较不增加存储层、解析器依赖或持久索引。
+- **DEP-07** [evidence matches] (2027-01-01, agent): 沿用源码读取端口传入有界回调 Reason: 仅在出现独立弃用标记时读取相邻声明，维护结果不返回源码或注释正文。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 复用单项比较缓存，保留原有风险记录 Reason: 缓存键含基准文件身份和现有源码摘要，选项结果使用不可变元组，不保存帮助正文或语法树。
-- **CLS-03** [evidence matches] (2027-01-01, agent): 在应用层解析选项装饰器和配置示例 Reason: 领域只识别命令限制提示，不依赖具体命令框架或配置文件的解析库。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 保留公开需求检索和源码差异触发两种证据 Reason: 私密路径不会提供参数名，公开需求可定位手册中同名标题及样例。直接修饰命令的限制只作为待复核项。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 配置示例定位与命令限制复核分别复用现有解析结果 Reason: 查询只扫描同章节的有限围栏，命令比较沿用已核验源码及手册预算。
-- **DEP-07** [evidence matches] (2027-01-01, agent): 沿用清单读取端口和文档定位证据 Reason: 安装脚本仅静态解析，外部返回安装组名和行号，不携带包版本内容或语法树。
 - **CMP-06** [evidence matches] (2026-12-31, agent): 保留打包副本和局部操作标签 Reason: 规则文档和包内资源比对一致，MCP 多处重复的输入标签属于各自操作。新增范围说明与协议和用户手册一致。

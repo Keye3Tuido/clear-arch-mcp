@@ -179,6 +179,8 @@ HTTPX 的 [SOCKS5 支持](https://github.com/encode/httpx/commit/8dc9b6bd5911443
 
 HTTPX 的 [迭代器签名修正](https://github.com/encode/httpx/commit/deb904dd156157a596290b9a94e91943d6cf316e) 用于检验普通需求能否同时定位同步和异步方法，并将修订后的整页与上游版本逐字节比较。
 
+Commander.js 的 [兼容属性](https://github.com/tj/commander.js/commit/7d234372fb7d23b948a756c572d3350fef19191c)、[方法弃用](https://github.com/tj/commander.js/commit/580286c9f21f72d4b6ff7f3f01fbfb057e94dbe3) 和 [撤回弃用](https://github.com/tj/commander.js/commit/2e76741f46de787518b2ce321d0ab4d02d1501e3) 用于区分源码中的别名、版本标记及标记移除，检查中英文指南和示例位置。
+
 Commander.js 的 [选项存储方式变更](https://github.com/tj/commander.js/commit/832e62a40e1ee466cb1e2fd083d78e6a1a43cda7) 和 [通配命令变更](https://github.com/tj/commander.js/commit/a546970f42082d6ecc617a757bce46bcfe78b25f) 用于检验跨语言手册定位。测试读取两次变更前的文档，用共享示例查找可能需要复核的另一份指南。上游修改范围仅供对照，不能据此认定各语言版本必须同步。
 
 | 来源 | 版本 | 该版本的上游许可 |

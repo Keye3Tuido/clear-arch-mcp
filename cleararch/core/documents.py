@@ -6,7 +6,7 @@ from pathlib import Path
 from cleararch.domain import doc_plan, documents, knowledge
 from cleararch.domain.model import Violation
 
-from . import (additions, behavior, doc_relations, document_edits, navigation, option_lists, ports,
+from . import (additions, behavior, deprecations, doc_relations, document_edits, navigation, option_lists, ports,
                project_metadata, reference_review, site_navigation)
 from .graph import Dep, Graph
 
@@ -164,6 +164,7 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
         return incomplete()
     lines = set()
     references, hunks = set(), {}
+    notices = []
     page = None
     in_hunk = False
     if len(patch) > 2_000_000:
@@ -211,6 +212,8 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
             if row.startswith("+"):
                 if single and previous.startswith("-"):
                     replacements.source_address(page, number, previous[1:], row[1:], limits)
+                if "deprecat" in row.lower() or single and "deprecat" in previous.lower():
+                    deprecations.observe(notices, page, number, row[1:], previous[1:] if single else "", limits)
                 changes.add(page, number, row[1:])
                 number += 1
             navigation.option_names(row[1:], hints, removed=row.startswith("-"))
@@ -227,6 +230,8 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
                 navigation.return_change(previous[1:], row[1:], returns)
         previous = row
     changes.flush()
+    reviews.extend(deprecations.review(notices, facts, navigation.public_manual,
+                                        lambda p: ports.storage().source(root, Path(p), 262144), hints, limits))
     replacements.bind(facts)
     reviews.extend(reference_review.review(root, base, facts, references, hunks, limits, replacements))
     if removed_read:

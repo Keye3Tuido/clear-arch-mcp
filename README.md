@@ -217,6 +217,8 @@ Commander.js 的 [选项存储方式变更](https://github.com/tj/commander.js/c
 
 [Rust Book 跨章联动评测](docs/arch4docs.md#rust-book-跨章联动评测) 使用 [rust-lang/book 固定版本](https://github.com/rust-lang/book/tree/0dc9b6b273e51160f839868c1b8287a4e4221cec) 的历史正文，核对目录、术语、依赖版本与示例输出。上游[授权说明](https://github.com/rust-lang/book/blob/0dc9b6b273e51160f839868c1b8287a4e4221cec/COPYRIGHT)允许选用 MIT 或 Apache-2.0。评测只在临时目录读取 `src/` 文件，不执行上游程序，不随项目分发书稿。
 
+复现 [标题术语联动](docs/arch4docs.md#rust-book-标题术语复测) 时，将 `ARCH4DOCS_HISTORY` 指向包含 `book` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_book_heading_term_reaches_index_and_both_chapters`。测试读取 [f78ab89](https://github.com/rust-lang/book/commit/f78ab89d7545ac17780e6a367055cc089f4cd2ec) 和父版本的四篇文档。
+
 [Ora 和 python-dotenv 的独立评测](docs/arch4docs.md#ora-和-python-dotenv-的独立评测) 用终端交互、配置加载和工具迁移检验首次修订。评测只读取下列版本及其历史中的文件，不执行上游程序。
 
 | 来源 | 版本 | 该版本的上游许可 |

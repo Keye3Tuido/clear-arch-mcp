@@ -72,6 +72,7 @@ class Replacements:
         self.pairs = {}
         self.units = {}
         self.commands = {}
+        self.heading_terms = {}
         self.links = {}
         self.addresses = {}
         self.anchor_pages = set()
@@ -98,7 +99,9 @@ class Replacements:
             return self.addresses.get(_address_key(raw))
 
     def add(self, page, line, old, new, limits, base_line):
-        if len(old) < 12 or not new.strip() or old.strip() == new.strip():
+        if len(old) < 12 and not (old.lstrip().startswith("#") and "\x60" in old):
+            return
+        if not new.strip() or old.strip() == new.strip():
             return
         if len(self.pairs) >= 32 or max(len(old), len(new)) > 512:
             limits.add("document_edit_budget")
@@ -129,6 +132,14 @@ class Replacements:
                 else:
                     spans.append((pos[1], d["end"]))
                 continue
+            if pos in self.pairs and d["type"] == "heading" and not d.get("section_role"):
+                old, new, _ = self.pairs[pos]
+                for m in _CODE.finditer(new):
+                    prior = _before(old, new, *m.span(1))
+                    if (prior and 6 <= len(prior) <= 80 and re.fullmatch(r"[\w.-]+(?: [\w.-]+)*", prior)
+                            and prior.strip() != m[1].strip() and "\x60" + prior + "\x60" not in new
+                            and "\x60" + m[1] + "\x60" in d["title"]):
+                        self.heading_terms[prior] = pos if prior not in self.heading_terms else None
             if pos not in self.pairs or d["type"] != "paragraph":
                 continue
             old, new, base = self.pairs[pos]
@@ -153,6 +164,19 @@ class Replacements:
                         and re.match(r"[\w.-]+ [\w-]", prior) and prior.split()[0] == match[1].split(" ")[0]):
                     self.commands[prior] = pos
         self.pairs.clear()
+
+    def heading_labels(self, line, target):
+        # A rendered page can have a different extension. This is a reading
+        # hint only and must not change the link resolver's status.
+        line = line.partition("<!--")[0]
+        if line.count("](") + line.count("][") != 1:
+            return
+        for term, peer in self.heading_terms.items():
+            if not peer or target not in (peer[0], peer[0].rsplit(".", 1)[0] + ".html"):
+                continue
+            token = "\x60" + term + "\x60"
+            if token in line and re.search(re.escape(token) + r'[^\[\]]{0,100}\](?:\[|\()', line):
+                yield peer
 
     def command(self, name, line, text):
         target = self.commands.get(text)

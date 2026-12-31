@@ -401,11 +401,16 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             yield from evidence
     runtime, removed = metadata
     copies = replacements and (replacements.units or replacements.commands or replacements.links
-                               or replacements.addresses)
+                               or replacements.addresses or replacements.heading_terms)
     commands = replacements.commands if copies else {}
     if not (hints or paths or runtime or removed or eligible or prose or module or search or restrictions
             or removed_env or copies or contracts or requirements or api_rows or recipes):
         return
+    heading_links = defaultdict(list)
+    headings = replacements.heading_terms if copies else {}
+    targets = {pos[0] for pos in headings.values() if pos}
+    targets.update({p.rsplit(".", 1)[0] + ".html" for p in targets})
+    mixed = {}
     recipe_blocks = defaultdict(list)
     history = {(f["file"], f["detail"]["section"]) for f in facts if f["kind"] == "doc.unit"
                and f["detail"].get("section_role") == "history"} if recipes else set()
@@ -429,6 +434,13 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                                     (_URL_ORIGIN, "origin")) if r in roles]
     for f in facts:
         name, line, d = f["file"], f["line"], f["detail"]
+        # Mixed markup has no ordinary mention index. Only reopen linked passages.
+        if targets and f["kind"] == "doc.unit" and d["type"] == "mixed" and not d.get("section_role"):
+            mixed[name] = line, d["end"]
+        if (targets and f["kind"] == "doc.link" and d.get("target") in targets and d["role"] == "navigation"
+                and name in mixed and mixed[name][0] <= line <= mixed[name][1]
+                and name not in targets and current_manual(name)):
+            heading_links[name].append((line, d["target"]))
         if (copies and replacements.addresses and f["kind"] == "doc.link"
                 and d["status"] == "external" and public_manual(name)
                 and (peer := replacements.address_peer(name, line, d["raw"]))):
@@ -461,7 +473,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                 yield name, line, subject if subject in hints else "is_" + subject, "option_behavior"
         if f["kind"] == "doc.file":
             if ((search or contracts or requirements or restrictions or patterns or module or eligible or name in prose
-                 or name in linked or commands or name in api_rows or recipes)
+                 or name in linked or commands or name in api_rows or recipes or targets)
                     and not _private(Path(name))):
                 files_by_name[name] = d["hash"]
         elif f["kind"] == "doc.unit" and d["type"] == "paragraph":
@@ -489,6 +501,9 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                 yield name, line, "is_" + title, "predicate"
         elif f["kind"] == "doc.mention":
             term = d["name"]
+            if ((peer := headings.get(term)) and peer[0] != name and current_manual(name)
+                    and not any(a <= line <= b for a, b in replacements.excluded.get(name, ()))):
+                yield name, line, peer, "previous_text"
             if commands and (peer := replacements.command(name, line, term)) and public_manual(name):
                 yield name, line, peer, "previous_text"
             if paths and (path := term.replace("\\", "/").removeprefix("./")) in paths:
@@ -500,7 +515,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                 for match in _CALL.finditer(term):
                     if "call" in hints.get(match[1], ()) and not _private(Path(name)):
                         yield name, line, match[1], "call"
-    if not examples and not paragraphs and not units and not linked and not api_rows and not recipe_blocks:
+    if not any((examples, paragraphs, units, linked, api_rows, recipe_blocks, heading_links)):
         return
     budget, remaining = 1024 * 1024, 64
     # Existing example checks have first use of the shared read budget.
@@ -511,7 +526,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
     for name in sorted(files_by_name, key=priority):
         digest = files_by_name[name]
         if not (name in recipe_blocks or name in examples or name in paragraphs or name in units
-                or name in linked or name in api_rows):
+                or name in linked or name in api_rows or name in heading_links):
             continue
         if budget <= 0 or not remaining:
             limits.add("example_budget")
@@ -523,6 +538,12 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             limits.add("example_unverified")
             continue
         lines = raw.decode("utf-8-sig").splitlines()
+        for at, target in heading_links.get(name, ()):
+            if not 0 < at <= len(lines) or len(lines[at - 1]) > 1024:
+                limits.add("document_edit_budget")
+                continue
+            for peer in replacements.heading_labels(lines[at - 1], target):
+                yield name, at, peer, "previous_text"
         for start, end in recipe_blocks.get(name, ()):
             for at, target, exact in _recipe_examples(lines, start, end, recipes):
                 yield name, at, ("Makefile", target, start, end, exact), "build_command"

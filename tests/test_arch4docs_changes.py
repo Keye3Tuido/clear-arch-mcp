@@ -2072,6 +2072,30 @@ class OrdinaryMaintenance(Knowledge):
         historical = self.check(scope="changed", base="HEAD~1")["architecture"]["documents"]
         self.assertEqual(historical["maintenance"]["items"], [row])
 
+    def test_heading_term_reaches_navigation_and_prose_without_binding_links(self):
+        old = "# `retry now`\n"
+        new = "# `retry_now`\n"
+        self.write("retry.md", old)
+        self.write("contents.md", "[`retry now`](retry.md)\n")
+        self.write("usage.md", "Run `retry now`.\n\n```\nretry now\n```\n")
+        self.write("mixed.md", "[Run `retry now`][go]<!-- note --> here\n\n[go]: retry.html\n")
+        self.write("history.md", "Run `retry now`.\n")
+        self.write("else.md", "[Other](retry.md)<!-- [`retry now`](retry.md) -->\n")
+        self.write("other.md", old)
+        self.commit()
+
+        def hits():
+            return [(r["file"], r["line"]) for r in self.view().get("maintenance", {}).get("items", [])
+                    if r.get("match") == "previous_text"]
+
+        self.write("retry.md", new)
+        self.assertCountEqual(hits(), [("contents.md", 1), ("usage.md", 1), ("mixed.md", 1)])
+        self.write("other.md", "# `retry later`\n")
+        self.assertEqual(hits(), [])
+        self.write("other.md", old)
+        self.write("retry.md", "# `retry now` or `retry_now`\n")
+        self.assertEqual(hits(), [])
+
     def test_previous_text_is_paged_and_reports_incomplete_comparisons(self):
         body = "导出报告须经过负责人复核并确认签字，测试环境除外。"
         for i in range(14):

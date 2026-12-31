@@ -896,6 +896,32 @@ class HistoricalChanges(Documents):
         self.assertEqual((row["file"], row["line"], row["detail"]["target"], row["detail"]["target_line"]),
                          ("reference.md", 5, "readme.md", 45))
 
+    def test_book_heading_term_reaches_index_and_both_chapters(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "book"
+        if not repo.is_dir():
+            self.skipTest("requires book under ARCH4DOCS_HISTORY")
+        rev = "f78ab89d7545ac17780e6a367055cc089f4cd2ec"
+        source = "src/ch06-03-if-let.md"
+        peers = {"src/SUMMARY.md": 34, "src/ch17-02-concurrency-with-async.md": 258,
+                 "src/ch19-02-refutability.md": 53}
+
+        def copy(version, path):
+            self.write(path, subprocess.check_output(["git", "-C", repo, "show", version + ":" + path]))
+
+        def hits():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [(r["file"], r["line"]) for r in docs.get("maintenance", {}).get("items", [])
+                    if r.get("match") == "previous_text" and r["target"] == source]
+
+        for path in [source, *peers]:
+            copy(rev + "^", path)
+        self.commit()
+        copy(rev, source)
+        self.assertCountEqual(hits(), peers.items())
+        for path in peers:
+            copy(rev, path)
+        self.assertEqual(hits(), [])
+
     def test_ora_behavior_limits_without_matching_manual_text(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "ora"
         if not repo.is_dir():

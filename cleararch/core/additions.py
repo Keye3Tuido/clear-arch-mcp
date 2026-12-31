@@ -4,7 +4,7 @@ import hashlib
 from pathlib import Path
 import re
 
-from . import ports
+from . import config_growth, ports
 
 
 # One bounded result. Never retain source text or parsed trees between requests.
@@ -16,12 +16,13 @@ _API = re.compile(r":::\s+([\w.]+)")
 
 
 def interesting(row):
-    return len(row) <= 2048 and _TRIGGER.search(row)
+    return len(row) <= 2048 and (_TRIGGER.search(row) or config_growth.interesting(row))
 
 
 def _index(source):
     api, registries = {}, {}
-    for node in ast.parse(source).body:
+    tree = ast.parse(source)
+    for node in tree.body:
         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and _NAME.fullmatch(node.name):
             api[node.name] = node
         if (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
@@ -36,18 +37,18 @@ def _index(source):
                 keys.add(key.value)
             else:
                 registries[name] = keys
-    return api, registries
+    return api, registries, config_growth.index(tree) if config_growth.interesting(source) else {}
 
 
 def compare(root, base, candidates, limits):
     """Read bounded source pairs only for changes with a declaration or registry cue."""
     global _LAST
-    neighbors, groups = {}, []
+    neighbors, groups, configs = {}, [], set()
     if not candidates:
-        return neighbors, groups
+        return {}, [], ()
     if len(candidates) > 4:
         limits.add("addition_budget")
-        return neighbors, groups
+        return {}, [], ()
     run = ports.vcs().run
     remaining = 1024 * 1024
     sources = {}
@@ -59,11 +60,11 @@ def compare(root, base, candidates, limits):
         sources[path] = raw
         remaining -= len(raw)
     if not sources:
-        return neighbors, groups
+        return {}, [], ()
     key = (root, tuple((path, candidates[path], hashlib.sha256(raw).digest()) for path, raw in sources.items()))
     cached = _LAST
     if cached and cached[0] == key and len(sources) == len(candidates):
-        return dict(cached[1]), cached[2]
+        return dict(cached[1]), cached[2], cached[3]
     verified = set()
     try:
         listing = run(root, "--literal-pathspecs", "ls-tree", "-lz", base, "--", *sorted(candidates))
@@ -77,11 +78,12 @@ def compare(root, base, candidates, limits):
             remaining -= int(size)
             raw = sources[path]
             try:
-                old, prev = _index(run(root, "cat-file", "blob", oid))
-                new, current = _index(raw.decode("utf-8-sig"))
+                old, prev, previous_options = _index(run(root, "cat-file", "blob", oid))
+                new, current, options = _index(raw.decode("utf-8-sig"))
             except (ValueError, SyntaxError, RecursionError):
                 limits.add("addition_unverified")
                 continue
+            configs.update(config_growth.changes(previous_options, options))
             verified.add(path)
             module = path[:-3].removesuffix("/__init__").replace("/", ".")
             prior = None
@@ -98,15 +100,16 @@ def compare(root, base, candidates, limits):
                     groups.append((known, sorted(keys - known)))
     except (ports.VcsError, OSError, ValueError):
         limits.add("addition_unverified")
-    if len(neighbors) + len(groups) > 16:
+    if len(neighbors) + len(groups) + len(configs) > 16:
         limits.add("addition_budget")
-        return {}, []
+        return {}, [], ()
     if verified == candidates.keys():
         # Publish one immutable snapshot. Concurrent queries can only evict it.
-        _LAST = key, tuple(neighbors.items()), tuple((frozenset(old), tuple(new)) for old, new in groups)
+        frozen = tuple((frozenset(old), tuple(new)) for old, new in groups)
+        _LAST = key, tuple(neighbors.items()), frozen, tuple(sorted(configs))
     else:
         limits.add("addition_unverified")
-    return neighbors, groups
+    return neighbors, groups, tuple(sorted(configs))
 
 
 def evidence(facts, public, neighbors, groups, extras):

@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 4 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 3 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -93,10 +93,10 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-04** [evidence matches] (2026-12-31, agent): 仅缓存一份不可变的源码对照结果 Reason: 以根目录、路径、完整基准对象 ID 和当前原件摘要共同校验，单次替换不可变快照，不缓存正文、语法树和文档位置。并发替换至多造成重算。测试覆盖工作...
-- **CLS-03** [evidence matches] (2026-12-31, agent): 保留插件协议术语 Reason: README 和插件文档中 checks、extract 代表协议字段。review_addition 表达通用维护意图。
-- **CLS-01** [evidence matches] (2026-12-31, agent): 新增候选独立于文档依赖 Reason: 对照结果经导航传递到维护视图，不影响依赖或自动重写。单独计量新增入口和修改旧行，未扩展公开工具参数。
-- **CMP-01** [evidence matches] (2026-12-31, agent): 把新增位置发现集中在 additions Reason: 新增模块独立核对源码前后结构和文档覆盖，复用现有 Git 与文件读取端口。领域排序继续与源码分析分开。
+- **CLS-04** [evidence matches] (2026-12-31, agent): 复用单份不可变快照 Reason: 快照仅增加排序后的配置路径元组。基准标识和工作树摘要共同校验，文档位置逐次重算。没有新增缓存或持久化正文。
+- **CLS-03** [evidence matches] (2026-12-31, agent): 沿用公开协议字段 Reason: checks、extract 来自现有插件协议，新增的配置线索属于文档复核行为，没有向内层接口暴露解析器类型。
+- **CLS-01** [evidence matches] (2026-12-31, agent): 保留完整父路径作为复核条件 Reason: 源码新增读取不足以判定默认值。仅在父级一致且存在多个同级字段时定位示例与列表，候选不自动进入依赖图。
+- **CMP-01** [evidence matches] (2026-12-31, agent): 隔离配置结构对照 Reason: config_growth 处理公开赋值路径、同级顺序和简单映射位置。沿用已有源码预算、文档哈希核对和分页。
 - **DEP-07** [evidence matches] (2026-12-31, agent): 保留现有领域诊断类型 Reason: Violation 是已有诊断边界。新增位置仅输出候选的文件、行号和公开名称，不增加跨层实体传递。
 - **CMP-06** [evidence matches] (2026-12-31, agent): 保留安装包与仓库各自的规则文本 Reason: 规则同时供离线安装和源码阅读使用，文档适配器使用指南统一在 arch4docs.md。
 - **TST-02** [historical] (2026-12-31, agent): 保留纯函数与项目测试两层验证。 Reason: 集合运算直接调用比较函数，ExemptionScope 使用隔离项目核对原文坐标及增量失效。

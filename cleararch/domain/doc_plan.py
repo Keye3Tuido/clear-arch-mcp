@@ -99,7 +99,8 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
     # Keep every example address. Repeated inline mentions in one file can follow the first.
     inline_seen = set()
     for name, line, option, origin in evidence:
-        addition = origin in ("api_neighbor", "optional_group", "registry_peers")
+        addition = origin in ("api_neighbor", "optional_group", "registry_peers",
+                              "config_neighbor", "config_list", "config_example")
         action = "review_addition" if addition else "possible_use"
         identity = (name, line, action, None, None, option)
         if identity in seen:

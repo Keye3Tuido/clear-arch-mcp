@@ -224,12 +224,12 @@ class HistoricalChanges(Documents):
             ],
         }
         metadata = os.environ["ARCH4DOCS_PANEL"] != "source"
-        # (old insertion boundary, start of the relevant old section).
-        # Multiple insertions may belong to the same section.
+        # (old insertion boundary, start of the relevant old passage).
+        # Split distinct examples, option lists and new sections under the same heading.
         anchors = {
             "392dbe4": {121: 105}, "2a08edc": {676: 668}, "dc45916": {431: 430},
-            "a793da2": {845: 794}, "3e809b6": {297: 294, 331: 294},
-            "04cca3b": {376: 359, 399: 359, 416: 359}, "aef5599": {405: 357},
+            "a793da2": {845: 794}, "3e809b6": {297: 296, 331: 294},
+            "04cca3b": {376: 367, 399: 393, 416: 404}, "aef5599": {405: 357},
         }
         totals = {}
         for project, samples in panel.items():
@@ -246,7 +246,8 @@ class HistoricalChanges(Documents):
                     "--diff-filter=M", "-U0", rev + "^", rev, "--", "docs/*.md", ":(exclude)docs/about/release-notes.md"
                 ]).decode()
                 suggested = {(r["file"], r["line"]) for r in case.first_page if r["action"] == "review_addition"}
-                hits = edits = additions = located = 0
+                edits = additions = located = 0
+                old_ranges = []
                 outside = set(suggested)
                 for block in patch.split("diff --git ")[1:]:
                     path = block.split(" b/", 1)[0][2:]
@@ -254,12 +255,17 @@ class HistoricalChanges(Documents):
                         if size == "0":
                             additions += 1
                             heading = anchors[rev[:7]][int(start)]
-                            matches = {(file, n) for file, n in suggested if file == path and heading <= n <= int(start)}
-                            located += bool(matches)
-                            outside -= matches
+                            matches = {(file, n) for file, n in outside if file == path and heading <= n <= int(start)}
+                            if matches:
+                                located += 1
+                                outside.remove(max(matches))
                             continue
                         edits += 1
-                        hits += any((path, n) in points for n in range(int(start), int(start) + int(size or 1)))
+                        old_ranges.append((path, range(int(start), int(start) + int(size or 1))))
+                # A neighbouring list item can also have a whitespace-only edit.
+                # Never award the same location both an insertion and an old-hunk hit.
+                remaining = points - (suggested - outside)
+                hits = sum(any((path, n) in remaining for n in span) for path, span in old_ranges)
                 self.assertGreater(edits + additions, 0)
                 print(rev[:7], category, "old hunks", hits, "/", edits, "insertions", located, "/", additions,
                       "outside insertion targets", sorted(outside))
@@ -300,6 +306,31 @@ class HistoricalChanges(Documents):
         self.assertNotIn("maintenance", docs)
         self.assertFalse(any(f["detail"].get("package") == "rfc3986" for f in self.graph()[0].facts
                              if f["kind"] == "doc.unit"))
+
+    def test_mkdocs_config_growth_separates_nested_examples_and_new_sections(self):
+        doc = "docs/user-guide/configuration.md"
+        for rev, expected in [
+            ("04cca3bff7a39b9e18a20024878ff17316553e19", {
+                (375, "config_example", "validation.links.anchors"),
+                (414, "config_list", "validation.links.anchors")}),
+            ("3e809b6bd675e77e545acdbbb121330bbbf9bbb4", {(294, "config_neighbor", "draft_docs")}),
+        ]:
+            case = HistoricalChanges()
+            case.setUp()
+            try:
+                case.replay("mkdocs", rev, [], metadata=True)
+                rows = [r for r in case.first_page if r["action"] == "review_addition"]
+                self.assertEqual({(r["line"], r["match"], r["edited_name"]) for r in rows
+                                  if r["file"] == doc}, expected)
+                self.assertEqual(len(rows), len(expected))
+                repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "mkdocs"
+                revised = subprocess.check_output(["git", "-C", str(repo), "show", rev + ":" + doc])
+                case.write(doc, revised)
+                report = service.context(case.root, ["mkdocs/commands/build.py", "mkdocs/structure/files.py"])
+                work = report["architecture"]["documents"].get("maintenance", {})
+                self.assertFalse(any(r["action"] == "review_addition" for r in work.get("items", ())))
+            finally:
+                case.doCleanups()
 
     def test_mkdocs_new_api_has_an_existing_neighbor(self):
         rev = "dc45916aa1cc4b4d4796dd45656bd1ff60d4ce44"

@@ -633,6 +633,42 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_config_growth_keeps_the_full_parent_and_excludes_unrelated_examples(self):
+        self.write("build.py", "def check(config):\n    pass\n")
+        example = "# routing\n\n```yaml\nrouting:\n  paths:\n    local: yes\n    external: no\n```\n"
+        items = "\n- `routing.paths.local`\n- `routing.paths.external`\n"
+        self.write("manual.md", example + items)
+        self.write("other.md", example.replace("paths:", "pages:") + items.replace(".paths.", ".pages."))
+        self.write("history.md", "# History\n\n" + example.replace("# routing", "## routing") + items)
+        self.write("secrets.md", example + items)
+        self.write("incidental.md", "# routing\n" + items.replace("- ", "- See "))
+        self.write("flat.md", "# routing\n\n```yaml\nrouting:\n  local: yes\n  external: no\n```\n")
+        self.write("broken.md", example.replace("    external", "   external"))
+        self.write("literal.md", example.replace("  paths:", "  script: |\n    paths:"))
+        self.write("current.md", example.replace("    external", "    remote: warn\n    external") +
+                   items + "- `routing.paths.remote`\n")
+        self.commit()
+        self.write("build.py", "def check(config):\n    mode = config.routing.paths.remote\n")
+        for data in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            rows = [r for r in data.get("maintenance", {}).get("items", []) if r["action"] == "review_addition"]
+            self.assertEqual({(r["file"], r["line"], r["match"]) for r in rows},
+                             {("manual.md", 5, "config_example"), ("manual.md", 10, "config_list")})
+            self.assertEqual({r["edited_name"] for r in rows}, {"routing.paths.remote"})
+        self.assertFalse(self.graph()[0].deps)
+        self.write("build.py", "def check(config):\n    # mode = config.routing.paths.remote\n    pass\n")
+        self.assertFalse(self.view().get("maintenance"))
+
+    def test_config_neighbor_needs_the_same_source_order_and_absent_heading(self):
+        old = "a = config.get('left_key')\nb = config.get('right_key')\n"
+        self.write("opts.py", old)
+        self.write("guide.md", "## left_key\n\nOne.\n\n## right_key\n")
+        self.write("wrong.md", "## right_key\n\n## left_key\n")
+        self.write("current.md", "# new_key\n\n## left_key\n\n## right_key\n")
+        self.commit()
+        self.write("opts.py", old.replace("b =", "c = config.get('new_key')\nb ="))
+        row, = [r for r in self.view()["maintenance"]["items"] if r["action"] == "review_addition"]
+        self.assertEqual((row["file"], row["line"], row["edited_name"]), ("guide.md", 1, "new_key"))
+
     def test_registry_cache_checks_both_versions_and_rebinds_docs(self):
         table = 'MODES = {"plain": Plain, "quick": Quick%s}\n'
         self.write("modes.py", table % "")

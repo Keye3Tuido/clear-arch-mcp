@@ -143,6 +143,10 @@ def _facts(path, digest, content):
         elif option and kind in {"paragraph", "warning"} and _OPTION_SUBJECT.match(body):
             # Preserve only the nearest heading, never a resolved pronoun binding.
             unit["option_subject"] = option
+        if option and kind == "item" and (field := re.match(
+                r" {0,3}[-*+][ \t]+\x60([a-zA-Z]\w{1,63}(?:\.[a-zA-Z]\w{1,63}){1,4})\x60(?=\s|$|[:：])", body)):
+            if field[1].startswith(option + "."):
+                unit["option_path"] = field[1]
         if dependency_list and kind == "item" and (package := re.match(
                 r" {0,3}[-*+]\s+\x60([a-zA-Z0-9][a-zA-Z0-9._-]{0,63})\x60(?=\s|$|[:：])", body)):
             unit["package"] = re.sub(r"[-_.]+", "-", package[1].lower())

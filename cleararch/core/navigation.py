@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-from . import additions
+from . import additions, config_growth
 from .ports import files, storage
 
 _SOURCE_SUFFIXES = frozenset("""
@@ -307,11 +307,17 @@ def return_change(before, after, returns):
 
 def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth, extras):
     """Search only public, hash-verified examples. No examples are executed or cached."""
+    neighbors, groups, configs = growth
+    eligible = {}
     if extras or any(growth):
         public = {f["file"] for f in facts if f["kind"] == "doc.file" and not _private(Path(f["file"]))}
-        yield from additions.evidence(facts, public, *growth, extras)
+        if neighbors or groups or extras:
+            yield from additions.evidence(facts, public, neighbors, groups, extras)
+        if configs:
+            evidence, eligible = config_growth.locations(facts, public, configs)
+            yield from evidence
     runtime, removed = metadata
-    if not hints and not paths and not runtime and not removed:
+    if not hints and not paths and not runtime and not removed and not eligible:
         return
     files_by_name = {}
     examples = defaultdict(list)
@@ -333,13 +339,15 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             if (subject in hints or subject in predicates) and not _private(Path(name)):
                 yield name, line, subject if subject in hints else "is_" + subject, "option_behavior"
         if f["kind"] == "doc.file":
-            if patterns and not _private(Path(name)):
+            if (patterns or eligible) and not _private(Path(name)):
                 files_by_name[name] = d["hash"]
         elif returns and f["kind"] == "doc.unit" and d["type"] == "paragraph":
             last_paragraph = (name, d["end"])
-        elif f["kind"] == "doc.unit" and d["type"] == "literal" and patterns:
-            prior = last_paragraph[1] if last_paragraph and last_paragraph[0] == name else 0
-            examples[name].append((line, d["end"], prior))
+        elif f["kind"] == "doc.unit" and d["type"] == "literal":
+            parent = eligible.get((name, d["section"]))
+            if patterns or parent:
+                prior = last_paragraph[1] if last_paragraph and last_paragraph[0] == name else 0
+                examples[name].append((line, d["end"], prior, parent))
         elif f["kind"] == "doc.unit" and d["type"] == "heading":
             title = d["title"].strip("\x60")
             if title in hints and not _private(Path(name)):
@@ -373,7 +381,10 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             limits.add("example_unverified")
             continue
         lines = raw.decode("utf-8-sig").splitlines()
-        for start, end, prior in examples[name]:
+        for start, end, prior, parent in examples[name]:
+            if parent:
+                for at, key in config_growth.example(lines, start, end, parent, configs):
+                    yield name, at, key, "config_example"
             if not lines[start - 1].lstrip(" >\t").startswith(("\x60\x60\x60", "~~~")):
                 continue
             # Only the first standalone call can illustrate a preceding return statement.

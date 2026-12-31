@@ -631,6 +631,70 @@ class StatementRoles(Knowledge):
             self.assertEqual(pair["constraint"]["relation"], expected, bound)
 
 
+class ExemptionScope(Knowledge):
+    first = "企业用户每天最多导出10份报表。"
+    second = "免费用户每天最多导出3份报表。"
+    exception = "管理员不受上述限制。"
+
+    def review(self, line, path="a.md"):
+        return self.view(path, query=f":{line}")["proposition_review"]
+
+    def test_scope_is_bidirectional_and_recomputed_after_edits(self):
+        self.write("b.md", self.first)
+        self.write("a.md", "\n\n".join((self.first, self.second, self.exception)))
+        row, = self.review(5)["selected"]
+        self.assertEqual(row["evidence"], {"actor": "管理员", "cue": "不受", "reference": "上述限制"})
+        scope = row["limit_scope"]
+        self.assertEqual(scope["status"], "ambiguous")
+        self.assertEqual([t["sentence_line"] for t in scope["targets"]], [1, 3])
+        for path in ("a.md", "b.md"):
+            pair, = self.review(1, path)["items"]
+            self.assertEqual(pair["constraint"], {"relation": "unknown", "reason": "exception_scope",
+                                                  "other_preserves_source": None})
+        self.assertEqual(self.review(3)["selected"][0]["possible_exemption"]["line"], 5)
+        self.assertFalse(self.graph()[0].deps)
+        self.write("a.md", self.first + "\n\n" + self.exception)
+        self.assertEqual(self.review(3)["selected"][0]["limit_scope"]["status"], "candidate")
+        self.write("a.md", self.first)
+        self.assertEqual(self.review(1)["items"][0]["constraint"]["relation"], "equivalent")
+
+    def test_scope_stops_at_unparsed_content_and_structural_boundaries(self):
+        for barrier in ("# 新章节", "未解析的说明。", "例如，" + self.second, "超时默认为3秒。",
+                        "> 引用", "```\nexample\n```", "[其他](b.md)"):
+            with self.subTest(barrier=barrier):
+                self.write("a.md", "\n\n".join((self.first, barrier, self.exception)))
+                row, = self.review(5 + barrier.count("\n"))["selected"]
+                self.assertEqual(row["limit_scope"]["status"], "unresolved")
+                self.assertNotIn("possible_exemption", self.review(1)["selected"][0])
+        self.write("a.md", self.first + "仅供讨论。" + self.exception)
+        self.assertEqual(self.review(1)["selected"][-1]["limit_scope"]["count"], 0)
+
+    def test_single_paragraph_and_english(self):
+        for rule, exception in ((self.first, self.exception),
+                                ("Members must borrow at most five books daily.",
+                                 "Admins are exempt from this limit.")):
+            self.write("a.md", rule + "\n" + exception)
+            limit, exempt = self.review(2)["selected"]
+            self.assertEqual(limit["possible_exemption"], {"line": 1, "ordinal": 1})
+            self.assertEqual(exempt["limit_scope"]["targets"], [{"line": 1, "ordinal": 0, "sentence_line": 1}])
+            self.assertEqual(exempt["sentence_line"], 2)
+
+    def test_display_cap_does_not_remove_guard_on_earlier_rules(self):
+        self.write("a.md", (self.first + "\n\n") * 13 + self.exception)
+        scope = self.review(27)["selected"][0]["limit_scope"]
+        self.assertEqual((scope["count"], len(scope["targets"])), (13, 8))
+        self.assertEqual(self.review(1)["selected"][0]["possible_exemption"]["line"], 27)
+
+    def test_conditional_question_and_example_do_not_exempt(self):
+        for text in ("若管理员不受上述限制。", "管理员是否不受该限制。", "管理员不受上述限制？",
+                     "When admins are exempt from this limit.", "例如，管理员不受以上限制。"):
+            with self.subTest(text=text):
+                self.write("a.md", self.first + "\n\n" + text)
+                self.assertNotIn("possible_exemption", self.review(1)["selected"][0])
+                rows = self.view("a.md", query=":3").get("proposition_review", {}).get("selected", [])
+                self.assertTrue(all(r["role"] == "example" and "limit_scope" not in r for r in rows))
+
+
 class ConstraintPairs(Knowledge):
     """Expected relation of the left constraint to the right under one shared scope."""
 

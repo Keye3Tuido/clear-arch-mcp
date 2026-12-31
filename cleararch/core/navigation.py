@@ -292,7 +292,14 @@ def proposition_review(root, facts, focus, query, offset):
                  and f["line"] <= line <= f["detail"]["end"]), None)
     if not seed or not seed["detail"].get("propositions"):
         return None
-    digests = {f["file"]: f["detail"]["hash"] for f in facts if f["kind"] == "doc.file"}
+    digests, exemptions = {}, {}
+    for f in facts:
+        if f["kind"] == "doc.file":
+            digests[f["file"]] = f["detail"]["hash"]
+        elif f["kind"] == "doc.unit":
+            for index, clause in enumerate(f["detail"].get("propositions", ())):
+                for n, ordinal, _ in clause.get("candidate_limits", ()):
+                    exemptions[f["file"], n, ordinal] = (f["line"], index)
     lines = {}
 
     def expand(f, i, part):
@@ -316,6 +323,17 @@ def proposition_review(root, facts, focus, query, offset):
         if body[cursor:].strip(" \t\n.!。！;；"):
             residual.append([cursor, len(body)])
         evidence = {k: body[a:b] for k, (a, b) in part["fields"].items()}
+        scope = {}
+        if "candidate_limits" in part:
+            targets = part["candidate_limits"]
+            scope["limit_scope"] = {
+                "status": "unresolved" if not targets else "candidate" if len(targets) == 1 else "ambiguous",
+                "count": len(targets),
+                "targets": [{"line": start, "ordinal": number, "sentence_line": at}
+                            for start, number, at in targets[-8:]],
+            }
+        if pointer := exemptions.get((file, n, i)):
+            scope["possible_exemption"] = {"line": pointer[0], "ordinal": pointer[1]}
         role = part.get("role")
         if not role:
             modal = evidence.get("modal", "").casefold()
@@ -331,7 +349,7 @@ def proposition_review(root, facts, focus, query, offset):
                 "section": unit["section"][:128], "span": part["span"], "fields": part["fields"],
                 "unparsed": residual, "compound": len(unit["propositions"]) > 1,
                 "heading_scope": unit.get("heading_scope", ""),
-                "evidence": evidence, "role": role,
+                "evidence": evidence, "role": role, **scope,
                 **{k: part[k] for k in ("kind", "operator", "value", "period_kind", "example_line") if k in part}}
 
     selected, topics = [], defaultdict(list)
@@ -340,7 +358,8 @@ def proposition_review(root, facts, focus, query, offset):
         if not row:
             return {"limited": True, "reason": "Recheck source size and current bytes before interpreting."}
         selected.append(row)
-        topics[part["topic"]].append(row)
+        if part["kind"] != "exemption":
+            topics[part["topic"]].append(row)
     subject = "proposition comparison"
     reviewed = set()
     if len(selected) == 1:
@@ -373,6 +392,8 @@ def proposition_review(root, facts, focus, query, offset):
                     limited = True
                     continue
                 diff = [k for k in ("role", "operator", "value", "period_kind") if source.get(k) != other.get(k)]
+                if source.get("possible_exemption") or other.get("possible_exemption"):
+                    diff.append("exception_scope")
                 diff += [k for k in ("period", "unit", "modal", "trigger", "condition", "exception",
                                       "consequence", "otherwise")
                          if source["evidence"].get(k) != other["evidence"].get(k)]

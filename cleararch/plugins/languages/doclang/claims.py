@@ -98,6 +98,12 @@ _ZH_DEFAULT = re.compile(
     r"(?P<object>[\u4e00-\u9fffA-Za-z]{1,32}?)(?P<bound>默认值为|默认为)\s*"
     r"(?P<literal>" + _ZH_NUMBER + r")\s*(?P<unit>秒|毫秒|分钟|小时|天|字节|次|份)")
 _EXAMPLE = re.compile(r"(?:例如|比如|假设|示例)[，,:：]?\s*|(?:for example,|suppose|example:)\s+", re.I)
+EXEMPT_CUE = re.compile(r"不受|\bexempt from\b", re.I)
+_ZH_EXEMPT = re.compile(
+    r"(?P<actor>[\u4e00-\u9fffA-Za-z]{1,32}?)(?P<cue>不受)(?P<reference>上述限制|以上限制|该限制)")
+_EN_EXEMPT = re.compile(
+    r"(?P<actor>[a-z][a-z -]{0,39}?) (?P<cue>are exempt from|is exempt from) "
+    r"(?P<reference>the above limits?|this limit|these limits)", re.I)
 _ZH_METRIC = re.compile(
     r"(?P<object>[\u4e00-\u9fffA-Za-z]{1,32}?)(?P<cue>当前为|当前支持|不得超过|必须至少|保证至少支持|保证至少|承诺至少|为)"
     r"\s*(?P<literal>" + _ZH_NUMBER + r")\s*(?P<unit>秒|毫秒|分钟|小时|天|字节|次|份)")
@@ -169,6 +175,12 @@ def _period_kind(period):
 
 
 def _clause(sentence, start, example):
+    if m := _ZH_EXEMPT.fullmatch(sentence) or _EN_EXEMPT.fullmatch(sentence):
+        if (_UNSAFE.search(m["actor"]) or _WINDOW.search(m["actor"])
+                or re.match(_TRIGGER + r"|只要|只有|除非|假如|(?:when|whether|supposing)\b", m["actor"], re.I)
+                or re.search(r"是否|或许|也许|\b(?:might|possibly|perhaps)\b", m["actor"], re.I)):
+            return None
+        return _record("exemption", (m["actor"],), m, start, role="constraint")
     match = (_ZH_RULE.fullmatch(sentence) or _EN_RULE.fullmatch(sentence)
              or _DEFAULT.fullmatch(sentence) or _ZH_DEFAULT.fullmatch(sentence)
              or _ZH_METRIC.fullmatch(sentence) or _EN_METRIC.fullmatch(sentence))
@@ -204,7 +216,7 @@ def _clause(sentence, start, example):
 
 def propositions(body, example_line=None):
     """Keep offsets into the LF-normalized unit, never a second copy of its text."""
-    if len(body) > 4096 or not (example_line or re.search(
+    if len(body) > 4096 or not (example_line or EXEMPT_CUE.search(body) or re.search(
             r"默认|每|滚动|过去|最近|如果|只要|只有|若|除非|当|必须|不得|禁止|允许|不能|不应|可以|只能|"
             r"当前|保证|承诺|例如|假设|比如|示例|"
             r"\b(?:default|if|when|unless|may|must|should|can|cannot|currently|guaranteed|example|suppose)\b", body, re.I)):
@@ -231,3 +243,26 @@ def propositions(body, example_line=None):
             if len(result) == 8:
                 break
     return result
+
+
+def track_limits(pending, parts, body, line):
+    """Consume each contiguous run once. Keep only source coordinates, never a resolved edge."""
+    if not parts:
+        pending.clear()
+        return
+    cursor = 0
+    for ordinal, part in enumerate(parts):
+        a, b = part["span"]
+        if body[cursor:a].strip(" \t\n.!。！;；"):
+            pending.clear()
+        cursor = b
+        if part.get("role") == "example":
+            pending.clear()
+        elif part["kind"] == "limit" or (part["kind"] == "metric" and part["role"] == "constraint"):
+            pending.append([line, ordinal, line + body.count("\n", 0, a)])
+        else:
+            if part["kind"] == "exemption":
+                part["candidate_limits"] = pending.copy()
+            pending.clear()
+    if body[cursor:].strip(" \t\n.!。！;；"):
+        pending.clear()

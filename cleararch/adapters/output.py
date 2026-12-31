@@ -120,6 +120,12 @@ def _architecture(data: dict) -> list[str]:
                     lines.append(f"{claim['file']}:{claim['sentence_line']} [{claim['ordinal']}] {claim['kind']} "
                                  + f"role={claim['role']} " + measure
                                  + " ".join(f"{k}={v!r}" for k, v in claim["evidence"].items()))
+                    if scope := claim.get("limit_scope"):
+                        targets = ", ".join(str(t["sentence_line"]) for t in scope["targets"])
+                        lines.append(f"Limit scope {scope['status']}: {scope['count']} candidates. "
+                                     f"Nearest lines: {targets or 'none'}. Verify the scope.")
+                    if ref := claim.get("possible_exemption"):
+                        lines.append(f"Check possible exemption at {claim['file']}:{ref['line']} [{ref['ordinal']}].")
                     if claim["unparsed"]:
                         lines.append("Read unparsed text in this unit before drawing conclusions.")
                 for item_row in clauses.get("items", ()):

@@ -86,6 +86,7 @@ INSTRUCTIONS = (
     "A constraint relation compares numeric predicates assuming the same scope. It never proves safe replacement. "
     "Compare exceptions, alternatives, units and time windows. Do not infer calendar days from daily. "
     "Statement roles are surface cues. Different roles compare as unknown, and none establishes authority. "
+    "Check limit_scope and possible_exemption in the same file before changing a limit. Candidates are unresolved. "
     "Record verified doc_relations. If authority or loss is genuinely ambiguous, keep disputed content "
     "and ask only about the unresolved choice. Leave unrelated files alone. "
     "By default, track `arch.yml` and `.cleararch/` in Git, including archives, unless project policy says otherwise. Exclude `.cleararch/arch.lock`. "

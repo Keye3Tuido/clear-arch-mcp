@@ -85,6 +85,7 @@ def _facts(path, digest, content):
     contexts, ordinal, parsed, shapes = _scopes(lines, parts, refs)
     heading_path = []
     examples = []
+    pending_limits = [] if claims.EXEMPT_CUE.search(content) else None
     section = -1
     for start, end, kind, detail in parts:
         body = "\n".join(lines[start:end])
@@ -144,6 +145,8 @@ def _facts(path, digest, content):
                     unit["propositions"] = propositions
                     if heading_path:
                         unit["heading_scope"] = hashlib.sha256(repr(heading_path).encode()).hexdigest()[:24]
+        if pending_limits is not None:
+            claims.track_limits(pending_limits, unit.get("propositions"), body, start + 1)
         yield {"file": path, "line": start + 1, "kind": "doc.unit", "detail": unit}
         if kind in _INERT:
             continue

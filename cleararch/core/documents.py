@@ -341,9 +341,10 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
                     if ordinary and dirty.intersection({"pyproject.toml", "setup.py"}) else ({}, set()))
         module = (project_metadata.package_changes(root, doc_base, limits, metadata[0])
                   if ordinary and "package.json" in dirty else None)
+        recipes = project_metadata.recipe_changes(root, doc_base, dirty, limits) if ordinary else {}
         *growth, scopes = additions.compare(root, doc_base, candidates, limits)
         evidence = navigation.option_evidence(root, facts, hints, returns, limits, paths_changed, metadata, growth,
-                                              extras, module, changes, replacements if cross_file else None)
+                                              extras, module, changes, replacements if cross_file else None, recipes)
         mentions = navigation.edited_mentions(facts, edited) if edited else set()
         leads = navigation.proposition_leads(facts, scope, edited) if ordinary else ()
         site, listed, unlisted = None, {}, ()

@@ -85,6 +85,73 @@ def manifest_pair(root, base, path, parse, limits, limit=_LIMIT):
         return None
 
 
+_RUNNERS = (("uv",), ("uv", "run"), ("poetry", "run"), ("pdm", "run"), ("pipenv", "run"),
+            ("pnpm", "exec"), ("npm", "exec", "--"), ("npx",), ("yarn", "run"))
+
+
+def _recipes(body):
+    """Only static, single-line invocations under unambiguous Make targets."""
+    recipes, repeated = {}, set()
+    target = None
+    continued = False
+    for at, line in enumerate(body.splitlines(), 1):
+        skip, continued = continued, line.endswith("\\")
+        if skip or continued:
+            target = None
+        elif line.startswith("\t"):
+            text = line.strip().lstrip("@")
+            if target and len(text) <= 256 and re.fullmatch(r"[a-zA-Z][\w./ =:-]*", text):
+                recipes[target][tuple(text.split())] = at
+        elif line.strip() and not line.lstrip().startswith("#"):
+            target = None
+            if match := re.fullmatch(r"([a-zA-Z][\w.-]{0,63}):[\w .-]*", line):
+                target = match[1]
+                if target in recipes:
+                    repeated.add(target)
+                recipes[target] = {}
+    return {k: rows for k, rows in recipes.items() if k not in repeated}
+
+
+def _tools(body):
+    return {m[1] for line in body.splitlines()
+            if (m := re.fullmatch(r"([a-zA-Z][\w.-]{0,63})(?:[<>=!~][\w.,<>=!~+-]*)?", line.strip()))}
+
+
+def recipe_changes(root, base, dirty, limits):
+    """Look for a new runner or a tool replacement corroborated by changed dependencies."""
+    if "Makefile" not in dirty:
+        return {}
+    pair = manifest_pair(root, base, "Makefile", _recipes, limits, 65536)
+    if not pair:
+        return {}
+    old, new = pair
+    live = {cmd for rows in new.values() for cmd in rows}
+    removed, added = set(), set()
+    if "requirements.txt" in dirty:
+        tools = manifest_pair(root, base, "requirements.txt", _tools, limits, 65536)
+        if tools:
+            removed, added = tools[0] - tools[1], tools[1] - tools[0]
+    changes = {}
+    for target, rows in new.items():
+        before = old.get(target, {})
+        replacements = [line for cmd, line in rows.items() if cmd[0] in added and cmd not in before]
+        for cmd, line in rows.items():
+            if cmd in before:
+                continue
+            for prefix in _RUNNERS:
+                prior = cmd[len(prefix):]
+                if cmd[:len(prefix)] == prefix and prior in before and prior not in live:
+                    changes.setdefault(prior, set()).add(line)
+        if len(replacements) == 1:
+            for cmd in before:
+                if cmd[0] in removed and cmd not in live:
+                    changes.setdefault(cmd, set()).add(replacements[0])
+    if len(changes) > 16:
+        limits.add("manifest_recipe_budget")
+        return {}
+    return {cmd: next(iter(lines)) for cmd, lines in changes.items() if len(lines) == 1}
+
+
 def _unique(pairs):
     obj = dict(pairs)
     if len(obj) != len(pairs):

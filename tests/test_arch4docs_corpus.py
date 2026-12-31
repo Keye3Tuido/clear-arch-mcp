@@ -845,6 +845,39 @@ class HistoricalChanges(Documents):
         self.assertTrue(any(f["kind"] == "doc.link" and f["line"] == 833 and f["detail"]["status"] == "resolved"
                             and f["detail"].get("fragment") == "hooksbeforeretry" for f in self.graph()[0].facts))
 
+    def test_dotenv_runner_migration_reaches_test_and_documentation_commands(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "python-dotenv"
+        if not repo.is_dir():
+            self.skipTest("requires python-dotenv under ARCH4DOCS_HISTORY")
+        rev = "02b68577f37da2c4f4b9377d7a0ca2b58fdacf20"
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        def hits(data):
+            work = data["architecture"]["documents"].get("maintenance", {})
+            return [(r["line"], r["target_line"]) for r in work.get("items", []) if r.get("match") == "build_command"]
+
+        page = "CONTRIBUTING.md"
+        for path in ("Makefile", "requirements.txt", page):
+            self.write(path, read(rev + "^", path))
+        self.commit()
+        self.write("Makefile", read(rev, "Makefile"))
+        self.assertEqual(hits(service.context(self.root)), [(10, 27), (11, 27), (23, 27), (24, 27)])
+        self.write("requirements.txt", read(rev, "requirements.txt"))
+        for data in (service.context(self.root), self.check(scope="changed")):
+            self.assertEqual(hits(data), [(10, 27), (11, 27), (12, 28), (23, 27), (24, 27)])
+            rows = data["architecture"]["documents"]["maintenance"]["items"]
+            self.assertEqual([r["line"] for r in rows if r.get("exact_command")], [11, 24])
+            self.assertEqual(rows[0]["command_block"], [10, 13])
+            self.assertEqual(rows[4]["command_block"], [22, 26])
+        old = read(rev + "^", page).splitlines(keepends=True)
+        new = read(rev, page).splitlines(keepends=True)
+        self.write(page, b"".join(old[:9] + new[9:15] + old[13:]))
+        self.assertEqual(hits(service.context(self.root)), [(25, 27), (26, 27)])
+        self.write(page, b"".join(new))
+        self.assertFalse(hits(service.context(self.root)))
+
     def test_ora_field_labels_keep_only_same_option_differences(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "ora"
         if not repo.is_dir():

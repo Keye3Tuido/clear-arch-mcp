@@ -181,7 +181,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                                           "target": target, "match": origin, "example_context": context})
             continue
         if origin in ("behavior", "return_contract", "property_note", "previous_text", "previous_link",
-                      "source_address"):
+                      "source_address", "build_command"):
             key = (name, line, "possible_use", *option, origin)
             if not is_archive(name) and key not in seen:
                 seen.add(key)
@@ -191,8 +191,11 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                          "return_contract": "direct", "property_note": "direct"}.get(origin, "remaining_copy")
                 bucket = buckets[group]
                 if len(bucket) < offset + _PAGE:
-                    bucket.append({"file": name, "line": line, "action": "possible_use",
-                                   "target": option[0], "target_line": option[1], "match": origin})
+                    row = {"file": name, "line": line, "action": "possible_use",
+                           "target": option[0], "target_line": option[1], "match": origin}
+                    if origin == "build_command":
+                        row.update(command_block=list(option[2:4]), exact_command=option[4])
+                    bucket.append(row)
             continue
         addition = origin in ("api_neighbor", "optional_group", "registry_peers",
                               "config_neighbor", "config_list", "config_example")

@@ -334,7 +334,41 @@ _REQUIRE = re.compile(
 )
 
 
-def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth, extras, module, changes, replacements):
+def _recipe_examples(lines, start, end, recipes):
+    """Accept bare commands only inside shell fences. Transcripts require a prompt."""
+    opening = lines[start - 1].strip()
+    shell = False
+    if opening.startswith(("```", "~~~")):
+        language = opening.lstrip(opening[0]).strip().casefold()
+        if language not in {"", "sh", "shell", "bash", "zsh", "console", "shell-session"}:
+            return
+        shell = language in {"sh", "shell", "bash", "zsh"}
+        start += 1
+    local = ("pip", "install", "-e", ".")
+    # A requirements file alone may describe an unrelated environment.
+    shared = local in recipes and any(
+        tuple(row.removeprefix("$ ").split()) in (local, ("uv", *local))
+        for i in range(start - 1, end) if len(lines[i]) <= 258
+        if (row := lines[i].strip()) and (shell or row.startswith("$ ")))
+    for number in range(start, end + 1):
+        row = lines[number - 1].strip()
+        if not row or len(row) > 258 or not (shell or row.startswith("$ ")):
+            continue
+        cmd = tuple(row.removeprefix("$ ").split())
+        at = recipes.get(cmd)
+        exact = bool(at)
+        if not at and len(cmd) == 1:
+            at = recipes.get((*cmd, "."))
+        if (not at and shared and len(cmd) == 4 and cmd[:3] == ("pip", "install", "-r")
+                and re.fullmatch(r"requirements(?:[-_.][\w-]+)?\.txt", cmd[3])):
+            # Other project environments may use a different runner. Check scope first.
+            at = recipes[local]
+        if at:
+            yield number, at, exact
+
+
+def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth, extras, module, changes,
+                    replacements, recipes):
     """Read verified public examples and paragraphs under one shared budget."""
     neighbors, groups, configs, sentences, removed_env, flags, declarations = growth
     api_rows = {}
@@ -370,8 +404,11 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                                or replacements.addresses)
     commands = replacements.commands if copies else {}
     if not (hints or paths or runtime or removed or eligible or prose or module or search or restrictions
-            or removed_env or copies or contracts or requirements or api_rows):
+            or removed_env or copies or contracts or requirements or api_rows or recipes):
         return
+    recipe_blocks = defaultdict(list)
+    history = {(f["file"], f["detail"]["section"]) for f in facts if f["kind"] == "doc.unit"
+               and f["detail"].get("section_role") == "history"} if recipes else set()
     linked = defaultdict(dict)
     linked_units = defaultdict(list)
     if paths:
@@ -424,7 +461,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                 yield name, line, subject if subject in hints else "is_" + subject, "option_behavior"
         if f["kind"] == "doc.file":
             if ((search or contracts or requirements or restrictions or patterns or module or eligible or name in prose
-                 or name in linked or commands or name in api_rows)
+                 or name in linked or commands or name in api_rows or recipes)
                     and not _private(Path(name))):
                 files_by_name[name] = d["hash"]
         elif f["kind"] == "doc.unit" and d["type"] == "paragraph":
@@ -433,6 +470,9 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             if name in prose and (name, d["section"]) not in ignored:
                 paragraphs[name].append((line, d["end"]))
         elif f["kind"] == "doc.unit" and d["type"] == "literal":
+            if (recipes and (name, d["section"]) not in history and current_manual(name)
+                    and ("/" not in name or name.startswith(("docs/", "doc/")))):
+                recipe_blocks[name].append((line, d["end"]))
             parent = eligible.get((name, d["section"]))
             if patterns or module or parent or (commands and public_manual(name)
                                                 and (name, d["section"]) not in replacements.skipped):
@@ -460,13 +500,18 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                 for match in _CALL.finditer(term):
                     if "call" in hints.get(match[1], ()) and not _private(Path(name)):
                         yield name, line, match[1], "call"
-    if not examples and not paragraphs and not units and not linked and not api_rows:
+    if not examples and not paragraphs and not units and not linked and not api_rows and not recipe_blocks:
         return
     budget, remaining = 1024 * 1024, 64
     # Existing example checks have first use of the shared read budget.
-    for name in sorted(files_by_name, key=lambda p: (p not in examples, p not in paragraphs)):
+    def priority(path):
+        existing = path in examples or path in paragraphs or path in units or path in linked or path in api_rows
+        return not existing, path not in examples, path not in paragraphs
+
+    for name in sorted(files_by_name, key=priority):
         digest = files_by_name[name]
-        if not (name in examples or name in paragraphs or name in units or name in linked or name in api_rows):
+        if not (name in recipe_blocks or name in examples or name in paragraphs or name in units
+                or name in linked or name in api_rows):
             continue
         if budget <= 0 or not remaining:
             limits.add("example_budget")
@@ -478,6 +523,9 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             limits.add("example_unverified")
             continue
         lines = raw.decode("utf-8-sig").splitlines()
+        for start, end in recipe_blocks.get(name, ()):
+            for at, target, exact in _recipe_examples(lines, start, end, recipes):
+                yield name, at, ("Makefile", target, start, end, exact), "build_command"
         for at, targets in api_rows.get(name, {}).items():
             for target in sorted(targets):
                 if 0 < at <= len(lines) and f"][{target[2]}]" in lines[at - 1]:

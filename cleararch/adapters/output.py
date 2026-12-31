@@ -205,6 +205,10 @@ def _architecture(data: dict) -> list[str]:
                         marker += " [former source URL or repository, check label, version and fragment]"
                     elif row.get("match") == "previous_link":
                         marker += " [same former URL, check whether this page also needs the change]"
+                    elif row.get("match") == "build_command":
+                        start, end = row["command_block"]
+                        basis = "former command" if row["exact_command"] else "related command"
+                        marker += f" [{basis}, compare lines {start}-{end} with the changed build recipe]"
                     elif row.get("match") == "previous_text":
                         marker += " [matches earlier wording, compare scope and exceptions before editing]"
                     elif row.get("match") == "linked_example":

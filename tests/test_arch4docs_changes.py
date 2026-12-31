@@ -736,6 +736,64 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_runner_migration_preserves_existing_commands_and_skips_unrelated_examples(self):
+        old = "test:\n\tpip install -e .\n\tpytest tests\nlint:\n\truff check .\n"
+        self.write("Makefile", old)
+        block = "```shell\npip install -r requirements-docs.txt\npip install -e .\npytest tests\n```\n"
+        self.write("docs/setup.md", block + "\n## History\n\n" + block)
+        self.write("docs/test.md", "    $ pytest tests\n    $ pip install library\n")
+        self.write("readme.md", "```console\npytest tests\n$ pip install -r requirements.txt\n```\n")
+        self.write("guide.md", "```python\n$ pytest tests\n```\n")
+        for p in ("tests/input.md", "other/docs/index.md", "secrets.md", "CHANGELOG.md"):
+            self.write(p, block)
+        self.commit()
+        current = old.replace("pip install", "uv pip install").replace("pytest", "poetry run pytest")
+        self.write("Makefile", current)
+        data, summary = reports.context(self.root, ())
+        self.assertIn("build recipe", summary)
+        for docs in (data["architecture"]["documents"], self.check(scope="changed")["architecture"]["documents"]):
+            rows = [r for r in docs["maintenance"]["items"] if r.get("match") == "build_command"]
+            self.assertEqual([(r["file"], r["line"], r["target_line"]) for r in rows],
+                             [("docs/setup.md", 2, 2), ("docs/setup.md", 3, 2),
+                              ("docs/setup.md", 4, 3), ("docs/test.md", 1, 3)])
+        self.assertNotIn("build_command", str(self.view("docs/setup.md")))
+        self.write("Makefile", current + "legacy:\n\tpytest tests\n")
+        self.write("docs/setup.md", block.replace("pip install -e", "uv pip install -e"))
+        row, = [r for r in self.view()["maintenance"]["items"] if r.get("match") == "build_command"]
+        self.assertEqual((row["file"], row["line"]), ("docs/setup.md", 2))
+        self.write("docs/setup.md", block.replace("pip install", "uv pip install"))
+        self.assertNotIn("build_command", str(self.view()))
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_renamed_tool_requires_matching_dependency_and_target_evidence(self):
+        self.write("Makefile", "test:\n\toldcheck .\n")
+        self.write("requirements.txt", "oldcheck>=1.0\n")
+        self.write("guide.md", "```sh\noldcheck\noldcheck --different\n```\n")
+        self.commit()
+        self.write("Makefile", "test:\n\tinspect check .\n")
+        self.assertNotIn("build_command", str(self.view()))
+        self.write("requirements.txt", "inspect>=2.0\n")
+        row, = self.view()["maintenance"]["items"]
+        self.assertEqual((row["match"], row["target_line"]), ("build_command", 2))
+        for make in ("other:\n\tinspect check .\n", "test:\n\t$(TOOL) check .\n",
+                     "test:\n\tinspect check .\n\tinspect format .\n",
+                     "test:\n\tinspect check .\ntest:\n\tinspect format .\n"):
+            self.write("Makefile", make)
+            self.assertNotIn("build_command", str(self.view()), make)
+
+    def test_build_command_budget_limits_and_pagination(self):
+        old = "".join(f"run{n}:\n\ttool check{n}\n" for n in range(17))
+        self.write("Makefile", old)
+        self.write("guide.md", "```sh\n" + "tool check0\n" * 13 + "```\n")
+        self.commit()
+        self.write("Makefile", old.replace("tool", "uv run tool"))
+        self.assertIn("manifest_recipe_budget", self.view()["discovery_limits"])
+        self.write("Makefile", old.replace("tool", "uv run tool", 1))
+        rows = self.view()["maintenance"]["items"] + self.view(offset=12)["maintenance"]["items"]
+        self.assertEqual([row["line"] for row in rows], list(range(2, 15)))
+        self.write("Makefile", "#" * 65537)
+        self.assertIn("manifest_unverified", self.view()["discovery_limits"])
+
     def test_callback_type_follows_an_edited_interface_across_sections(self):
         source = ("export interface Brush {\n  width: number;\n}\n"
                   "export function paint(job: (tool: Brush) => void): void;\n")

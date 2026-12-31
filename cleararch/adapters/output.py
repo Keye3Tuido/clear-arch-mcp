@@ -101,6 +101,8 @@ def _architecture(data: dict) -> list[str]:
                     lines.append("Some new interfaces or changed docstrings could not be checked for documentation locations.")
                 if "behavior_budget" in limits:
                     lines.append("Partial comparison of changed comments and manual paragraphs. Check remaining scope.")
+                if "site_navigation_unverified" in limits:
+                    lines.append("Site navigation could not be verified. Check the active navigation manually.")
                 if "withdrawn_budget" in limits:
                     lines.append("Review removed docstring sentences manually. Comparison budget reached.")
                 if any(v.startswith("manifest_") for v in limits):
@@ -108,6 +110,9 @@ def _architecture(data: dict) -> list[str]:
                 examples = [v for v in limits if v.startswith("example_")]
                 if examples:
                     lines.append("Partial example search (" + ", ".join(examples) + "). Check relevant examples and matching prose manually.")
+            if site := docs.get("site_navigation"):
+                lines.append(f"Site navigation: {site['file']}:{site['line']}-{site['end']}. "
+                             "Check where related guides and reference pages belong.")
             if work := docs.get("maintenance"):
                 lines.append(f"Related document evidence ({work['total']}). Verify scope before editing. "
                              "Possible uses alone do not establish dependencies.")
@@ -124,7 +129,11 @@ def _architecture(data: dict) -> list[str]:
                     if target and row.get("target_line"):
                         target += f":{row['target_line']}"
                     marker = " [touches edit]" if row.get("touches_edit") else ""
-                    if row["action"] == "review_navigation":
+                    if "site_line" in row:
+                        marker += f" [site entry {row['site_line']}, group {row['site_group']}]"
+                    if row["action"] == "review_site_navigation":
+                        marker += f" [new page unlisted, check navigation at line {row['site_group']}]"
+                    elif row["action"] == "review_navigation":
                         marker += f" [check contents entries at lines {row['toc_before']}-{row['toc_after']}]"
                     elif row["action"] == "review_addition":
                         marker += f" [possible section for {row['edited_name']} via {row['match']}, verify before adding]"

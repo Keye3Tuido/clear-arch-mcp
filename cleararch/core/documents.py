@@ -6,7 +6,7 @@ from pathlib import Path
 from cleararch.domain import doc_plan, documents, knowledge
 from cleararch.domain.model import Violation
 
-from . import additions, behavior, doc_relations, navigation, ports, project_metadata
+from . import additions, behavior, doc_relations, navigation, ports, project_metadata, site_navigation
 from .graph import Dep, Graph
 
 
@@ -286,10 +286,21 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
                                               extras, module, changes)
         mentions = navigation.edited_mentions(facts, edited) if edited else set()
         leads = navigation.proposition_leads(facts, scope, edited) if ordinary else ()
+        site, listed, unlisted = None, {}, ()
+        if ordinary and dirty:
+            public = (f["file"] for f in facts if f["kind"] == "doc.file"
+                      and navigation.public_manual(f["file"]))
+            site, listed, unlisted = site_navigation.inspect(root, public, dirty, doc_base, limits)
         if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file, leads=leads,
                                         edited=edited, mentions=mentions, evidence=evidence,
-                                        gaps=navigation.navigation_gaps(facts, edited),
+                                        gaps=navigation.navigation_gaps(facts, edited), unlisted=unlisted,
                                         resources=dirty - graph.files if ordinary else ()):
+            if site:
+                for row in work["items"]:
+                    if pair := listed.get(row["file"]):
+                        row["site_line"], row["site_group"] = pair
+                    if "site_group" in row:
+                        result["site_navigation"] = site
             result["maintenance"] = work
             if work["total"] > offset + len(work["items"]):
                 result["next_offset"] = offset + len(work["items"])

@@ -150,7 +150,7 @@ class Corpus(Documents):
 class HistoricalChanges(Documents):
     """Apply only upstream production edits to the parent. Never execute upstream code."""
 
-    def replay(self, project, revision, witnesses, *, query="", metadata=False):
+    def replay(self, project, revision, witnesses, *, query="", metadata=False, site=False):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / project
 
         def git(*args):
@@ -173,6 +173,8 @@ class HistoricalChanges(Documents):
         old, new = sources(parent), sources(revision)
         changed = set(git("diff", "--name-only", parent, revision).decode().splitlines())
         restore(parent, old)
+        if site:
+            self.write("mkdocs.yml", git("show", parent + ":mkdocs.yml"))
         self.commit()
         before = {p: (self.root / p).read_bytes() for p in old if p.startswith("docs/")}
         for path, line, marker in witnesses:
@@ -496,12 +498,71 @@ class HistoricalChanges(Documents):
             self.assertEqual({(r["file"], r["line"]) for r in work["items"]
                               if r["target"] == asset and r["action"] == "review_resource"}, expected)
 
+    def review_new_page(self, project, revision, path, group):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / project
+
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(repo), *args])
+
+        data = git("-c", "core.autocrlf=false", "archive", "--format=zip", revision + "^", "docs", "mkdocs.yml")
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            for name in archive.namelist():
+                if name == "mkdocs.yml" or name.startswith("docs/") and name.endswith(".md"):
+                    self.assertFalse(Path(name).is_absolute() or ".." in Path(name).parts)
+                    self.write(name, archive.read(name))
+        self.commit()
+        self.assertFalse((self.root / path).exists())
+        body = git("show", revision + ":" + path)
+        self.write(path, body)
+        view = service.context(self.root)["architecture"]["documents"]
+        first = view["maintenance"]["items"][0]
+        self.assertEqual((first["action"], first["file"], first["site_group"]),
+                         ("review_site_navigation", path, group))
+        # For a single group, append beside its last direct peer. For a mixed
+        # directory the agent selected the anchor separately after reading nav.
+        lines = (self.root / "mkdocs.yml").read_bytes().splitlines(keepends=True)
+        if group == view["site_navigation"]["line"]:
+            after = next(i for i, raw in enumerate(lines, 1) if b"http2.md" in raw)
+        else:
+            indent = len(lines[group - 1]) - len(lines[group - 1].lstrip())
+            after = group
+            while after < len(lines) and len(lines[after]) - len(lines[after].lstrip()) > indent:
+                after += 1
+        peer = lines[after - 1]
+        prefix = peer.split(b"- ", 1)[0]
+        quote = "'" if peer.rstrip().endswith(b"'") else ""
+        heading = body.decode().splitlines()[0].removeprefix("# ")
+        title = " ".join(word if word.isupper() else word.capitalize() for word in heading.split())
+        link = path.removeprefix("docs/")
+        lines.insert(after, prefix + f"- {title}: {quote}{link}{quote}\n".encode())
+        nav = b"".join(lines)
+        expected = git("show", revision + ":mkdocs.yml")
+        start, end = view["site_navigation"]["line"] - 1, view["site_navigation"]["end"] + 1
+        self.assertEqual(lines[start:end], expected.splitlines(keepends=True)[start:end])
+        self.assertEqual(b"".join(lines[:after] + lines[after + 1:]), git("show", revision + "^:mkdocs.yml"))
+        self.write("mkdocs.yml", nav)
+        current = self.check(scope="changed")["architecture"]["documents"]
+        self.assertFalse(any(row["action"] == "review_site_navigation"
+                             for row in current.get("maintenance", {}).get("items", [])))
+        self.assertEqual((self.root / path).read_bytes(), body)
+
+    def test_logging_has_multiple_possible_groups(self):
+        self.review_new_page("httpx", "f1157dbc4102ac8e227a0a0bb12a877f592eff58", "docs/logging.md", 26)
+
+    def test_extensions_share_advanced_group(self):
+        self.review_new_page("httpx", "c51af4ba52d4103517a91f770e617cc579803b2d", "docs/advanced/extensions.md", 27)
+
+    def test_api_shares_developer_group(self):
+        self.review_new_page("mkdocs", "9c0a8e50b11b70f803500cd73e7256b63f64b5e3", "docs/dev-guide/api.md", 30)
+
     def check_environment_read(self, revision, line, key):
         path = "docs/environment_variables.md"
-        self.replay("httpx", revision, [(path, line, key)])
+        self.replay("httpx", revision, [(path, line, key)], site=True)
         first = self.first_page[0]
         self.assertEqual((first["file"], first["line"], first["match"], first["edited_name"]),
                          (path, line, "environment_read", key))
+        if key == "HTTPX_LOG_LEVEL":
+            self.assertEqual((first["site_group"], first["site_line"]), (36, 39))
 
     def test_explicit_auth_replaces_environment_read(self):
         self.check_environment_read("59914c7690573d5f9b17bce4172405294cb08278", 135, "NETRC")

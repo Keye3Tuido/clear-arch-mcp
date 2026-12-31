@@ -83,6 +83,8 @@ INSTRUCTIONS = (
     "the related existing interface, not just the new name. Check the enclosing section and examples. "
     "Read sections for heading and contents locations. For review_navigation verify whether the edited "
     "heading belongs between the two listed peers, then recheck anchors. Preserve intentional omissions. "
+    "Read site_navigation to distinguish reference changes from new guides. For review_site_navigation "
+    "check the suggested group and any intentional exclusions before listing a new page. "
     "Use example_context to inspect nearby links, examples and output. Verify which behavior they illustrate. "
     "If matches are absent or historical, try the existing operation alone. "
     "When priority_total is present, review that many leading maintenance items across pages first. "

@@ -453,12 +453,16 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             limits.add("behavior_budget")
 
 
+def public_manual(name):
+    return not _private(Path(name)) and not doc_plan.is_archive(name)
+
+
 def navigation_gaps(facts, edited):
     if not edited:
         return
     pages = {f["file"] for f in facts if f["kind"] == "doc.unit" and f["detail"]["type"] == "heading"
              and (f["file"], f["line"]) in edited}
-    pages = {name for name in pages if not _private(Path(name)) and not doc_plan.is_archive(name)}
+    pages = {name for name in pages if public_manual(name)}
     if pages:
         yield from doc_outline.gaps(facts, pages, edited)
 

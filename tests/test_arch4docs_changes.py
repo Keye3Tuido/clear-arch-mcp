@@ -755,6 +755,61 @@ class OrdinaryMaintenance(Knowledge):
         rows = work["items"] + self.view(offset=12)["maintenance"]["items"]
         self.assertEqual({r["line"] for r in rows if r["file"] == "CHANGELOG.md"}, set(range(2, 16)))
 
+    def test_site_navigation_only_flags_new_pages_and_rechecks_config_without_cache(self):
+        config = "site_name: Local\ndocs_dir: pages\nnav:\n  - 中文指南:\n    - One: a.md\n    - './b.md'\n"
+        self.write("mkdocs.yml", config)
+        for name in ("a", "b", "old"):
+            self.write("pages/" + name + ".md", "# Title\n")
+        self.commit()
+        self.write("pages/old.md", "# Edited\n")
+        for name in ("pages/new", "pages/secrets", "pages/CHANGELOG", "docs/other"):
+            self.write(name + ".md", "# New\n")
+        first = self.view()
+        self.assertEqual(first["site_navigation"], {"file": "mkdocs.yml", "line": 3, "end": 6})
+        self.assertEqual(first["maintenance"]["items"], [
+            {"file": "pages/new.md", "line": 1, "action": "review_site_navigation",
+             "site_group": 4, "touches_edit": True}])
+        self.assertNotIn("site_navigation", self.view("pages/old.md"))
+        self.assertNotIn("site_navigation", self.view(query="New"))
+        self.write("mkdocs.yml", config + "    - New: new.md\n")
+        self.assertNotIn("site_navigation", self.view())
+        self.write("mkdocs.yml", config)
+        self.assertIn("site_navigation", self.view())
+
+    def test_site_navigation_does_not_choose_between_duplicate_destinations(self):
+        self.write("mkdocs.yml", "nav:\n  - Guides:\n    - a.md\n    - b.md\n    - c.md\n  - Other:\n    - a.md\n")
+        for key in "abc":
+            self.write(f"docs/{key}.md", "# Existing\n")
+        self.commit()
+        self.write("docs/new.md", "# New\n")
+        item, = self.view()["maintenance"]["items"]
+        self.assertEqual(item["site_group"], 1)
+
+    def test_site_navigation_skips_ambiguous_configuration_and_limits_scope(self):
+        config = "nav:\n  - a.md\n  - b.md\n"
+        self.write("mkdocs.yml", config)
+        self.write("docs/a.md", "# A\n")
+        self.write("docs/b.md", "# B\n")
+        self.commit()
+        self.write("docs/new.md", "# New\n")
+        for extra in ("not_in_nav: new.md\n", "docs_dir: ../docs\n", "nav: []\n",
+                      "INHERIT: parent.yml\n", "draft_docs: new.md\n", "  - *unknown\n"):
+            self.write("mkdocs.yml", config + extra)
+            self.assertNotIn("site_navigation", self.view(), extra)
+        self.write("mkdocs.yml", config)
+        for i in range(13):
+            self.write(f"docs/topic-{i}.md", "# Next\n")
+        work = self.view()["maintenance"]
+        self.assertEqual((work["total"], work["priority_total"]), (14, 14))
+        rows = work["items"] + self.view(offset=12)["maintenance"]["items"]
+        self.assertEqual(len({r["file"] for r in rows}), 14)
+        self.assertTrue(all(r["site_group"] == 1 for r in rows))
+        for i in range(13, 33):
+            self.write(f"docs/topic-{i}.md", "# More\n")
+        limited = self.view()
+        self.assertIn("site_navigation_unverified", limited["discovery_limits"])
+        self.assertNotIn("site_navigation", limited)
+
     def test_environment_read_tracks_literal_reads_not_writes_defaults_or_moves(self):
         old = ('import os\nmode = os.getenv("APP_MODE", "OTHER_MODE")\n'
                'a = os.environ.get("LOG_LEVEL")\nb = os.environ["MAIL_PORT"]\n'

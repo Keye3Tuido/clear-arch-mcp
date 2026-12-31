@@ -882,4 +882,13 @@ class Semantics(Documents):
                 await call("arch_organize", **options, apply_token=preview["apply_token"])
                 self.assertEqual((await call("arch_organize", **options))["status"], "unchanged")
                 self.assertIn("Uses: [Billing](fees.md#billing)", (self.root / "join.md").read_text())
+                self.write("mkdocs.yml", "nav:\n  - guide.md\n  - index.md\n")
+                self.write("docs/index.md", "# Index\n")
+                self.write("docs/guide.md", "# Guide\n")
+                self.commit()
+                self.write("docs/new.md", "# Topic\n")
+                data = (await call("arch_context"))["architecture"]["documents"]
+                self.assertIn("review_site_navigation", instructions)
+                self.assertEqual(data["site_navigation"]["end"], 3)
+                self.assertEqual(data["maintenance"]["items"][0]["action"], "review_site_navigation")
         asyncio.run(exercise())

@@ -347,7 +347,8 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             evidence, eligible = config_growth.locations(facts, public, configs)
             yield from evidence
     runtime, removed = metadata
-    copies = replacements and (replacements.units or replacements.commands or replacements.links)
+    copies = replacements and (replacements.units or replacements.commands or replacements.links
+                               or replacements.addresses)
     commands = replacements.commands if copies else {}
     if not (hints or paths or runtime or removed or eligible or prose or module or search or removed_env or copies):
         return
@@ -360,7 +361,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             d = f["detail"]
             if (d.get("target") in paths and d["role"] == "navigation" and d.get("status") == "resolved"
                     and public_manual(f["file"])):
-                linked[f["file"]][f["line"]] = d["target"]
+                linked[f["file"]].setdefault(f["line"], set()).add(d["target"])
     files_by_name = {}
     examples = defaultdict(list)
     paragraphs = defaultdict(list)
@@ -371,6 +372,10 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                                     (_URL_ORIGIN, "origin")) if r in roles]
     for f in facts:
         name, line, d = f["file"], f["line"], f["detail"]
+        if (copies and replacements.addresses and f["kind"] == "doc.link"
+                and d["status"] == "external" and public_manual(name)
+                and (peer := replacements.address_peer(name, line, d["raw"]))):
+            yield name, line, peer, "source_address"
         if (copies and f["kind"] == "doc.link" and d["role"] in ("navigation", "external")
                 and (peer := replacements.links.get(d["raw"])) and name != peer[0] and public_manual(name)):
             yield name, line, peer, "previous_link"

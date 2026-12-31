@@ -13,6 +13,26 @@ def _before(old, new, start, end):
             return old[start:stop]
 
 
+_ADDRESS = re.compile(r"https://([A-Za-z0-9.-]{3,128})((?:/[A-Za-z0-9_.~-]+)+/?)")
+_ASSIGNMENT = re.compile(r"""^\s*(?:[\w.]+\s+){0,2}[\w.]+\s*=\s*(['"])(https://[^'"\s]+)\1[,;]?\s*$""")
+
+
+def _address_key(value):
+    match = _ADDRESS.fullmatch(value.partition("#")[0])
+    if not match:
+        return
+    host, path = match[1].lower(), match[2]
+    parts = path.strip("/").split("/")
+    if any(part in (".", "..") for part in parts):
+        return
+    if host in ("github.com", "raw.githubusercontent.com") and len(parts) >= 2:
+        # A raw file and a repository landing page can refer to the same project.
+        identity = "github.com/" + "/".join(parts[:2]).lower()
+    else:
+        identity = host + path
+    return hashlib.sha256(identity.encode()).digest()
+
+
 def _key(unit):
     if "runtime" in unit:
         floor, owner = unit["runtime"]
@@ -27,10 +47,29 @@ class Replacements:
         self.units = {}
         self.commands = {}
         self.links = {}
+        self.addresses = {}
         self.anchor_pages = set()
         self.lost_anchors = {}
         self.skipped = set()
         self.excluded = {}
+
+    def source_address(self, page, line, old, new, limits):
+        if "https://" not in old or max(len(old), len(new)) > 512:
+            return
+        a, b = _ASSIGNMENT.fullmatch(old), _ASSIGNMENT.fullmatch(new)
+        if not a or not b or _before(old, new, *b.span(2)) != a[2]:
+            return
+        before, after = _address_key(a[2]), _address_key(b[2])
+        if not before or not after or before == after:
+            return
+        if len(self.addresses) >= 32:
+            limits.add("document_edit_budget")
+            return
+        self.addresses.setdefault(before, (page, line))
+
+    def address_peer(self, name, line, raw):
+        if len(raw) <= 2048 and not any(a <= line <= b for a, b in self.excluded.get(name, ())):
+            return self.addresses.get(_address_key(raw))
 
     def add(self, page, line, old, new, limits):
         if len(old) < 12 or not new.strip() or old.strip() == new.strip():
@@ -41,7 +80,7 @@ class Replacements:
         self.pairs[page, line] = old, new
 
     def bind(self, facts):
-        if not self.pairs:
+        if not self.pairs and not self.addresses:
             return
         # Use the current parser's classification. A diff alone cannot distinguish
         # visible text from a comment, an archived example or a literal block.

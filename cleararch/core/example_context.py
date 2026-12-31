@@ -108,14 +108,19 @@ def _caption(body, spans):
 
 
 def linked(lines, units, targets):
-    """A single source link labels the immediately following example."""
+    """Multiple links need an explicit caption. They identify a shared example, not its owner."""
     for index, (start, unit) in enumerate(units):
-        if (start not in targets or unit["type"] != "paragraph" or unit["end"] != start
-                or len(unit.get("prose_spans") or ()) != 1
-                or not _caption(lines[start - 1], unit["prose_spans"])):
+        if start not in targets or unit["type"] != "paragraph" or unit["end"] != start:
+            continue
+        spans = unit.get("prose_spans")
+        body = lines[start - 1]
+        if not _caption(body, spans) or len(spans) > 1 and not body[:spans[0][0]].strip():
             continue
         if context := _following(lines, units, index, None):
-            yield start, (targets[start], context), "linked_example"
+            if len(spans) > 1:
+                context["caption_links"] = len(spans)
+            for target in sorted(targets[start]):
+                yield start, (target, context), "linked_example"
 
 
 def following(lines, units, index, names):

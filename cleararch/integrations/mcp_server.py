@@ -96,6 +96,7 @@ INSTRUCTIONS = (
     "For review_option_list compare missing_keys with peer_lines and check related figures, examples "
     "and the active theme before editing. Preserve links and attachments. "
     "For previous_link verify whether the other page still needs that URL. "
+    "For source_address compare the former URL or repository with the current code. Verify labels and fragments. "
     "For previous_text compare the old statement, command or runtime requirement with the edited target. "
     "Check scope and exceptions before updating a copy. Preserve independent variants and release history. "
     "For runtime check the current manifest and all translations. For manifest_node_range inspect the full "

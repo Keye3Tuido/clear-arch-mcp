@@ -403,6 +403,37 @@ class HistoricalChanges(Documents):
                 for path in [*expected, *other]:
                     self.assertEqual((case.root / path).read_bytes(), read(revision + "^", path))
 
+    def test_mkdocs_catalog_move_reaches_pages_and_reference_definitions(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "mkdocs"
+        rev = "3363c615de2efe61f067d4ce3517da00a27ac8a6"
+        source = "mkdocs/__main__.py"
+
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(repo), *args])
+
+        pages = git("ls-tree", "-rz", "--name-only", rev + "^").decode().split("\0")
+        for name in [source, *(p for p in pages if p.endswith(".md"))]:
+            self.assertFalse(Path(name).is_absolute() or ".." in Path(name).parts)
+            self.write(name, git("show", rev + "^:" + name))
+        self.commit()
+        self.write(source, git("show", rev + ":" + source))
+        work = service.context(self.root)["architecture"]["documents"]["maintenance"]
+        rows = [r for r in work["items"] if r.get("match") == "source_address"]
+        expected = git("diff", "--name-only", rev + "^", rev, "--", "*.md").decode().splitlines()
+        self.assertEqual({r["file"] for r in rows}, set(expected))
+        self.assertEqual(len(rows), 11)
+        for name in expected:
+            page = self.root / name
+            lines = page.read_bytes().splitlines(keepends=True)
+            for row in rows:
+                if row["file"] == name:
+                    i = row["line"] - 1
+                    lines[i] = lines[i].replace(b"/mkdocs/best-of-mkdocs", b"/mkdocs/catalog")
+            page.write_bytes(b"".join(lines))
+        docs = self.check(scope="changed")["architecture"]["documents"]
+        self.assertFalse(any(r.get("match") == "source_address"
+                             for r in docs.get("maintenance", {}).get("items", ())))
+
     def test_httpx_task_query_repairs_only_wrong_iterator_signatures(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "httpx"
         rev = "deb904dd156157a596290b9a94e91943d6cf316e"
@@ -909,6 +940,19 @@ class CommanderHistory(Documents):
             self.assertEqual(page.read_bytes(), self.git("show", revision + ":" + name))
         work = service.context(self.root)["architecture"]["documents"].get("maintenance", {})
         self.assertFalse(any(r.get("match") == "runtime" for r in work.get("items", ())))
+
+    def test_changed_example_in_a_caption_with_several_sources(self):
+        rev = "d6609677a5ff6f256298fe6e06c888fbe997edb2"
+        script = "examples/options-extra.js"
+        for name in (script, "Readme.md", "Readme_zh-CN.md", "examples/options-env.js",
+                     "examples/options-conflicts.js"):
+            self.write(name, self.git("show", rev + "^:" + name))
+        self.commit()
+        self.write(script, self.git("show", rev + ":" + script))
+        work = service.context(self.root)["architecture"]["documents"]["maintenance"]
+        self.assertCountEqual([(r["file"], r["line"], r["example_context"].get("caption_links", 1))
+                               for r in work["items"] if r.get("match") == "linked_example"],
+                              [("Readme.md", 407, 3), ("Readme_zh-CN.md", 297, 1)])
 
     def test_script_link_follows_all_manuals_and_transcripts(self):
         for rev, count in (("86a2bae59114d723fc36bb2bbf44b922a5f586be", 2),

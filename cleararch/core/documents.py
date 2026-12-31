@@ -188,6 +188,7 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
             changes.flush()
             first, size = int(start), int(count or 1)
             number = first
+            single = size == 1 and row.split(" ", 3)[1].partition(",")[2] in ("", "1")
             if page in manuals:
                 old, _, deleted = row.split(" ", 3)[1][1:].partition(",")
                 hunks.setdefault(page, []).append((int(old), int(deleted or 1), first, size))
@@ -204,11 +205,12 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
                 replacements.anchor_pages.add(page)
             if reference_review.relevant(row):
                 references.add(page)
-            if (row.startswith("+") and previous.startswith("-")
-                    and size == 1 and hunks[page][-1][1] == 1):
+            if row.startswith("+") and previous.startswith("-") and single:
                 replacements.add(page, first, previous[1:], row[1:], limits)
         elif in_hunk and page in code and row.startswith(("+", "-")):
             if row.startswith("+"):
+                if single and previous.startswith("-"):
+                    replacements.source_address(page, number, previous[1:], row[1:], limits)
                 changes.add(page, number, row[1:])
                 number += 1
             navigation.option_names(row[1:], hints, removed=row.startswith("-"))

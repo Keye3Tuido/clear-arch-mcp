@@ -171,6 +171,8 @@ python -m unittest discover -s tests -t .
 
 资源保全测试在 [MkDocs 694a602](https://github.com/mkdocs/mkdocs/tree/694a6028f649de6881ddc13496077856dcb3abc6)、HTTPX 和 Commander.js 的临时副本中移除链接，核对能否定位并恢复原引用。另用 [HTTPX be56b74](https://github.com/encode/httpx/commit/be56b747350008b7b0456242691919f9086c0f32) 检验修改文档锚点是否误报。
 
+[MkDocs 目录仓库更名](https://github.com/mkdocs/mkdocs/commit/3363c615de2efe61f067d4ce3517da00a27ac8a6) 和 [Commander.js 选项示例变更](https://github.com/tj/commander.js/commit/d6609677a5ff6f256298fe6e06c888fbe997edb2) 用于检查只改源码时，能否定位旧网址、引用定义和多份手册共用的示例。
+
 HTTPX 的 [迭代器签名修正](https://github.com/encode/httpx/commit/deb904dd156157a596290b9a94e91943d6cf316e) 用于检验普通需求能否同时定位同步和异步方法，并将修订后的整页与上游版本逐字节比较。
 
 Commander.js 的 [选项存储方式变更](https://github.com/tj/commander.js/commit/832e62a40e1ee466cb1e2fd083d78e6a1a43cda7) 和 [通配命令变更](https://github.com/tj/commander.js/commit/a546970f42082d6ecc617a757bce46bcfe78b25f) 用于检验跨语言手册定位。测试读取两次变更前的文档，用共享示例查找可能需要复核的另一份指南。上游修改范围仅供对照，不能据此认定各语言版本必须同步。

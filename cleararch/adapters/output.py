@@ -160,12 +160,16 @@ def _architecture(data: dict) -> list[str]:
                         marker += f" [check contents entries at lines {row['toc_before']}-{row['toc_after']}]"
                     elif row["action"] == "review_addition":
                         marker += f" [possible section for {row['edited_name']} via {row['match']}, verify before adding]"
+                    elif row.get("match") == "source_address":
+                        marker += " [former source URL or repository, check label, version and fragment]"
                     elif row.get("match") == "previous_link":
                         marker += " [same former URL, check whether this page also needs the change]"
                     elif row.get("match") == "previous_text":
                         marker += " [matches earlier wording, compare scope and exceptions before editing]"
                     elif row.get("match") == "linked_example":
                         context = row["example_context"]
+                        if "caption_links" in context:
+                            marker += f" [shared caption with {context['caption_links']} links]"
                         marker += f" [verify linked example and output at lines {context['line']}-{context['end']}]"
                     elif row.get("match") == "behavior":
                         marker += " [shared terms in code and comment, verify the behavior and exceptions]"

@@ -633,6 +633,39 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_source_address_identifies_repository_and_preserves_link_context(self):
+        root = "https://raw.githubusercontent.com/a/guide/"
+        source = self.write("cli.py", f"index = '{root}v1/index.json'\n")
+        link = "https://github.com/A/guide#intro"
+        self.write("guide.md", f"[See][ref]\n\n[ref]: {link}\n\n[Other]({link.replace('guide', 'guide2')})\n")
+        self.write("CHANGELOG.md", f"<{link}>\n")
+        self.write("secrets.md", f"<{link}>\n")
+        self.write("history-test.md", f"# History\n\n[Past]({link})\n")
+        self.commit()
+        source.write_bytes(f"index = '{root}v2/index.json'\n".encode())
+        self.assertNotIn("source_address", str(self.view().get("maintenance")))
+        source.write_bytes(b"index = 'https://raw.githubusercontent.com/a/manual/v1/index.json'\n")
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            rows = [r for r in docs["maintenance"]["items"] if r.get("match") == "source_address"]
+            self.assertEqual([(r["file"], r["line"], r["target"], r["target_line"]) for r in rows],
+                             [("guide.md", 1, "cli.py", 1), ("guide.md", 3, "cli.py", 1)])
+            self.assertNotIn("github.com", str(rows))
+
+    def test_source_address_requires_an_isolated_public_literal_change(self):
+        base = "https://example.org/manual"
+        self.write("guide.md", f"[Link]({base}#details)\n\n[Other]({base}/v1)\n")
+        self.write("cli.py", f"url = '{base}'\n")
+        self.write("tests/test_urls.py", f"url = '{base}'\n")
+        self.commit()
+        self.write("tests/test_urls.py", "url = 'https://example.org/help'\n")
+        for value in ("'https://example.org/help?key=value'", "'https://user@example.org/help'",
+                      "'https://example.org/help'\nother = 3", "compute()"):
+            self.write("cli.py", f"url = {value}\n")
+            self.assertNotIn("source_address", str(self.view().get("maintenance")))
+        self.write("cli.py", "url = 'https://example.org/help'\n")
+        rows = [r for r in self.view()["maintenance"]["items"] if r.get("match") == "source_address"]
+        self.assertEqual([(r["line"], r["target"]) for r in rows], [(1, "cli.py")])
+
     def test_edited_heading_gap_precedes_old_breakage_and_rechecks_the_new_entry(self):
         toc = "- [Alpha](#alpha)\n- [Beta](#beta)\n- [Gamma](#gamma)\n"
         old = "# Guide\n\n" + toc + "\n## Alpha\n\n## Beta\n\n## Gamma\n\n"
@@ -1431,6 +1464,28 @@ class OrdinaryMaintenance(Knowledge):
         self.assertEqual(docs["discovery_limits"], ["example_budget"])
         self.assertNotIn("maintenance", docs)
         self.assertNotIn("discovery_limits", self.view("guide1.md"))
+
+    def test_link_suggestions_do_not_displace_an_edited_broken_link(self):
+        self.write("cli.py", "url = 'https://example.org/manual'\n")
+        self.write("guide.md", "[Help](https://example.org/manual)\n\n" * 20)
+        self.write("index.md", "Home\n")
+        self.commit()
+        self.write("cli.py", "url = 'https://example.org/help'\n")
+        self.write("index.md", "Home\n\n[Download](missing.zip)\n")
+        rows = self.view()["maintenance"]["items"]
+        self.assertEqual(rows[0]["action"], "repair_reference")
+        self.assertEqual(rows[1]["match"], "source_address")
+
+    def test_shared_caption_retains_each_changed_script_once(self):
+        for name in ("a.js", "b.js"):
+            self.write(name, "run(1)\n")
+        self.write("guide.md", "示例：[B](b.js)、[A](a.js)、[B](b.js)\n\n~~~js\nrun(1)\n~~~\n")
+        self.commit()
+        for name in ("a.js", "b.js"):
+            self.write(name, "run(2)\n")
+        rows = [r for r in self.view()["maintenance"]["items"] if r.get("match") == "linked_example"]
+        self.assertEqual([(r["target"], r["example_context"]["caption_links"]) for r in rows],
+                         [("a.js", 3), ("b.js", 3)])
 
     def test_changed_script_reaches_only_linked_examples_and_their_output(self):
         script = self.write("demo/run.js", "run(1)\n")

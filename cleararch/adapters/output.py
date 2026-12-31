@@ -29,6 +29,12 @@ def grouped_findings(findings):
             yield {**rows[0], "message": f"{name} ({len(rows)} files) needs one layer review"}
 
 
+def _actor_hint(claim):
+    if actor := claim.get("actor_candidate"):
+        return f"Possible actor {actor['text']!r} from heading at {claim['file']}:{actor['line']}."
+    return None
+
+
 def _architecture(data: dict) -> list[str]:
     facts = data.get("architecture")
     if not facts:
@@ -120,6 +126,8 @@ def _architecture(data: dict) -> list[str]:
                     lines.append(f"{claim['file']}:{claim['sentence_line']} [{claim['ordinal']}] {claim['kind']} "
                                  + f"role={claim['role']} " + measure
                                  + " ".join(f"{k}={v!r}" for k, v in claim["evidence"].items()))
+                    if hint := _actor_hint(claim):
+                        lines.append(hint)
                     if scope := claim.get("limit_scope"):
                         targets = ", ".join(str(t["sentence_line"]) for t in scope["targets"])
                         lines.append(f"Limit scope {scope['status']}: {scope['count']} candidates. "
@@ -138,6 +146,8 @@ def _architecture(data: dict) -> list[str]:
                                  f"role={other['role']} "
                                  f"[{other['ordinal']}]: " + (", ".join(item_row["differences"]) or
                                                              "no detected field differences; verify scope"))
+                    if hint := _actor_hint(other):
+                        lines.append(hint)
             if (review := docs.get("quantity_review")) and review["count"]:
                 lines.append(f"{review['count']} possible parallels for {review['literal']} {review['measure']} "
                              f"({review['window']}). Check action, audience and exact time window.")

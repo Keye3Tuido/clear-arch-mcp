@@ -631,6 +631,91 @@ class StatementRoles(Knowledge):
             self.assertEqual(pair["constraint"]["relation"], expected, bound)
 
 
+class HeadingActors(Knowledge):
+    rule = "每天最多导出 10 份报表。"
+
+    def review(self, line=3, path="a.md"):
+        return self.view(path, query=f":{line}")["proposition_review"]
+
+    def test_body_and_heading_have_distinct_source_coordinates(self):
+        title = "## 企业用户 {#plan}"
+        body = self.rule + "\n每月最多创建 20 个项目。"
+        self.write("a.md", title + "\n\n" + body)
+        rows = self.review()["selected"]
+        self.assertEqual([(r["sentence_line"], r["value"]) for r in rows], [(3, "10"), (4, "20")])
+        for row in rows:
+            actor = row["actor_candidate"]
+            self.assertEqual(actor, {"source": "heading", "line": 1, "span": [3, 7], "text": "企业用户"})
+            self.assertEqual(title[slice(*actor["span"])], actor["text"])
+            self.assertNotIn("actor", row["evidence"])
+            self.assertEqual(row["evidence"], {k: body[a:b] for k, (a, b) in row["fields"].items()})
+
+    def test_rename_retargets_only_implicit_subject_and_keeps_inference_unknown(self):
+        for name in ("免费用户", "企业用户"):
+            self.write(name + ".md", name + self.rule)
+        hashes = set()
+        for name in ("企业用户", "免费用户"):
+            self.write("a.md", f"# {name} {{#plan}}\n\n{self.rule}\n\n免费用户{self.rule}")
+            review = self.review()
+            row, = review["selected"]
+            hashes.add(row["hash"])
+            pair, = [p for p in review["items"] if p["other"]["file"] != "a.md"]
+            self.assertEqual(pair["other"]["file"], name + ".md")
+            self.assertIn("actor_source", pair["differences"])
+            self.assertEqual(pair["constraint"]["reason"], "actor_scope")
+            self.assertIsNone(pair["constraint"]["other_preserves_source"])
+            explicit, = self.review(5)["selected"]
+            self.assertEqual(explicit["evidence"]["actor"], "免费用户")
+            self.assertNotIn("actor_candidate", explicit)
+        self.assertEqual(len(hashes), 2)
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_moving_between_nested_scopes_and_combining_with_exemptions(self):
+        for title, actor, at in (("限额", "企业用户", 1), ("免费用户", "免费用户", 3)):
+            self.write("a.md", f"# 企业用户\n\n## {title}\n\n{self.rule}\n\n管理员不受上述限制。")
+            row, = self.review(5)["selected"]
+            self.assertEqual(row["actor_candidate"]["text"], actor)
+            self.assertEqual(row["actor_candidate"]["line"], at)
+            self.assertEqual(row["possible_exemption"]["line"], 7)
+            self.assertEqual(self.review(7)["selected"][0]["limit_scope"]["count"], 1)
+        self.write("a.md", f"# 企业用户\n\n# 其他\n\n{self.rule}")
+        self.assertNotIn("proposition_review", self.view("a.md", query=":5"))
+
+    def test_unknown_and_example_headings_do_not_supply_a_subject(self):
+        for prefix in ("", "# 企业用户和免费用户", "# 如何添加用户", "# 企业用户\n\n## 测试环境",
+                       "# 示例\n\n## 企业用户", "# 企业用户\n\n## 示例", "# 限额"):
+            self.write("a.md", prefix + "\n\n" + self.rule)
+            query = ":" + str(prefix.count("\n") + 3)
+            self.assertNotIn("proposition_review", self.view("a.md", query=query), prefix)
+
+    def test_heading_stops_at_subject_change_or_unparsed_clause_until_next_paragraph(self):
+        for first in ("免费用户" + self.rule, "免费用户另有安排。", "访客呢？", "示例：企业用户" + self.rule):
+            self.write("a.md", f"# 企业用户\n\n{first}每月最多创建 20 个项目。\n\n{self.rule}")
+            review = self.view("a.md", query=":3").get("proposition_review", {})
+            self.assertFalse(any("actor_candidate" in r for r in review.get("selected", [])), first)
+            self.assertEqual(self.review(5)["selected"][0]["actor_candidate"]["text"], "企业用户")
+        self.write("a.md", "# 企业用户\n\n企业用户" + self.rule + "每月最多创建 20 个项目。")
+        explicit, implicit = self.review()["selected"]
+        self.assertEqual(explicit["evidence"]["actor"], implicit["actor_candidate"]["text"])
+
+    def test_moving_conditional_rule_preserves_body_fields(self):
+        rule = "若完成认证，" + self.rule
+        for body, line, actor in ((f"# 企业用户\n\n{rule}\n\n# 免费用户", 3, "企业用户"),
+                                  (f"# 企业用户\n\n# 免费用户\n\n{rule}", 5, "免费用户")):
+            self.write("a.md", body)
+            row, = self.review(line)["selected"]
+            self.assertEqual(row["actor_candidate"]["text"], actor)
+            self.assertEqual(row["evidence"]["condition"], "完成认证")
+            self.assertEqual(row["evidence"]["literal"], "10")
+
+    def test_english_setext_and_same_heading_are_still_candidates(self):
+        for path in ("a.md", "b.md"):
+            self.write(path, "Members\n=======\n\nMust borrow at most five books daily.")
+        review = self.review(4)
+        self.assertEqual(review["selected"][0]["actor_candidate"]["text"], "Members")
+        self.assertEqual(review["items"][0]["constraint"]["reason"], "actor_scope")
+
+
 class ExemptionScope(Knowledge):
     first = "企业用户每天最多导出10份报表。"
     second = "免费用户每天最多导出3份报表。"

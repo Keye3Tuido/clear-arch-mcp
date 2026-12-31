@@ -78,7 +78,7 @@ _ZH_PERIOD = r"每天|每日|每个自然日|每自然日|每周|每月|每年|�
 _TRIGGER = r"若(?!干)|如果|当(?!前|然|地|天|年|事)"
 _ZH_RULE = re.compile(
     r"(?:(?P<trigger>" + _TRIGGER + r")(?P<condition>[^，,。；]{1,48})[，,]\s*)?"
-    r"(?P<actor>[\u4e00-\u9fffA-Za-z]{1,32}?)(?P<period>" + _ZH_PERIOD + r")"
+    r"(?P<actor>[\u4e00-\u9fffA-Za-z]{1,32}?)?(?P<period>" + _ZH_PERIOD + r")"
     r"(?P<bound>最多|至多|至少|最少|不超过|不得超过|不少于|不低于|恰好)"
     r"(?P<modal>可以|可|允许|需|必须)?(?P<action>[\u4e00-\u9fff]{1,10}?)\s*"
     r"(?P<literal>" + _ZH_NUMBER + r")\s*(?P<unit>次|个|份|件|名|人|页|条|项|台|本|张|笔)"
@@ -86,7 +86,7 @@ _ZH_RULE = re.compile(
     r"(?:[，,]\s*(?P<exception>[^，,。；]{1,48})除外)?")
 _EN_RULE = re.compile(
     r"(?:(?P<trigger>if) (?P<condition>[^,.;]{1,48}), )?"
-    r"(?P<actor>[a-z][a-z -]{0,39}?) (?P<modal>may|must|can) (?P<action>[a-z]{2,24}) "
+    r"(?:(?P<actor>[a-z][a-z -]{0,39}?) )?(?P<modal>may|must|can) (?P<action>[a-z]{2,24}) "
     r"(?P<bound>up to|at most|at least|no more than|no less than|exactly) "
     r"(?P<literal>" + _EN_NUMBER + r") (?P<object>[a-z][a-z -]{0,35}?) "
     r"(?P<period>daily|weekly|monthly|yearly|hourly|per (?:calendar )?(?:day|week|month|year|hour)|"
@@ -174,7 +174,23 @@ def _period_kind(period):
     return "unspecified"
 
 
-def _clause(sentence, start, example):
+_AUDIENCE = re.compile(
+    r"(?:(?:企业|个人|普通|免费|付费|注册|高级|匿名|试用|内部|外部)?(?:用户|会员|成员|客户)|管理员|访客|读者|学生|教师|员工)"
+    r"|(?:(?:enterprise|free|paid|registered|premium|anonymous|trial|internal|external) )?"
+    r"(?:users|members|customers|administrators|admins|guests|readers|students|teachers|employees)", re.I)
+
+
+def heading_actor(title, raw, line, parent):
+    """Only transparent subheadings inherit. An unknown title may introduce another audience."""
+    label = title.strip()
+    if re.fullmatch(r"限额|配额|使用限制|限制|权限|limits|quotas|permissions|usage limits", label, re.I):
+        return parent
+    if _AUDIENCE.fullmatch(label) and (offset := raw.find(label)) >= 0:
+        return label, line, offset
+    return None
+
+
+def _clause(sentence, start, example, heading):
     if m := _ZH_EXEMPT.fullmatch(sentence) or _EN_EXEMPT.fullmatch(sentence):
         if (_UNSAFE.search(m["actor"]) or _WINDOW.search(m["actor"])
                 or re.match(_TRIGGER + r"|只要|只有|除非|假如|(?:when|whether|supposing)\b", m["actor"], re.I)
@@ -191,6 +207,11 @@ def _clause(sentence, start, example):
     if cue in ("为", "is") and not example:
         return None
     identity = [fields.get(k, "") for k in ("actor", "action", "object")]
+    inherited = "period" in fields and not identity[0]
+    if inherited:
+        if not heading or example:
+            return None
+        identity[0] = heading[0]
     if (any(_UNSAFE.search(t) or _WINDOW.search(t) for t in identity)
             or _NUMBER.search(fields.get("action", ""))
             or any("\n" in field for field in fields.values())):
@@ -210,11 +231,15 @@ def _clause(sentence, start, example):
     if operator == "default":
         return _record("default", ("", fields["object"]), match, start,
                        operator=operator, value=value, period_kind="absent")
-    return _record("limit", identity, match, start, operator=operator, value=value,
+    item = _record("limit", identity, match, start, operator=operator, value=value,
                    period_kind=_period_kind(fields["period"].lower()))
+    if inherited:
+        label, line, offset = heading
+        item["actor_heading"] = [line, offset, offset + len(label)]
+    return item
 
 
-def propositions(body, example_line=None):
+def propositions(body, example_line=None, heading=None):
     """Keep offsets into the LF-normalized unit, never a second copy of its text."""
     if len(body) > 4096 or not (example_line or EXEMPT_CUE.search(body) or re.search(
             r"默认|每|滚动|过去|最近|如果|只要|只有|若|除非|当|必须|不得|禁止|允许|不能|不应|可以|只能|"
@@ -227,11 +252,20 @@ def propositions(body, example_line=None):
         pos = start + len(clause) - len(clause.lstrip())
         start = stop.end()
         if stop[0] in ("?", "？") or not 5 <= len(clause) <= 384:
+            if clause.strip() or stop[0] in ("?", "？"):
+                heading = None
             continue
         sentence = clause.strip()
         prefix = _EXAMPLE.match(sentence)
         skip = prefix.end() if prefix else 0
-        if item := _clause(sentence[skip:], pos + skip, bool(prefix or example_line)):
+        item = _clause(sentence[skip:], pos + skip, bool(prefix or example_line), heading)
+        # Only a continuous run of limits for the same audience can share a heading.
+        if heading:
+            actor = item["fields"].get("actor") if item else None
+            if (not item or item["kind"] != "limit" or prefix or example_line
+                    or (actor and body[slice(*actor)] != heading[0])):
+                heading = None
+        if item:
             if prefix:
                 item["fields"]["example"] = [pos, pos + skip]
                 item["span"][0] = pos

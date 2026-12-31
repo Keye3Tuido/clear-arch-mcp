@@ -324,6 +324,10 @@ def proposition_review(root, facts, focus, query, offset):
             residual.append([cursor, len(body)])
         evidence = {k: body[a:b] for k, (a, b) in part["fields"].items()}
         scope = {}
+        if "actor_heading" in part:
+            at, left, right = part["actor_heading"]
+            scope["actor_candidate"] = {"source": "heading", "line": at, "span": [left, right],
+                                        "text": lines[file][at - 1][left:right]}
         if "candidate_limits" in part:
             targets = part["candidate_limits"]
             scope["limit_scope"] = {
@@ -394,6 +398,8 @@ def proposition_review(root, facts, focus, query, offset):
                 diff = [k for k in ("role", "operator", "value", "period_kind") if source.get(k) != other.get(k)]
                 if source.get("possible_exemption") or other.get("possible_exemption"):
                     diff.append("exception_scope")
+                if bool(source.get("actor_candidate")) != bool(other.get("actor_candidate")):
+                    diff.append("actor_source")
                 diff += [k for k in ("period", "unit", "modal", "trigger", "condition", "exception",
                                       "consequence", "otherwise")
                          if source["evidence"].get(k) != other["evidence"].get(k)]

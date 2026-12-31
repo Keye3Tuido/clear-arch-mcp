@@ -93,11 +93,11 @@ Full project. 52 rules assessed: info 19, n/a 3, pass 18, review 7, warn 5.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [historical] (2026-12-31, agent): 保留插件契约名称。 Reason: 插件文档中的 checks 与 extract 是契约名。limit_scope 与 possible_exemption 表达待核实的限制与例外，没有引入技术接口。
+- **CLS-03** [historical] (2026-12-31, agent): 保留插件契约名称。 Reason: 文档中的 checks 与 extract 是插件契约。actor_candidate 表示主体候选，未引入技术接口。
+- **CLS-01** [evidence matches] (2026-12-31, agent): 沿用现有命题复核和约束比较入口。 Reason: 导航返回标题位置与原文，领域比较在任一侧存在未核实主体时保留未知。未将语言规则移入内层。
+- **CMP-01** [evidence matches] (2026-12-31, agent): 保持抽取、复核和展示的职责分离。 Reason: HeadingActors 覆盖标题改名、段落移动及主体切换，语言插件维护作用域，导航只按查询读取坐标。
 - **TST-02** [historical] (2026-12-31, agent): 保留纯函数与项目测试两层验证。 Reason: 集合运算直接调用比较函数，ExemptionScope 使用隔离项目核对原文坐标及增量失效。
 - **BND-02** [historical] (2026-12-31, agent): 输出层只格式化结果。 Reason: 输出仅展示作用域状态、总数和行号，数值判断留在领域层。
-- **CLS-01** [evidence matches] (2026-12-31, agent): 沿用现有命题复核和约束比较入口。 Reason: navigation 必须让候选规则反查后文的例外，doc_comparison 必须在比较任一侧有未决例外时停止推理。两者复用原有命题接口。
 - **CMP-06** [evidence matches] (2026-12-31, agent): 保留安装包和仓库各自的规则文本。 Reason: architecture-rules 两份内容分别服务安装与阅读。用途定义集中在 doclang.md，MCP 文档链接到该定义。
-- **CMP-01** [evidence matches] (2026-12-31, agent): 保持抽取、复核和展示的职责分离。 Reason: ExemptionScope 测试覆盖正反查询、段落与语义边界。抽取器只记录候选坐标，导航按请求展开，领域层决定能否比较。
 - **DEP-11** [historical] (2026-12-31, agent): 维持语言插件边界。 Reason: 中英文语句模式由 DocLang 提取，内层按用途和数值谓词判断，没有增加平台分支。
 - **DEP-07** [evidence matches] (2026-12-31, agent): 保留内部诊断对象传递。 Reason: Violation 和评估输入停留在用例内部，命题复核仅返回普通字段和位置。

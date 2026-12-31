@@ -173,6 +173,8 @@ python -m unittest discover -s tests -t .
 
 [MkDocs 目录仓库更名](https://github.com/mkdocs/mkdocs/commit/3363c615de2efe61f067d4ce3517da00a27ac8a6) 和 [Commander.js 选项示例变更](https://github.com/tj/commander.js/commit/d6609677a5ff6f256298fe6e06c888fbe997edb2) 用于检查只改源码时，能否定位旧网址、引用定义和多份手册共用的示例。
 
+MkDocs 的 [预览命令选项](https://github.com/mkdocs/mkdocs/commit/930ae26a55436f7e1706d6076befb2853c8a0285) 用于验证新选项能否触发旧限制复核。[插件配置](https://github.com/mkdocs/mkdocs/commit/7ab01c24ffb64baf89f66e6a9c33679678a5484c) 用于检验源码路径被跳过时，原始任务描述能否定位已有配置示例。
+
 HTTPX 的 [SOCKS5 支持](https://github.com/encode/httpx/commit/8dc9b6bd59114439128d23a60609bee09daf508c) 用于验证新增可选安装组后，能否同时定位依赖列表和仍然声称不支持该功能的段落。
 
 HTTPX 的 [迭代器签名修正](https://github.com/encode/httpx/commit/deb904dd156157a596290b9a94e91943d6cf316e) 用于检验普通需求能否同时定位同步和异步方法，并将修订后的整页与上游版本逐字节比较。

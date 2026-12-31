@@ -175,6 +175,8 @@ def _architecture(data: dict) -> list[str]:
                         marker += " [shared terms in code and comment, verify the behavior and exceptions]"
                     elif row.get("match") == "module_format":
                         marker += f" [changed module entry: {row['edited_name']}, check CommonJS compatibility]"
+                    elif row.get("match") == "command_limit":
+                        marker += f" [check whether {row['edited_name']} changes this limitation]"
                     elif row.get("match") == "support_statement":
                         marker += f" [verify stated limitation against new optional group {row['edited_name']}]"
                     elif row.get("match") == "environment_read":
@@ -272,6 +274,10 @@ def _architecture(data: dict) -> list[str]:
                     lines.append("Common quantity. Narrow with doc_terms before reviewing more results.")
                 for row in review["items"][:6]:
                     lines.append(f"{row['file']}:{row['line']} {row['literal']} {row['measure']} ({row['window']})")
+            for hit in docs.get("occurrences", ()):
+                if settings := hit.get("setting_examples"):
+                    spans = ", ".join(f"{s['start']}-{s['end']}" for s in settings)
+                    lines.append(f"{hit['file']}:{hit['line']} setting examples at lines {spans}.")
             for peer in docs.get("related_manuals", ()):
                 lines.append(f"{peer['file']}:{peer['line']} shares {peer['shared']} examples with "
                              f"{peer['source']}:{peer['source_line']}. Review applicability separately.")

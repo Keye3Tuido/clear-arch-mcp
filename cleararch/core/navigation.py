@@ -326,13 +326,15 @@ _REQUIRE = re.compile(
 
 def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth, extras, module, changes, replacements):
     """Read verified public examples and paragraphs under one shared budget."""
-    neighbors, groups, configs, sentences, removed_env = growth
+    neighbors, groups, configs, sentences, removed_env, flags = growth
     prose, ignored = set(), set()
     owners = {digest: owner for digest, owner, _ in sentences}
     eligible = {}
     search = behavior.Matches(changes.sources) if changes.sources else None
     features = list(additions.unsupported_features(extras))
+    restrictions = features or flags
     units = defaultdict(list)
+    public = set()
     if changes.limited:
         limits.add("behavior_budget")
     if extras or any(growth) or search:
@@ -343,7 +345,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                     yield row
         if sentences:
             prose, ignored = withdrawn.located(facts, public, sentences)
-        if search or features:
+        if search or restrictions:
             ignored.update((f["file"], f["detail"]["section"]) for f in facts
                            if f["kind"] == "doc.unit" and f["detail"].get("section_role"))
         if configs:
@@ -353,7 +355,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
     copies = replacements and (replacements.units or replacements.commands or replacements.links
                                or replacements.addresses)
     commands = replacements.commands if copies else {}
-    if not (hints or paths or runtime or removed or eligible or prose or module or search or features
+    if not (hints or paths or runtime or removed or eligible or prose or module or search or restrictions
             or removed_env or copies):
         return
     linked = defaultdict(dict)
@@ -388,7 +390,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
         if name in linked and f["kind"] == "doc.unit":
             linked_units[name].append((line, d))
         if (f["kind"] == "doc.unit" and d["type"] in ("paragraph", "warning")
-                and (search or features and not doc_plan.is_archive(name)) and name in public
+                and (search or restrictions and not doc_plan.is_archive(name)) and name in public
                 and (name, d["section"]) not in ignored and d.get("prose_spans", ()) is not None):
             units[name].append((line, d))
         if removed and f["kind"] == "doc.unit" and d.get("package") in removed and not _private(Path(name)):
@@ -404,7 +406,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             if (subject in hints or subject in predicates) and not _private(Path(name)):
                 yield name, line, subject if subject in hints else "is_" + subject, "option_behavior"
         if f["kind"] == "doc.file":
-            if ((search or features or patterns or module or eligible or name in prose or name in linked or commands)
+            if ((search or restrictions or patterns or module or eligible or name in prose or name in linked or commands)
                     and not _private(Path(name))):
                 files_by_name[name] = d["hash"]
         elif f["kind"] == "doc.unit" and d["type"] == "paragraph":
@@ -467,14 +469,17 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                 text = _prose(source, unit.get("prose_spans", ()), captions=False, flags=True)
                 if search:
                     search.read(name, start, text)
-                if features and not doc_plan.is_archive(name):
+                if restrictions and not doc_plan.is_archive(name):
+                    if flags:
+                        for delta, command in config_growth.command_limits(source, unit.get("prose_spans", ()), flags):
+                            yield name, start + delta, command, "command_limit"
                     for term, pattern in features:
                         if hit := pattern.search(text):
                             yield name, start + text.count("\n", 0, hit.start()), term, "support_statement"
             else:
                 if search:
                     search.limited = True
-                if features:
+                if restrictions:
                     limits.add("support_budget")
         for start, end in paragraphs.get(name, ()):
             for key, _ in withdrawn.sentences("\n".join(lines[start - 1:end])):
@@ -996,6 +1001,10 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
                 row = {"file": name, "line": line, "end": u["end"], "hash": u["hash"],
                        "match_line": hit + 1, "type": u["type"]}
                 if ranked:
+                    if u["type"] == "heading" and not archive and not history:
+                        if settings := example_context.setting_examples(lines, units[name], index, terms):
+                            row["setting_examples"] = settings
+                            score += 32
                     candidate = (not archive, score, -seen, row)
                     if len(best) < offset + 12:
                         heapq.heappush(best, candidate)

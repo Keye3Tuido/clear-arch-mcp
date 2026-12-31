@@ -368,6 +368,34 @@ class HistoricalChanges(Documents):
         self.assertFalse(any(r.get("edited_name") == "httpx[socks]"
                              for r in docs.get("maintenance", {}).get("items", ())))
 
+    def test_mkdocs_added_flag_revisits_command_limitation_without_query(self):
+        rev = "930ae26a55436f7e1706d6076befb2853c8a0285"
+        name = "docs/user-guide/configuration.md"
+        self.replay("mkdocs", rev, [(name, 313, "mkdocs serve")])
+        row, = [r for r in self.first_page if r.get("match") == "command_limit"]
+        self.assertEqual((row["file"], row["line"], row["edited_name"]), (name, 313, "mkdocs serve --clean"))
+        page = self.root / name
+        lines = page.read_bytes().splitlines(keepends=True)
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "mkdocs"
+        expected = subprocess.check_output(["git", "-C", str(repo), "show", rev + ":" + name])
+        at = row["line"] - 1
+        lines[at] = expected.splitlines(keepends=True)[at]
+        page.write_bytes(b"".join(lines))
+        self.assertEqual(page.read_bytes(), expected)
+        docs = self.check(scope="changed")["architecture"]["documents"]
+        self.assertFalse(any(r.get("match") == "command_limit" for r in docs.get("maintenance", {}).get("items", ())))
+
+    def test_mkdocs_protected_source_uses_original_task_for_configuration_examples(self):
+        rev = "7ab01c24ffb64baf89f66e6a9c33679678a5484c"
+        self.replay("mkdocs", rev, [])
+        self.assertIn("private_source", service.context(self.root)["architecture"]["documents"]["discovery_limits"])
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "mkdocs"
+        task = subprocess.check_output(["git", "-C", str(repo), "log", "-1", "--format=%s", rev]).decode()
+        docs = service.context(self.root, query=task)["architecture"]["documents"]
+        row, = [r for r in docs["occurrences"] if r.get("setting_examples")]
+        self.assertEqual((row["file"], row["line"]), ("docs/user-guide/configuration.md", 798))
+        self.assertEqual([s["start"] for s in row["setting_examples"]], [807, 815, 828])
+
     def test_mkdocs_new_api_has_an_existing_neighbor(self):
         rev = "dc45916aa1cc4b4d4796dd45656bd1ff60d4ce44"
         path = "docs/dev-guide/plugins.md"

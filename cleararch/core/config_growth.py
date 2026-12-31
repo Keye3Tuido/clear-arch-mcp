@@ -144,3 +144,59 @@ def example(lines, start, end, root, changes):
         if not left and path[0] == root and path not in keys and path[:-1] in keys:
             if sum(p[:-1] == path[:-1] for p in keys) >= 2:
                 yield keys[path[:-1]], key
+
+
+_COMMAND = re.compile(r"`([A-Za-z][\w.-]{0,48} ([a-z][\w-]{0,48}))`")
+_LIMITATION = re.compile(r"(?i)\b(?:does|do|will|can|is|are)\s+\*{0,2}not\b|\b(?:never|always|only)\b|不会|不支持|始终|仅限")
+
+
+def _literal(node):
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else ""
+
+
+def command_index(tree):
+    """Associate a declared subcommand with its own help, not other commands mentioned there."""
+    strings, flags = {}, {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            strings[node.targets[0].id] = _literal(node.value)
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        decorators = [d for d in node.decorator_list if isinstance(d, ast.Call)
+                      and isinstance(d.func, ast.Attribute)]
+        names = [_literal(k.value) for d in decorators if d.func.attr == "command"
+                 for k in d.keywords if k.arg == "name"]
+        if len(names) != 1 or not names[0]:
+            continue
+        for option in decorators:
+            if option.func.attr != "option":
+                continue
+            kwargs = {k.arg: k.value for k in option.keywords}
+            help_node = kwargs.get("help")
+            text = strings.get(help_node.id, "") if isinstance(help_node, ast.Name) else _literal(help_node)
+            commands = {cmd for cmd, sub in _COMMAND.findall(text[:1024]) if sub == names[0]}
+            for arg in option.args:
+                flag = _literal(arg)
+                if re.fullmatch(r"--[a-z][\w-]{1,48}", flag):
+                    key = names[0], flag
+                    flags[key] = (next(iter(commands)) if len(commands) == 1 and "hidden" not in kwargs
+                                  and None not in kwargs and key not in flags else "")
+    return flags
+
+
+def command_limits(text, spans, flags):
+    for cmd, flag in flags:
+        token = "`" + cmd + "`"
+        if token not in text:
+            continue
+        # Distinguish the added option from a longer spelling or a URL destination.
+        mentioned = re.finditer(r"(?<![\w-])" + re.escape(flag) + r"(?![\w-])", text)
+        if any(not any(len(s) == 4 and s[3] <= m.start() < s[1] for s in spans) for m in mentioned):
+            continue
+        for span in spans:
+            start, end = span[:2]
+            if (len(span) == 2 and text[start:end] == token
+                    and _LIMITATION.match(text[end:end + 60].lstrip())
+                    and not any(s[0] < start < s[1] for s in spans)):
+                yield text.count("\n", 0, start), cmd + " " + flag
+                break

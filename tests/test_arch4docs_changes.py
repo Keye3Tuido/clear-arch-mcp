@@ -633,6 +633,30 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_new_command_flag_checks_only_its_direct_limitations(self):
+        old = '@cli.command(name="preview")\n@cli.option("--port")\ndef preview(): pass\n'
+        self.write("cli.py", old)
+        self.write("notes.md", "`site preview` does *not* respect filters with `--strict-mode`.\n\n"
+                   "For `site preview` the cache will not reset.\n\n"
+                   "`site build` does not refresh.\n\n`site preview` only renders HTML with `--strict`.\n\n"
+                   "[`site preview` does not apply](https://example.org)\n\n"
+                   "~~~sh\n`site preview` never refreshes\n~~~\n")
+        for page in ("使用.md", "CHANGELOG.md", "secrets.md"):
+            self.write(page, "`site preview`不会读取过滤规则。\n")
+        self.commit()
+        new = ('tip = "Run `site preview` like `site build`."\n'
+               + old.replace("def preview", '@cli.option("--strict", help=tip)\ndef preview'))
+        self.write("cli.py", new)
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            rows = [r for r in docs["maintenance"]["items"] if r.get("match") == "command_limit"]
+            self.assertCountEqual([(r["file"], r["line"], r["edited_name"]) for r in rows],
+                                  [("notes.md", 1, "site preview --strict"), ("使用.md", 1, "site preview --strict")])
+        for replacement in (new.replace("help=tip", "help=tip, hidden=True"),
+                            new.replace("site preview", "other build"), new.replace("--strict", "--port")):
+            self.write("cli.py", replacement)
+            self.assertNotIn("command_limit", str(self.view().get("maintenance")))
+
+
     def test_source_address_identifies_repository_and_preserves_link_context(self):
         root = "https://raw.githubusercontent.com/a/guide/"
         source = self.write("cli.py", f"index = '{root}v1/index.json'\n")
@@ -2330,6 +2354,23 @@ class DeclarationSearch(Knowledge):
 
 
 class GroupedSearch(Knowledge):
+    def test_task_words_reach_the_exact_setting_and_its_own_yaml_blocks(self):
+        sample = "~~~yaml\nplugins:\n  - alpha\n~~~\n"
+        self.write("a.md", "Add a new option.\n\n" * 20)
+        self.write("b.md", "## plugins\n\n" + sample + "\n## Other\n\n" + sample)
+        self.write("c.md", "## plugins\n\n" + sample.replace("plugins:", "plugins2:"))
+        self.write("d.md", "## plugins\n\n" + sample[:-4])
+        self.write("secrets.md", "## plugins\n\n" + sample)
+        docs = self.view(query="Add a new option for plugins")
+        row = docs["occurrences"][0]
+        self.assertEqual((row["file"], row["line"], row["setting_examples"]),
+                         ("b.md", 1, [{"start": 3, "end": 6}]))
+        for page in ("c.md", "d.md"):
+            item, = self.view(page, query="option for plugins")["occurrences"]
+            self.assertNotIn("setting_examples", item)
+        self.assertFalse(self.graph()[0].deps)
+
+
     def test_task_query_prioritizes_inline_terms_across_pages_and_keeps_offsets(self):
         self.write("LICENSE.md", "To use this library.\n\n" * 26)
         self.write("docs/z.md", "To use it,\nreplace `read_lines` with `read_chunk`.\n")

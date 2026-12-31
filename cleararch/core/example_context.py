@@ -22,6 +22,26 @@ def query_words(query):
     return query.split()[:16]
 
 
+def setting_examples(lines, units, index, terms):
+    """Find closed YAML examples that repeat the exact heading as their root key."""
+    _, heading = units[index]
+    title = heading["title"].strip("`")
+    if title.casefold() not in terms or not re.fullmatch(r"[a-zA-Z][\w-]{2,63}", title):
+        return []
+    examples = []
+    for start, unit in units[index + 1:index + 25]:
+        if unit["type"] == "heading" or unit["section"] != heading["section"]:
+            break
+        end = unit["end"]
+        if (unit["type"] == "literal" and 3 <= end - start <= 128
+                and _fence(lines, start, end) in ("yaml", "yml")
+                and lines[start].rstrip() == title + ":" and lines[start + 1].startswith("  ")):
+            examples.append({"start": start, "end": end})
+            if len(examples) == 3:
+                break
+    return examples
+
+
 def _query_pattern(word):
     """Recognize a call or an exact event argument without interpreting the query as a regex."""
     if re.fullmatch(r"[a-zA-Z_][\w-]{1,48}:(?:[\w.-]{1,32}|\*)", word):

@@ -9,9 +9,9 @@
 - **语言插件化**：核心不认识任何语言，各语言通过子进程和 JSON 协议提供依赖图。
 - **核心零依赖**：只用 Python 3.10+ 标准库。MCP 服务是可选功能。
 
-> 当前版本：1.0.0，通过 GitHub Releases、PyPI 和 npm 发布。核心、CLI、pre-commit hook、MCP 服务以及 C、C++、Python、Java、JavaScript、TypeScript、Swift 七个内置语言插件已实现并有测试。Swift 目前检查模块导入、类型声明和部分代码指标，无法解析隐式跨文件类型引用。其他语言可按[插件协议](docs/plugins.md)自行编写。项目里没有 `arch.yml` 时，cleararch 在第一次被调用时自动扫描并生成，之后随源码目录自动维护，不需要手动执行任何命令。
+> 当前版本：1.1.0，通过 GitHub Releases、PyPI 和 npm 发布。核心、CLI、pre-commit hook、MCP 服务以及 C、C++、Python、Java、JavaScript、TypeScript、Swift、Shell 八个内置语言插件已实现并有测试。Swift 目前检查模块导入、类型声明和部分代码指标，无法解析隐式跨文件类型引用。其他语言可按[插件协议](docs/plugins.md)自行编写。项目里没有 `arch.yml` 时，cleararch 在第一次被调用时自动扫描并生成，之后随源码目录自动维护，不需要手动执行任何命令。
 
-工作区新增 [Shell 适配](docs/plugins.md#shell)，可静态检查 `.sh`、`.bash` 和 `.zsh` 文件的脚本依赖。已发布的 1.0.0 不含此插件。
+[Shell 适配](docs/plugins.md#shell)，可静态检查 `.sh`、`.bash` 和 `.zsh` 文件的脚本依赖。动态引用会标明无法确认的部分。
 
 ## 安装
 

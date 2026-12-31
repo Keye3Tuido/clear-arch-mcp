@@ -144,7 +144,7 @@ def _externalized(root, base, folder, labels, entries, pages, limits):
                "target": "mkdocs.yml", "target_line": line, "touches_edit": True}
 
 
-def inspect(root, pages, dirty, base, limits, facts, *, reviews=None, visible=None):
+def inspect(root, pages, dirty, base, limits, facts, *, reviews=None, visible=None, option_pages=()):
     """Only use known public document paths. Never follow a path from YAML."""
     raw = ports.storage().source(root, Path("mkdocs.yml"), 32768)
     if not raw:
@@ -206,6 +206,13 @@ def inspect(root, pages, dirty, base, limits, facts, *, reviews=None, visible=No
             if Path(path).parent in indexes and group != indexes[Path(path).parent][1]:
                 continue
             gaps.append((path, group))
+    # Only explicitly published option indexes qualify. Never treat these
+    # names as new pages, or open files based on navigation values.
+    if option_pages:
+        for value, line, group in entries:
+            page = folder + value.removeprefix("./")
+            if page in option_pages:
+                listed[page] = (line, group) if page not in listed else None
     return site, listed, gaps
 
 

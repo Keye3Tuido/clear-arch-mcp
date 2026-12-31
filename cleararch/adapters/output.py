@@ -103,6 +103,8 @@ def _architecture(data: dict) -> list[str]:
                     lines.append("Some option notes could not be checked against the manual.")
                 if any(v.startswith("return_contract_") for v in limits):
                     lines.append("Some return contracts could not be verified. Check declarations and overloads.")
+                if any(v.startswith("option_case_") for v in limits):
+                    lines.append("Partial coverage of command option tests. Check other changed cases.")
                 if "behavior_budget" in limits:
                     lines.append("Partial comparison of changed comments and manual paragraphs. Check remaining scope.")
                 if "document_edit_budget" in limits:
@@ -161,6 +163,9 @@ def _architecture(data: dict) -> list[str]:
                         if row.get("since"):
                             marker += f" since {row['since']}"
                         marker += "]"
+                    elif row["action"] == "review_option_scope":
+                        cases = ", ".join(f"{c['file']}:{c['line']}" for c in row["test_cases"])
+                        marker += f" [verify {row['edited_name']} across cases at {cases}]"
                     elif row["action"] == "review_option_list":
                         marker += f" [check defaults for {', '.join(row['missing_keys'])}]"
                         for field in ("peer_lines", "asset_lines", "example_lines"):

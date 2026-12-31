@@ -676,6 +676,55 @@ class OrdinaryMaintenance(Knowledge):
         self.assertNotIn("review_deprecation", str(docs.get("maintenance")))
 
 
+    def test_option_scope_uses_separate_test_files_without_exposing_values(self):
+        base = '@click.command()\n@click.option("--size-min")\n@click.option("--size-max")\ndef run(): pass\n'
+        page = "# Limits\n\n- `--size-min <int>`\n- `--size-max <int>`\n"
+        self.write("cli.py", base)
+        for p in ("index", "guide", "settings", "config", "secrets/settings"):
+            self.write(f"docs/{p}.md", page if p != "index" else "# Start")
+        nav = "nav:\n  - index.md\n  - guide.md\n  - settings.md\n  - secrets/settings.md\n"
+        self.write("mkdocs.yml", nav)
+        self.commit()
+        changed = base.replace("def run", '@click.option("--size-limit")\ndef run')
+        self.write("cli.py", changed)
+        self.assertNotIn("review_option_scope", str(self.view().get("maintenance")))
+        case = "def test_run():\n    result = run(size_limit=0)\n    assert result == 'not_public'\n"
+        self.write("tests/test_batch.py", case.replace("test_run", "test_default").replace("=0", "=83") + case)
+        self.write("tests/test_single.py", case)
+        self.write("tests/secrets.py", case)
+        self.write("tests/test_near.py", case.replace("size_limit=", "size_limit_other="))
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            hits = [r for r in docs["maintenance"]["items"] if r["action"] == "review_option_scope"]
+            self.assertEqual({r["file"] for r in hits}, {"docs/guide.md", "docs/settings.md"})
+            for hit in hits:
+                self.assertEqual((hit["edited_name"], hit["line"], hit["already_listed"]), ("--size-limit", 4, False))
+                self.assertEqual(hit["test_cases"], [{"file": "tests/test_batch.py", "line": 4},
+                                                     {"file": "tests/test_single.py", "line": 1}])
+            self.assertNotIn("not_public", str(hits))
+        self.write("docs/guide.md", page + "- `--size-limit <int>`\n")
+        self.write("mkdocs.yml", nav.replace("  - settings.md\n", ""))
+        hit, = [r for r in self.view()["maintenance"]["items"] if r["action"] == "review_option_scope"]
+        self.assertEqual((hit["file"], hit["line"], hit["already_listed"]), ("docs/guide.md", 5, True))
+        for extra in ("hidden=True", "expose_value=False", '"other_name"', '"--alias-name"'):
+            self.write("cli.py", changed.replace('"--size-limit"', f'"--size-limit", {extra}'))
+            self.assertNotIn("review_option_scope", str(self.view().get("maintenance")), extra)
+
+    def test_option_scope_skips_incomplete_tests_and_reports_the_budget(self):
+        base = '@click.command()\n@click.option("--size-min")\n@click.option("--size-max")\ndef run(): pass\n'
+        self.write("cli.py", base)
+        self.write("guide.md", "# Sizes\n\n- `--size-min`\n- `--size-max`")
+        self.commit()
+        self.write("cli.py", base.replace("def run", '@click.option("--size-limit")\ndef run'))
+        self.write("tests/a.py", "def test_a():\n    run(size_limit=0)\n")
+        self.write("tests/b.py", "def test_b():\n    def nested(): run(size_limit=0)\n    assert True\n")
+        self.write("tests/c.py", "def test_c(:\n")
+        self.write("tests/d.py", "def test_d():\n    assert run(size_limit='hidden')\n")
+        self.write("tests/e.py", "def test_e():\n    assert run(size_limit=0)\n")
+        docs = self.view()
+        self.assertIn("option_case_budget", docs["discovery_limits"])
+        self.assertIn("option_case_unverified", docs["discovery_limits"])
+        self.assertNotIn("review_option_scope", str(docs.get("maintenance")))
+
     def test_new_command_flag_checks_only_its_direct_limitations(self):
         old = '@cli.command(name="preview")\n@cli.option("--port")\ndef preview(): pass\n'
         self.write("cli.py", old)

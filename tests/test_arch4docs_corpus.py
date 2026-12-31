@@ -845,6 +845,30 @@ class HistoricalChanges(Documents):
         self.assertTrue(any(f["kind"] == "doc.link" and f["line"] == 833 and f["detail"]["status"] == "resolved"
                             and f["detail"].get("fragment") == "hooksbeforeretry" for f in self.graph()[0].facts))
 
+    def test_uvicorn_option_scope_points_to_both_protocols_and_manuals(self):
+        if not (Path(os.environ["ARCH4DOCS_HISTORY"]) / "uvicorn").is_dir():
+            self.skipTest("requires uvicorn under ARCH4DOCS_HISTORY")
+        rev = "f2f65902f0b8780bb9e404fb1998a47bc47c64c8"
+        git = self.restore_site("uvicorn", rev)
+        for name in ("uvicorn/main.py", "tests/protocols/test_http.py", "tests/protocols/test_http2.py"):
+            self.write(name, git("show", rev + "^:" + name))
+        self.commit()
+        for name in ("uvicorn/main.py", "tests/protocols/test_http.py", "tests/protocols/test_http2.py"):
+            self.write(name, git("show", rev + ":" + name))
+        pages = {"docs/settings.md", "docs/server-behavior.md"}
+        for listed in (False, True):
+            if listed:
+                for page in pages:
+                    self.write(page, git("show", rev + ":" + page))
+            docs = service.context(self.root)["architecture"]["documents"]
+            hits = [r for r in docs["maintenance"]["items"] if r["action"] == "review_option_scope"]
+            self.assertEqual({r["file"] for r in hits}, pages)
+            for row in hits:
+                self.assertEqual(row["already_listed"], listed)
+                self.assertEqual((row["edited_name"], row["target_line"]), ("--limit-connection-max-age", 302))
+                self.assertEqual(row["test_cases"], [{"file": "tests/protocols/test_http.py", "line": 906},
+                                                     {"file": "tests/protocols/test_http2.py", "line": 850}])
+
     def test_uvicorn_parallel_implementations_survive_http_update(self):
         if not (Path(os.environ["ARCH4DOCS_HISTORY"]) / "uvicorn").is_dir():
             self.skipTest("requires uvicorn under ARCH4DOCS_HISTORY")

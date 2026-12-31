@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 4 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 5 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -93,9 +93,9 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 属性说明表示待核对的维护线索 Reason: 采用文档概念，不在领域接口引入特定库名。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 由应用层处理注释与手册的对应关系 Reason: 领域按直接证据排序，语言语法和引用块标记仅在提取阶段使用。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 沿用同一套注释定位与声明核对逻辑 Reason: 选项提示框和方法返回说明共用声明读取上限，独立验证段落形式，避免扩大其他正文匹配范围。
-- **DEP-07** [evidence matches] (2027-01-01, agent): 属性说明和返回说明共用读取端口 Reason: 只在当前请求内比较旧注释，保持输出为源码和手册位置，不引入新的跨层实体。
-- **CLS-04** [evidence matches] (2027-01-01, agent): 复用单项比较缓存，保留原有风险记录 Reason: 缓存键含基准文件身份和现有源码摘要，选项结果使用不可变元组，不保存帮助正文或语法树。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 用选项适用范围描述核对目标 Reason: 手册位置和测试位置是待核对线索，已有条目只表示列表包含选项名，不推断协议保证。
+- **CLS-04** [evidence matches] (2027-01-01, agent): 复用单项可替换缓存 Reason: 新增结果为不可变元组与冻结集合，缓存不持有测试正文或语法树。并发替换可能降低命中率。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 应用层提取位置，领域层排序 Reason: 解析和读取预算留在应用层，输出只含必要标识及位置。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 按选项关联声明、测试和手册 Reason: 语法匹配集中于独立模块，站点导航只确认公开入口。
+- **DEP-07** [evidence matches] (2027-01-01, agent): 复用源码比较和存储端口 Reason: 测试文件仅参与选项复核，不向生产依赖图增加测试边。
 - **CMP-06** [evidence matches] (2026-12-31, agent): 保留打包副本和局部操作标签 Reason: 规则文档和包内资源比对一致，MCP 多处重复的输入标签属于各自操作。新增范围说明与协议和用户手册一致。

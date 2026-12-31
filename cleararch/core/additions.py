@@ -4,7 +4,7 @@ import hashlib
 from pathlib import Path
 import re
 
-from . import config_growth, ports, withdrawn
+from . import config_growth, option_scope, ports, withdrawn
 
 
 # One bounded result. Never retain source text or parsed trees between requests.
@@ -52,9 +52,10 @@ def compare(root, base, candidates, limits):
     global _LAST
     neighbors, groups, configs = {}, [], set()
     before, surviving = {}, set()
+    scopes = []
     prior_env, current_env, flags = set(), set(), set()
     if not candidates:
-        return {}, [], (), (), (), ()
+        return {}, [], (), (), (), (), ()
     primary = {path: oid for path, (oid, added) in candidates.items() if added}
     # Two pairs of 256 KiB files always fit. Larger mixed batches keep
     # the original comparison budget available for public additions.
@@ -65,7 +66,7 @@ def compare(root, base, candidates, limits):
         candidates = {path: oid for path, (oid, _) in candidates.items()}
     if len(candidates) > 4:
         limits.add("addition_budget")
-        return {}, [], (), (), (), ()
+        return {}, [], (), (), (), (), ()
     run = ports.vcs().run
     remaining = 1024 * 1024
     sources = {}
@@ -77,7 +78,7 @@ def compare(root, base, candidates, limits):
         sources[path] = raw
         remaining -= len(raw)
     if not sources:
-        return {}, [], (), (), (), ()
+        return {}, [], (), (), (), (), ()
     key = (root, tuple((path, candidates[path], hashlib.sha256(raw).digest()) for path, raw in sources.items()))
     cached = _LAST
     if cached and cached[0] == key and len(sources) == len(candidates):
@@ -101,6 +102,7 @@ def compare(root, base, candidates, limits):
                 limits.add("addition_unverified")
                 continue
             flags.update((cmd, key[1]) for key, cmd in new_flags.items() if cmd and key not in old_flags)
+            scopes.extend(option_scope.added(path, old, new))
             prior_env.update(old_env)
             current_env.update(new_env)
             before.update(withdrawn.index(old))
@@ -122,9 +124,13 @@ def compare(root, base, candidates, limits):
                     groups.append((known, sorted(keys - known)))
     except (ports.VcsError, OSError, ValueError):
         limits.add("addition_unverified")
+    scope_limit = len(scopes) > 16
+    if scope_limit:
+        limits.add("option_case_budget")
+        scopes.clear()
     if len(neighbors) + len(groups) + len(configs) + len(flags) > 16:
         limits.add("addition_budget")
-        return {}, [], (), (), (), ()
+        return {}, [], (), (), (), (), ()
     changes = removed_env = ()
     if verified == candidates.keys():
         oversized = len(prior_env - current_env) > 16
@@ -134,13 +140,15 @@ def compare(root, base, candidates, limits):
             changes = tuple((digest, *before[digest]) for digest in sorted(before.keys() - surviving))
         if oversized or len(before.keys() - surviving) > 16:
             limits.add("withdrawn_budget")
-            return neighbors, groups, tuple(sorted(configs)), changes, removed_env, tuple(sorted(flags))
+            return neighbors, groups, tuple(sorted(configs)), changes, removed_env, tuple(sorted(flags)), tuple(scopes)
         # Publish one immutable snapshot. Concurrent queries can only evict it.
         frozen = tuple((frozenset(old), tuple(new)) for old, new in groups)
-        _LAST = key, tuple(neighbors.items()), frozen, tuple(sorted(configs)), changes, removed_env, tuple(sorted(flags))
+        if not scope_limit:
+            _LAST = (key, tuple(neighbors.items()), frozen, tuple(sorted(configs)), changes, removed_env,
+                     tuple(sorted(flags)), tuple(scopes))
     else:
         limits.add("addition_unverified")
-    return neighbors, groups, tuple(sorted(configs)), changes, removed_env, tuple(sorted(flags))
+    return neighbors, groups, tuple(sorted(configs)), changes, removed_env, tuple(sorted(flags)), tuple(scopes)
 
 
 def unsupported_features(extras):

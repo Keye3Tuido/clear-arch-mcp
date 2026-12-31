@@ -248,6 +248,16 @@ def _declarations(graph):
             yield fact["file"], fact["line"], fact["detail"].get("name")
 
 
+def option_indexes(facts):
+    return {f["file"] for f in facts if f["kind"] == "doc.file"
+            and Path(f["file"]).name in ("settings.md", "config.md")
+            and not _private(Path(f["file"]).parent)}
+
+
+def test_paths(scope):
+    return (p for p in scope if p.endswith(".py") and _candidate(Path(p)) == "test")
+
+
 def code_paths(scope, limits=None):
     result = set()
     for name in scope:

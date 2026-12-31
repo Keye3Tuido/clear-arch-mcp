@@ -6,8 +6,8 @@ from pathlib import Path
 from cleararch.domain import doc_plan, documents, knowledge
 from cleararch.domain.model import Violation
 
-from . import (additions, behavior, deprecations, doc_relations, document_edits, navigation, option_lists, ports,
-               project_metadata, reference_review, return_contracts, site_navigation)
+from . import (additions, behavior, deprecations, doc_relations, document_edits, navigation, option_lists, option_scope,
+               ports, project_metadata, reference_review, return_contracts, site_navigation)
 from .graph import Dep, Graph
 
 
@@ -281,11 +281,11 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
     result = knowledge.describe(facts, focus, query, context=lookup is not None, deps=graph.deps, offset=offset,
                                 matched=points)
 
-    def site_for(dirty, limits, reviews=None):
+    def site_for(dirty, limits, reviews=None, option_pages=()):
         public = (f["file"] for f in facts if f["kind"] == "doc.file"
                   and navigation.public_manual(f["file"]))
         return site_navigation.inspect(root, public, dirty, doc_base, limits, facts,
-                                       reviews=reviews, visible=navigation.public_document)
+                                       reviews=reviews, visible=navigation.public_document, option_pages=option_pages)
 
     if groups and points and (not paths or from_code):
         limits = set()
@@ -314,14 +314,21 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
                     if ordinary and dirty.intersection({"pyproject.toml", "setup.py"}) else ({}, set()))
         module = (project_metadata.package_changes(root, doc_base, limits, metadata[0])
                   if ordinary and "package.json" in dirty else None)
-        growth = additions.compare(root, doc_base, candidates, limits)
+        *growth, scopes = additions.compare(root, doc_base, candidates, limits)
         evidence = navigation.option_evidence(root, facts, hints, returns, limits, paths_changed, metadata, growth,
                                               extras, module, changes, replacements if cross_file else None)
         mentions = navigation.edited_mentions(facts, edited) if edited else set()
         leads = navigation.proposition_leads(facts, scope, edited) if ordinary else ()
         site, listed, unlisted = None, {}, ()
         if ordinary and dirty:
-            site, listed, unlisted = site_for(dirty, limits, reviews)
+            indexes = navigation.option_indexes(facts) if scopes else set()
+            site, listed, unlisted = site_for(dirty, limits, reviews, indexes)
+            if scopes:
+                published = {p for p in indexes if listed.get(p)}
+                reviews.extend(option_scope.review(scopes, facts, navigation.test_paths(dirty & graph.files),
+                                                   lambda p: ports.storage().source(root, Path(p), 131072),
+                                                   lambda p: navigation.public_manual(p) or p in published,
+                                                   limits))
         if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file, leads=leads,
                                         edited=edited, mentions=mentions, evidence=evidence, reviews=reviews,
                                         lost_anchors=replacements.lost_anchors,

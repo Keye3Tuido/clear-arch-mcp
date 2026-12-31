@@ -167,6 +167,8 @@ python -m unittest discover -s tests -t .
 
 ### Arch4Docs 的测试语料
 
+[Pydantic Settings 计数范围复测](docs/arch4docs.md#pydantic-settings-计数范围复测) 只从本地 Git 读取 [fead37e](https://github.com/pydantic/pydantic-settings/commit/fead37e6dadb22b3e48d6f8c7de6f1b079e41211) 及父版本的源码与手册（[MIT](https://github.com/pydantic/pydantic-settings/blob/fead37e6dadb22b3e48d6f8c7de6f1b079e41211/LICENSE)）。测试验证能否从公开手册发现计数范围不明确的段落，不执行或分发上游程序。将 `ARCH4DOCS_HISTORY` 指向包含 `pydantic-settings` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_pydantic_count_scope_follows_a_public_manual_reference`。
+
 [语料测试和历史回放](tests/test_arch4docs_corpus.py) 从本地 Git 仓库读取指定版本。下表列出语料快照或历史选样起点，自动化回放提交见测试文件。p-queue 和 Starlette 用于[跨仓维护评测](docs/arch4docs.md#跨仓维护评测)，分别检验事件与类型说明、请求手册与历史归档。完整文档和附件不随 ClearArch 分发。
 
 资源保全测试在 [MkDocs 694a602](https://github.com/mkdocs/mkdocs/tree/694a6028f649de6881ddc13496077856dcb3abc6)、HTTPX 和 Commander.js 的临时副本中移除链接，核对能否定位并恢复原引用。另用 [HTTPX be56b74](https://github.com/encode/httpx/commit/be56b747350008b7b0456242691919f9086c0f32) 检验修改文档锚点是否误报。

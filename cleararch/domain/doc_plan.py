@@ -205,7 +205,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                 buckets["direct"].append({"file": name, "line": line, "action": "possible_use",
                                           "target": target, "match": origin, "example_context": context})
             continue
-        if origin in ("behavior", "return_contract", "property_note", "previous_text", "previous_link",
+        if origin in ("count_scope", "behavior", "return_contract", "property_note", "previous_text", "previous_link",
                       "source_address", "public_option", "constructor_arity", "build_command",
                       "package_version", "package_context", "package_api"):
             key = (name, line, "possible_use", *option, origin)
@@ -213,14 +213,16 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                 seen.add(key)
                 priority += 1
                 # A likely external move should not hide broken internal links or conflicts.
-                group = {"public_option": "direct", "constructor_arity": "direct", "behavior": "behavior",
+                group = {"count_scope": "direct", "public_option": "direct", "constructor_arity": "direct", "behavior": "behavior",
                          "source_address": "direct", "package_api": "behavior", "package_context": "option",
                          "return_contract": "direct", "property_note": "direct"}.get(origin, "remaining_copy")
                 bucket = buckets[group]
                 if len(bucket) < offset + _PAGE:
                     row = {"file": name, "line": line, "action": "possible_use",
                            "target": option[0], "target_line": option[1], "match": origin}
-                    if origin == "public_option":
+                    if origin == "count_scope":
+                        row.update(edited_name=option[2], limit_line=option[3], status="candidate")
+                    elif origin == "public_option":
                         row.update(edited_name=option[2], base_class=option[3], parameter=option[4], option_type=option[5])
                     elif origin == "constructor_arity":
                         row.update(signature_line=option[2], positional_limit=option[3],

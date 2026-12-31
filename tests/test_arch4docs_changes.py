@@ -736,6 +736,55 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_count_scope_checks_public_text_only(self):
+        path = "config.py"
+        self.write(path, "MAX_RECORDS = 12\n")
+        text = "Hidden records are skipped.\nThe job stops after `MAX_RECORDS` records.\n"
+        self.write("guide.md", text + "\n## History\n\n" + text)
+        self.write("usage.md", "忽略空行。\n最多处理 `MAX_RECORDS` 行。\n")
+        self.write("code.md", "```text\n" + text + "```\n")
+        self.write("tests/input.md", text)
+        self.write("CHANGELOG.md", text)
+        self.write("links.md", "Use [the manual](https://example.org/skip) with `MAX_RECORDS`.\n")
+        self.write("inline.md", "Use `skip` before `MAX_RECORDS`.\n")
+        self.write("tests/jobs.py", "JOB_LIMIT = 3\n")
+        self.write("jobs.md", "Failed jobs are skipped. Stop at `JOB_LIMIT` jobs.\n")
+        self.commit()
+        self.write("tests/jobs.py", "JOB_LIMIT = 4\n")
+        self.write(path, "MAX_RECORDS = 12\n# internal_marker_only\n")
+        data, summary = reports.context(self.root, ())
+        self.assertNotIn("internal_marker_only", str(data) + summary)
+        self.assertIn("skipped items", summary)
+        for docs in (data["architecture"]["documents"], self.check(scope="changed")["architecture"]["documents"]):
+            self.assertIn("private_source", docs["discovery_limits"])
+            rows = [r for r in docs["maintenance"]["items"] if r.get("match") == "count_scope"]
+            self.assertCountEqual([(r["file"], r["line"], r["limit_line"], r["target_line"]) for r in rows],
+                                  [("guide.md", 1, 2, 1), ("usage.md", 1, 2, 1)])
+        self.write("guide.md", text.replace("` records.", "` records, hidden ones excluded."))
+        self.write("usage.md", "忽略空行。\n最多处理 `MAX_RECORDS` 行，空行也计入。\n")
+        work = self.view()["maintenance"]
+        self.assertFalse(any(r.get("match") == "count_scope" for r in work["items"]))
+        self.assertIn("guide.md", {r["file"] for r in work["items"]})
+
+    def test_count_scope_rejects_ambiguous_names_and_caps_review(self):
+        self.write("jobs.py", "ROW_LIMIT = 3\n")
+        self.write("reports.py", "ROW_LIMIT = 7\n")
+        paragraph = "Rows are discarded. Stop at `ROW_LIMIT` rows.\n"
+        self.write("guide.md", paragraph)
+        self.commit()
+        self.write("jobs.py", "ROW_LIMIT = 4\n")
+        self.assertNotIn("count_scope", str(self.view()))
+        self.write("reports.py", "MAX_ROWS = 7\n")
+        self.write("guide.md", "Rows are discarded. Compare `ROW_LIMIT` and `MAX_ROWS`.\n")
+        self.assertNotIn("count_scope", str(self.view()))
+        self.write("guide.md", (paragraph + "\n") * 68)
+        self.commit()
+        self.write("jobs.py", "ROW_LIMIT = 4\n\ndef allowed(n): return n <= ROW_LIMIT\n")
+        docs = self.view()
+        self.assertIn("behavior_budget", docs["discovery_limits"])
+        self.assertEqual(docs["maintenance"]["priority_total"], 1)
+        self.assertEqual(docs["maintenance"]["total"], 69)
+
     def test_base_option_traces_unchanged_subclass_through_verified_public_names(self):
         exports = ("from .pool import Pool\nfrom .clients import Reader\n"
                    "__all__ = ['Reader', 'Pool']\n")

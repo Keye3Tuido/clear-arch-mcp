@@ -406,13 +406,16 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                                or replacements.addresses or replacements.heading_terms)
     packages = replacements.package_pages(facts, current_manual) if replacements else {}
     commands = replacements.commands if copies else {}
+    sources = {p for p in changes.changed_sources if Path(p).suffix.lower() in _SOURCE_SUFFIXES
+               and _candidate(Path(p)) != "test"}
+    counts = behavior.count_locations(facts, sources, current_manual, limits)
     constructors = changes.constructors
     options = changes.public_options
     locations = public_options.locations(facts, options, current_manual) if options else {}
     option_docs = {p for p, _ in locations}
     for (page, at), info in locations.items():
         yield page, at, info, "public_option"
-    if not (options or constructors or hints or paths or runtime or removed or eligible or prose or module
+    if not (counts or options or constructors or hints or paths or runtime or removed or eligible or prose or module
             or search or restrictions or removed_env or copies or contracts or requirements or api_rows or recipes or packages):
         return
     heading_links = defaultdict(list)
@@ -484,7 +487,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
         if f["kind"] == "doc.file":
             if ((search or contracts or requirements or restrictions or patterns or module or eligible or name in prose
                  or name in linked or commands or name in api_rows or recipes or constructors or options
-                 or targets or name in packages)
+                 or targets or name in packages or name in counts)
                     and not _private(Path(name))):
                 files_by_name[name] = d["hash"]
         elif f["kind"] == "doc.unit" and d["type"] == "paragraph":
@@ -528,7 +531,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                 for match in _CALL.finditer(term):
                     if "call" in hints.get(match[1], ()) and not _private(Path(name)):
                         yield name, line, match[1], "call"
-    if not any((examples, paragraphs, units, linked, api_rows, recipe_blocks, python_blocks, heading_links, packages)):
+    if not any((examples, paragraphs, units, linked, api_rows, recipe_blocks, python_blocks, heading_links, packages, counts)):
         return
     budget, remaining = 1024 * 1024, 64
     # Existing example checks have first use of the shared read budget.
@@ -536,12 +539,13 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
         existing = path in examples or path in paragraphs or path in units or path in linked or path in api_rows
         supplemental = path not in recipe_blocks and path not in heading_links
         extra = not existing and supplemental and path not in packages
-        return not existing, path not in examples, path not in paragraphs, supplemental, extra, extra and path not in option_docs
+        last = extra and path not in option_docs and path not in counts
+        return not existing, path not in examples, path not in paragraphs, supplemental, extra, last
 
     for name in sorted(files_by_name, key=priority):
         digest = files_by_name[name]
         if not (name in python_blocks or name in recipe_blocks or name in examples or name in paragraphs or name in units
-                or name in linked or name in api_rows or name in heading_links or name in packages):
+                or name in linked or name in api_rows or name in heading_links or name in packages or name in counts):
             continue
         if budget <= 0 or not remaining:
             limits.add("example_budget")
@@ -553,6 +557,8 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             limits.add("example_unverified")
             continue
         lines = raw.decode("utf-8-sig").splitlines()
+        if name in counts:
+            yield from behavior.count_evidence(name, lines, counts[name], _prose, limits)
         if name in packages:
             yield from replacements.package_evidence(name, lines, packages[name], limits)
         for at, target in heading_links.get(name, ()):

@@ -896,6 +896,34 @@ class HistoricalChanges(Documents):
         self.assertEqual((row["file"], row["line"], row["detail"]["target"], row["detail"]["target_line"]),
                          ("reference.md", 5, "readme.md", 45))
 
+    def test_pydantic_count_scope_follows_a_public_manual_reference(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "pydantic-settings"
+        if not repo.is_dir():
+            self.skipTest("requires pydantic-settings under ARCH4DOCS_HISTORY")
+        rev = "fead37e6dadb22b3e48d6f8c7de6f1b079e41211"
+        source = "pydantic_settings/sources/providers/nested_secrets.py"
+        manual = "docs/index.md"
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        def hits():
+            docs = service.context(self.root)["architecture"]["documents"]
+            self.assertIn("private_source", docs["discovery_limits"])
+            return [(v["line"], v["limit_line"], v["target_line"]) for v in docs["maintenance"]["items"]
+                    if v.get("match") == "count_scope" and v["file"] == manual and v["target"] == source]
+
+        self.write(source, read(rev + "^", source))
+        original = read(rev + "^", manual)
+        self.write(manual, original)
+        self.commit()
+        self.write(source, read(rev, source))
+        self.assertEqual(hits(), [(2690, 2691, 20)])
+        self.write(manual, b"Additional notes.\n\n" + original)
+        self.assertEqual(hits(), [(2692, 2693, 20)])
+        self.write(manual, read(rev, manual))
+        self.assertFalse(hits())
+
     def test_httpcore_pool_option_reaches_async_examples_and_api_index(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "httpcore"
         if not repo.is_dir():

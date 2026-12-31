@@ -260,6 +260,9 @@ def _architecture(data: dict) -> list[str]:
                     elif row.get("match") == "constructor_arity":
                         marker += (f" [verify {row['edited_name']}: {row['positional_count']} positional arguments, "
                                    f"limit {row['positional_limit']} at line {row['signature_line']}]")
+                    elif row.get("match") == "count_scope":
+                        marker += (f" [check whether skipped items count toward {row['edited_name']} "
+                                   f"at manual line {row['limit_line']}. Target is the declaration]")
                     elif row.get("match") == "option_requirement":
                         marker += f" [check whether {row['edited_name']} also needs these existing methods]"
                     elif row.get("match") == "property_note":

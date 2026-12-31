@@ -123,6 +123,7 @@ INSTRUCTIONS = (
     "changes before editing. Do not invent tool output. "
     "For previous_link verify whether the other page still needs that URL. "
     "For source_address compare the former URL or repository with the current code. Verify labels and fragments. "
+    "For count_scope check which items count toward the limit, even if skipped later. Verify before editing. "
     "For option_requirement check whether the changed option also needs the methods in the existing rule. "
     "Trace each call path, including sync and async variants, before extending a condition. "
     "For property_note check the changed option comment against the old manual note. Preserve the original "

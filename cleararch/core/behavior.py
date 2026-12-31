@@ -21,6 +21,83 @@ _COMPARE = re.compile(r"^\s*if(?=[\s(])[^<>{};]*[\w\])] *[<>]=? *[\w(].*[{:] *$"
 _NOTICE = re.compile(r"^\s*(?:(?:const|let|var)\s+)?\w+\s*=\s*[A-Z]\w*_(?:MESSAGE|WARNING|NOTICE)\s*;?\s*$")
 
 
+_COUNT = re.compile(r"[A-Z][A-Z0-9_]{1,62}")
+_LIMIT_WORDS = frozenset(("LIMIT", "MAX", "MIN", "CAP", "QUOTA"))
+_SKIP = re.compile(r"\b(?:skip(?:s|ped|ping)?|ignor(?:e[ds]?|ing)|filtered out|discard(?:s|ed|ing)?)\b|忽略|跳过|丢弃|过滤", re.I)
+_EXPLICIT = re.compile(r"\b(?:including|excluding|included|excluded|count(?:ed|s)? toward[s]?)\b|包括|包含|不含|计入|除外", re.I)
+
+
+def count_locations(facts, changed, current, limits):
+    """Only inspect manual prose around a unique declaration already in the change scope."""
+    if not changed:
+        return {}
+    mentions = {}
+    remaining = 128
+    for f in facts:
+        d = f["detail"]
+        if (f["kind"] == "doc.mention" and d.get("origin") == "code" and d.get("target") in changed
+                and _COUNT.fullmatch(d["name"]) and _LIMIT_WORDS.intersection(d["name"].split("_"))
+                and current(f["file"])):
+            if not remaining:
+                limits.add("behavior_budget")
+                break
+            remaining -= 1
+            page = mentions.setdefault(f["file"], {})
+            page[f["line"]] = None if f["line"] in page else (d["target"], d["target_line"], d["name"])
+    if not mentions:
+        return {}
+    result, ignored = {}, set()
+    remaining = 64
+    for f in facts:
+        name, start, d = f["file"], f["line"], f["detail"]
+        if name not in mentions or f["kind"] != "doc.unit":
+            continue
+        if d.get("section_role"):
+            ignored.add((name, d["section"]))
+        if (d["type"] not in ("paragraph", "warning", "item", "quote") or (name, d["section"]) in ignored
+                or not d.get("prose_spans")):
+            continue
+        hits = [(line, info) for line, info in mentions[name].items() if start <= line <= d["end"]]
+        if len(hits) != 1 or not hits[0][1]:
+            continue
+        if not remaining:
+            limits.add("behavior_budget")
+            return result
+        remaining -= 1
+        line, info = hits[0]
+        result.setdefault(name, []).append((start, line, d, info))
+    return result
+
+
+def count_evidence(name, lines, locations, prose, limits):
+    seen = set()
+    for start, line, unit, info in locations:
+        # Repeated paragraphs still have individual declaration links in the normal queue.
+        key = info, unit["content"]
+        if key in seen:
+            continue
+        seen.add(key)
+        end = unit["end"]
+        if end - start > 12:
+            limits.add("behavior_budget")
+            continue
+        text = "\n".join(lines[start - 1:end])
+        if len(text) > 2048:
+            limits.add("behavior_budget")
+            continue
+        term = "`" + info[2] + "`"
+        spans = [s for s in unit["prose_spans"] if text[s[0]:s[1]] != term]
+        text = prose(text, spans, captions=False)
+        if text.count(term) != 1:
+            continue
+        before, _, after = text.partition(term)
+        # A qualifier elsewhere in the paragraph may describe another rule.
+        clause = re.split(r"[。.!?！？;；]", before)[-1] + " " + re.split(r"[。.!?！？;；]", after)[0]
+        if (hit := _SKIP.search(text)) and not _EXPLICIT.search(clause):
+            at = start + text.count("\n", 0, hit.start())
+            yield name, at, (*info, line), "count_scope"
+
+
 def _boundaries(rows):
     """Locate paired evidence in adjacent added lines, even without a manual term."""
     for i, (path, line, raw) in enumerate(rows):
@@ -76,6 +153,7 @@ class Changes:
     def __init__(self):
         self.sources = []
         self.boundaries = []
+        self.changed_sources = set()
         self.events = {}
         self.contracts = {}
         self.constructors = {}

@@ -343,6 +343,8 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         dirty = scope & lookup[5] if lookup and len(lookup) > 5 else scope
         hints, returns, candidates = {}, {}, {}
         changes = behavior.Changes()
+        if ordinary and cross_file:
+            changes.changed_sources = dirty
         reviews, limits = [], set()
         replacements = document_edits.Replacements()
         edited = (_edited_units(root, graph, facts, dirty & graph.files, doc_base, hints, returns, candidates, changes,

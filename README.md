@@ -189,7 +189,7 @@ Commander.js 的 [选项存储方式变更](https://github.com/tj/commander.js/c
 
 [globby 和 Python-Markdown 的独立评测](docs/arch4docs.md#globby-和-python-markdown-的独立评测) 从文件匹配和 Markdown 解析两个领域抽取变更，核对多处选项约束、语法边界和手册链接。评测仅读取本地仓库文件，不执行上游代码。
 
-[Python-Markdown 强调语法处理器变更](https://github.com/Python-Markdown/markdown/commit/6f825aa753d672ec2d8ec5bc7b70d14b919d2fe1) 用于核对现行 API 手册优先级和历史页分页。将 `ARCH4DOCS_HISTORY` 指向包含 `markdown` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_markdown_release_pages_follow_current_api_evidence`。
+[Python-Markdown 强调语法处理器变更](https://github.com/Python-Markdown/markdown/commit/6f825aa753d672ec2d8ec5bc7b70d14b919d2fe1) 用于核对现行 API 手册优先级和历史页分页。测试还检查旧类声明与手册引用的位置，并在更新引用后核对提示是否消失。站点插件的渲染结果不在测试范围内。将 `ARCH4DOCS_HISTORY` 指向包含 `markdown` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_markdown_release_pages_follow_current_api_evidence`。
 
 [Ky 和 Uvicorn 的独立评测](docs/arch4docs.md#ky-和-uvicorn-的独立评测) 使用回调、重试、协议和运行时选择等真实变更，核对维护范围、信息保全及无需修改文档时的误报。
 

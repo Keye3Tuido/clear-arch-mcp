@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 1 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 5 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -93,9 +93,9 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 沿用 archive 表示历史参考 Reason: 与正文检索字段一致，便于识别仅有历史参考的结果。保留原位置和分页。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 在领域层区分当前和历史用法 Reason: 排序只依赖已有路径和是否选中，断链、冲突和已确认关系保持原处理顺序。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 复用现有历史页判定 Reason: 维护清单与正文检索共用路径判定，输出层只显示标记，不读取文件或推断版本。
-- **CLS-04** [evidence matches] (2027-01-01, agent): 复用单项可替换缓存 Reason: 新增结果为不可变元组与冻结集合，缓存不持有测试正文或语法树。并发替换可能降低命中率。
-- **DEP-07** [evidence matches] (2027-01-01, agent): 复用源码比较和存储端口 Reason: 测试文件仅参与选项复核，不向生产依赖图增加测试边。
+- **CLS-04** [evidence matches] (2027-01-01, agent): 缓存仅增加有界的不可变旧声明位置 Reason: 保留单项替换策略，不存储源码、文档正文或语法树。超额或核验失败时不发布快照。并发调用仍可能降低命中率。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 用原声明表示已失去直接定义的引用线索 Reason: 原声明可核实，是否存在兼容别名、重新导出或替代接口需另行判断。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 领域排序区分旧行和当前行 Reason: 旧源码行仅作为基线位置展示。链接状态和站点语义不由排序修改。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 由既有声明对照模块收集旧名称 Reason: 复用前后语法树，只有匹配到规范化引用才为该线索额外申请源码额度。手册和示例共用读取额度。
+- **DEP-07** [evidence matches] (2027-01-01, agent): 沿用源码对照与文档读取端口 Reason: Git 基线和手册摘要由应用层验证，领域只消费已定位的位置，不产生跨语言依赖。
 - **CMP-06** [evidence matches] (2026-12-31, agent): 保留打包副本和局部操作标签 Reason: 规则文档和包内资源比对一致，MCP 多处重复的输入标签属于各自操作。新增范围说明与协议和用户手册一致。

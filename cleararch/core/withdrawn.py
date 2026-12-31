@@ -1,4 +1,4 @@
-"""Review exact sentences removed from public Python docstrings."""
+"""Locate references to former Python declarations and removed docstring sentences."""
 import ast
 import hashlib
 import re
@@ -7,6 +7,45 @@ import re
 _INLINE = re.compile(r"`([a-zA-Z]\w{1,63})`")
 _BOUNDARY = re.compile(r"(?<=[.!?])\s+|(?<=[。！？])\s*|\n[ \t]*\n")
 _DECL = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+
+def reference(detail):
+    if detail.get("syntax") == "reference" and detail.get("status") == "missing-definition":
+        return detail["raw"]
+    return None
+
+
+def qualified(path, name):
+    module = path.removesuffix(".py").removesuffix("/__init__").removeprefix("src/")
+    parts = module.split("/")
+    if all(part.isidentifier() and not part.startswith("_") for part in parts):
+        return ".".join((*parts, name))
+    return ""
+
+
+def link_rows(facts, declarations, public):
+    """Reference labels are case-folded by Markdown. Recheck the original spelling on disk."""
+    by_label = {}
+    for path, line, name in declarations:
+        label = qualified(path, name)
+        if label:
+            key = label.casefold()
+            by_label[key] = (path, line, label) if key not in by_label else None
+    ignored = set()
+    for f in facts:
+        d = f["detail"]
+        if f["kind"] == "doc.unit" and d.get("section_role"):
+            ignored.add((f["file"], d["section"]))
+    rows = {}
+    for f in facts:
+        if f["kind"] == "doc.link" and (target := by_label.get(reference(f["detail"]))) and public(f["file"]):
+            rows.setdefault(f["file"], {}).setdefault(f["line"], set()).add(target)
+    if ignored:
+        for f in facts:
+            if f["kind"] == "doc.unit" and f["file"] in rows and (f["file"], f["detail"]["section"]) in ignored:
+                for n in range(f["line"], f["detail"]["end"] + 1):
+                    rows[f["file"]].pop(n, None)
+    return rows
 
 
 def environment(tree):

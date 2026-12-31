@@ -870,6 +870,15 @@ class HistoricalChanges(Documents):
         history = {(r["file"], r["line"]) for r in rows if r.get("archive")}
         self.assertIn(("docs/change_log/index.md", 128), history)
         self.assertIn(("docs/change_log/release-2.2.md", 35), history)
+        page = "docs/extensions/api.md"
+        for result in (work, self.check(scope="changed")["architecture"]["documents"]["maintenance"]):
+            first = result["items"][0]
+            self.assertEqual((first["file"], first["line"], first["match"]), (page, 352, "former_declaration"))
+            self.assertEqual((first["target"], first["base_declaration_line"]), ("markdown/inlinepatterns.py", 599))
+        self.write(page, git("show", rev + ":" + page))
+        self.assertNotIn("former_declaration", str(service.context(self.root)["architecture"]["documents"]))
+        self.assertTrue(any(f["file"] == page and f["line"] == 352 and f["kind"] == "doc.link"
+                            and f["detail"]["status"] == "missing-definition" for f in self.graph()[0].facts))
 
     def test_uvicorn_option_scope_points_to_both_protocols_and_manuals(self):
         if not (Path(os.environ["ARCH4DOCS_HISTORY"]) / "uvicorn").is_dir():

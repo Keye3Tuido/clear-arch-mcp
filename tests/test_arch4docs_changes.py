@@ -1205,6 +1205,57 @@ class OrdinaryMaintenance(Knowledge):
         self.assertEqual(selected[0]["action"], "repair_reference")
         self.assertFalse(any(row.get("archive") for row in selected))
 
+    def test_former_declaration_needs_exact_unresolved_reference_and_module(self):
+        source = "src/widget/tools.py"
+        self.write(source, "class Timer: pass\n\nasync def restart(): pass\n")
+        self.write("src/other/tools.py", "class Timer: pass\n")
+        link = "[`Timer`][widget.tools.Timer]"
+        self.write("guide.md", f"# Guide\n\n{link}\n\n[Again][widget.tools.restart]\n")
+        for page, text in {"wrong": link.lower(), "other": link.replace("widget.", "other."),
+                           "short": "[Timer][Timer]", "defined": link + "\n\n[widget.tools.Timer]: /guide",
+                           "CHANGELOG": link, "secrets": link, "legacy": "# History\n\n" + link}.items():
+            self.write(page + ".md", text)
+        self.commit()
+        self.write(source, "class Watch: pass\n")
+        data, summary = reports.context(self.root, ())
+        self.assertIn("Git base line 1", summary)
+        for docs in (data["architecture"]["documents"], self.check(scope="changed")["architecture"]["documents"]):
+            hits = [r for r in docs["maintenance"]["items"] if r.get("match") == "former_declaration"]
+            self.assertEqual([(r["file"], r["line"], r["target"], r["base_declaration_line"]) for r in hits],
+                             [("guide.md", 3, source, 1), ("guide.md", 5, source, 3)])
+            self.assertTrue(all("target_line" not in r for r in hits))
+        self.write("guide.md", "[Watch][widget.tools.Watch]\n")
+        self.assertNotIn("former_declaration", str(self.view().get("maintenance")))
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_former_declaration_skips_ambiguous_source_roots(self):
+        for source in ("widget/lib.py", "src/widget/lib.py"):
+            self.write(source, "def fetch(): pass\n")
+        self.write("manual.md", "[fetch][widget.lib.fetch]\n")
+        self.commit()
+        for source in ("widget/lib.py", "src/widget/lib.py"):
+            self.write(source, "class Other: pass\n" if source.startswith("src/") else "# removed\n")
+        docs = self.view()
+        self.assertIn("declaration_unverified", docs["discovery_limits"])
+        self.assertNotIn("former_declaration", str(docs.get("maintenance")))
+
+    def test_former_declaration_ignores_signature_edit_and_limits_removals(self):
+        source = "pkg/__init__.py"
+        old = "def fetch(): pass\n" + "".join(f"def load{i}(): pass\n" for i in range(16))
+        self.write(source, old)
+        self.write("guide.md", "[fetch][pkg.fetch]\n")
+        self.commit()
+        self.write(source, old.replace("fetch()", "fetch(arg)"))
+        self.assertNotIn("former_declaration", str(self.view().get("maintenance")))
+        self.write(source, old.split("\n", 1)[1])
+        hit, = [r for r in self.view()["maintenance"]["items"] if r.get("match") == "former_declaration"]
+        self.assertEqual(hit["edited_name"], "pkg.fetch")
+        self.write(source, "# package\n")
+        for _ in range(2):
+            docs = self.view()
+            self.assertIn("declaration_budget", docs["discovery_limits"])
+            self.assertNotIn("former_declaration", str(docs.get("maintenance")))
+
     def test_history_only_matches_are_labeled_and_searchable(self):
         self.write("api.py", "def run(timeout: int = 2): pass\n")
         self.write("docs/change_log/release-v2.1.md", "Use `timeout` here.\n")

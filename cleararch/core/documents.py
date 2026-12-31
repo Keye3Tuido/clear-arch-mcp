@@ -169,7 +169,7 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
     in_hunk = False
     if len(patch) > 2_000_000:
         return incomplete()
-    env_sources, removed_read = {}, False
+    env_sources, removed_read, removed_api = {}, False, {}
     previous = old_id = ""
     number = 0
     for row in patch.split("\n"):
@@ -224,6 +224,8 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
                     candidates[page] = old_id, True
                 elif row.startswith("-") and len(row) <= 2049 and row.count("\x60") >= 2:
                     candidates.setdefault(page, (old_id, False))
+                if row.startswith(("-class ", "-def ", "-async def ")) and len(row) <= 2049:
+                    additions.remember_declaration(removed_api, page, old_id, row[1:], limits)
                 if len(row) <= 2049 and additions.environment_read(row):
                     env_sources[page] = old_id
                     removed_read |= row.startswith("-")
@@ -242,6 +244,7 @@ def _edited_units(root, facts, scope, base, hints, returns, candidates, changes,
     if removed_read:
         for path, oid in env_sources.items():
             candidates.setdefault(path, (oid, False))
+    additions.include_references(candidates, removed_api, facts, navigation.public_manual, limits)
     if not lines:
         return set()
     for f in facts:

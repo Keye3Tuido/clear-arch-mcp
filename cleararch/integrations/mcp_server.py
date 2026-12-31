@@ -99,6 +99,8 @@ INSTRUCTIONS = (
     "When additional_base_lines is present, inspect the full diff. Restore accidental losses without adding provenance links. "
     "For review_deprecation check compatibility, version, examples and contents in each applicable guide. "
     "An alias does not establish a removal date. A removed marker alone does not reinstate an API. "
+    "For former_declaration check re-exports, aliases and site-generated references. "
+    "base_declaration_line is in the Git base. Do not assume a replacement or a broken link. "
     "For review_option_scope compare test_cases across implementations before stating a shared guarantee. "
     "Check edge values and exceptions against production code. If already_listed, verify the existing item. "
     "Otherwise check whether the neighboring list should cover this option. "

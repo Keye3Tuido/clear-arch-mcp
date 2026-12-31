@@ -20,6 +20,36 @@ def interesting(row):
                                  or row.lstrip().startswith("@") and ".option(" in row)
 
 
+def remember_declaration(removed, path, oid, line, limits):
+    match = re.match(r"(?:class|(?:async )?def) ([a-zA-Z]\w{1,63})\s*[:(]", line)
+    if match and (label := withdrawn.qualified(path, match[1])):
+        if len(removed) >= 128:
+            limits.add("declaration_budget")
+        else:
+            removed.setdefault(label.casefold(), set()).add((path, oid))
+
+
+def include_references(candidates, removed, facts, public, limits):
+    """Only spend source comparison budget on modules with matching reference labels."""
+    if not removed:
+        return
+    # Extra files must not displace already budgeted comparisons.
+    cap = 2 if any(primary for _, primary in candidates.values()) else 4
+    for f in facts:
+        if f["kind"] != "doc.link" or not (matches := removed.get(withdrawn.reference(f["detail"]))):
+            continue
+        if not public(f["file"]):
+            continue
+        if len(matches) != 1:
+            limits.add("declaration_unverified")
+            continue
+        (path, oid), = matches
+        if path not in candidates and len(candidates) >= cap:
+            limits.add("declaration_budget")
+        else:
+            candidates.setdefault(path, (oid, False))
+
+
 def _index(source):
     api, registries = {}, {}
     tree = ast.parse(source)
@@ -47,15 +77,19 @@ def environment_read(source):
     return "os.getenv" in source or "os.environ" in source
 
 
+def _empty():
+    return {}, [], (), (), (), (), (), ()
+
+
 def compare(root, base, candidates, limits):
     """Give declaration and registry changes first use of the source budget."""
     global _LAST
     neighbors, groups, configs = {}, [], set()
     before, surviving = {}, set()
-    scopes = []
+    scopes, declarations = [], []
     prior_env, current_env, flags = set(), set(), set()
     if not candidates:
-        return {}, [], (), (), (), (), ()
+        return _empty()
     primary = {path: oid for path, (oid, added) in candidates.items() if added}
     # Two pairs of 256 KiB files always fit. Larger mixed batches keep
     # the original comparison budget available for public additions.
@@ -66,7 +100,7 @@ def compare(root, base, candidates, limits):
         candidates = {path: oid for path, (oid, _) in candidates.items()}
     if len(candidates) > 4:
         limits.add("addition_budget")
-        return {}, [], (), (), (), (), ()
+        return _empty()
     run = ports.vcs().run
     remaining = 1024 * 1024
     sources = {}
@@ -78,7 +112,7 @@ def compare(root, base, candidates, limits):
         sources[path] = raw
         remaining -= len(raw)
     if not sources:
-        return {}, [], (), (), (), (), ()
+        return _empty()
     key = (root, tuple((path, candidates[path], hashlib.sha256(raw).digest()) for path, raw in sources.items()))
     cached = _LAST
     if cached and cached[0] == key and len(sources) == len(candidates):
@@ -110,6 +144,11 @@ def compare(root, base, candidates, limits):
             configs.update(config_growth.changes(previous_options, options))
             verified.add(path)
             module = path[:-3].removesuffix("/__init__").replace("/", ".")
+            for name in old:
+                if len(declarations) > 16:
+                    break
+                if name not in new:
+                    declarations.append((path, old[name].lineno, name))
             prior = None
             for name, node in new.items():
                 if name not in old and prior in old and isinstance(node, ast.ClassDef):
@@ -124,14 +163,19 @@ def compare(root, base, candidates, limits):
                     groups.append((known, sorted(keys - known)))
     except (ports.VcsError, OSError, ValueError):
         limits.add("addition_unverified")
+    declaration_limit = len(declarations) > 16
+    if declaration_limit:
+        limits.add("declaration_budget")
+        declarations.clear()
     scope_limit = len(scopes) > 16
     if scope_limit:
         limits.add("option_case_budget")
         scopes.clear()
     if len(neighbors) + len(groups) + len(configs) + len(flags) > 16:
         limits.add("addition_budget")
-        return {}, [], (), (), (), (), ()
+        return _empty()
     changes = removed_env = ()
+    cacheable = not scope_limit and not declaration_limit
     if verified == candidates.keys():
         oversized = len(prior_env - current_env) > 16
         if not oversized:
@@ -140,15 +184,16 @@ def compare(root, base, candidates, limits):
             changes = tuple((digest, *before[digest]) for digest in sorted(before.keys() - surviving))
         if oversized or len(before.keys() - surviving) > 16:
             limits.add("withdrawn_budget")
-            return neighbors, groups, tuple(sorted(configs)), changes, removed_env, tuple(sorted(flags)), tuple(scopes)
-        # Publish one immutable snapshot. Concurrent queries can only evict it.
-        frozen = tuple((frozenset(old), tuple(new)) for old, new in groups)
-        if not scope_limit:
-            _LAST = (key, tuple(neighbors.items()), frozen, tuple(sorted(configs)), changes, removed_env,
-                     tuple(sorted(flags)), tuple(scopes))
+            cacheable = False
     else:
         limits.add("addition_unverified")
-    return neighbors, groups, tuple(sorted(configs)), changes, removed_env, tuple(sorted(flags)), tuple(scopes)
+        cacheable = False
+    result = (tuple(sorted(configs)), changes, removed_env, tuple(sorted(flags)), tuple(declarations), tuple(scopes))
+    if cacheable:
+        # Publish one immutable snapshot. Concurrent queries can only evict it.
+        frozen = tuple((frozenset(old), tuple(new)) for old, new in groups)
+        _LAST = (key, tuple(neighbors.items()), frozen, *result)
+    return neighbors, groups, *result
 
 
 def unsupported_features(extras):

@@ -113,6 +113,8 @@ def _architecture(data: dict) -> list[str]:
                     lines.append("Resource comparison incomplete. Check removed links and attachments in the diff.")
                 if "site_navigation_unverified" in limits:
                     lines.append("Site navigation could not be verified. Check the active navigation manually.")
+                if any(v.startswith("declaration_") for v in limits):
+                    lines.append("Only some removed declarations could be checked against reference labels.")
                 if "withdrawn_budget" in limits:
                     lines.append("Review removed docstring sentences manually. Comparison budget reached.")
                 if any(v.startswith("manifest_") for v in limits):
@@ -183,6 +185,9 @@ def _architecture(data: dict) -> list[str]:
                         marker += f" [check contents entries at lines {row['toc_before']}-{row['toc_after']}]"
                     elif row["action"] == "review_addition":
                         marker += f" [possible section for {row['edited_name']} via {row['match']}, verify before adding]"
+                    elif row.get("match") == "former_declaration":
+                        marker += (f" [verify {row['edited_name']} from Git base line "
+                                   f"{row['base_declaration_line']}, check aliases and site configuration]")
                     elif row.get("match") == "source_address":
                         marker += " [former source URL or repository, check label, version and fragment]"
                     elif row.get("match") == "previous_link":

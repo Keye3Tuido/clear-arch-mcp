@@ -336,7 +336,10 @@ _REQUIRE = re.compile(
 
 def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth, extras, module, changes, replacements):
     """Read verified public examples and paragraphs under one shared budget."""
-    neighbors, groups, configs, sentences, removed_env, flags = growth
+    neighbors, groups, configs, sentences, removed_env, flags, declarations = growth
+    api_rows = {}
+    if declarations and "declaration_unverified" not in limits:
+        api_rows = withdrawn.link_rows(facts, declarations, public_manual)
     prose, ignored = set(), set()
     owners = {digest: owner for digest, owner, _ in sentences}
     eligible = {}
@@ -367,7 +370,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                                or replacements.addresses)
     commands = replacements.commands if copies else {}
     if not (hints or paths or runtime or removed or eligible or prose or module or search or restrictions
-            or removed_env or copies or contracts):
+            or removed_env or copies or contracts or api_rows):
         return
     linked = defaultdict(dict)
     linked_units = defaultdict(list)
@@ -421,7 +424,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                 yield name, line, subject if subject in hints else "is_" + subject, "option_behavior"
         if f["kind"] == "doc.file":
             if ((search or contracts or restrictions or patterns or module or eligible or name in prose
-                 or name in linked or commands)
+                 or name in linked or commands or name in api_rows)
                     and not _private(Path(name))):
                 files_by_name[name] = d["hash"]
         elif f["kind"] == "doc.unit" and d["type"] == "paragraph":
@@ -457,13 +460,13 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                 for match in _CALL.finditer(term):
                     if "call" in hints.get(match[1], ()) and not _private(Path(name)):
                         yield name, line, match[1], "call"
-    if not examples and not paragraphs and not units and not linked:
+    if not examples and not paragraphs and not units and not linked and not api_rows:
         return
     budget, remaining = 1024 * 1024, 64
     # Existing example checks have first use of the shared read budget.
     for name in sorted(files_by_name, key=lambda p: (p not in examples, p not in paragraphs)):
         digest = files_by_name[name]
-        if name not in examples and name not in paragraphs and name not in units and name not in linked:
+        if not (name in examples or name in paragraphs or name in units or name in linked or name in api_rows):
             continue
         if budget <= 0 or not remaining:
             limits.add("example_budget")
@@ -475,6 +478,10 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             limits.add("example_unverified")
             continue
         lines = raw.decode("utf-8-sig").splitlines()
+        for at, targets in api_rows.get(name, {}).items():
+            for target in sorted(targets):
+                if 0 < at <= len(lines) and f"][{target[2]}]" in lines[at - 1]:
+                    yield name, at, target, "former_declaration"
         if name in linked:
             for at, value, role in example_context.linked(lines, linked_units[name], linked[name]):
                 yield name, at, value, role

@@ -135,6 +135,50 @@ def locate(root: Path, query: str) -> list[str]:
 _PROSE_MARKUP = re.compile(r"`+[^`]*`+|<[^<>\n]+>|!?\[[^\[\]\n]*\](?:\([^\n()]*\)|\[[^\[\]\n]*\])?|\b\w+://\S+")
 
 
+def _literal(term, *, wrapped=False):
+    # Latin identifiers have word boundaries. Han text need not have spaces.
+    start = r"(?<![a-z0-9_])" if term[0].isascii() and term[0].isalnum() else ""
+    end = r"(?![a-z0-9_])" if term[-1].isascii() and term[-1].isalnum() else ""
+    phrase = r"\s+".join(re.escape(token) for token in term.split()) if wrapped else re.escape(term)
+    return re.compile(start + phrase + end, re.I)
+
+
+def phrase_groups(groups):
+    """Compile bounded literal alternatives supplied for one search, never project vocabulary."""
+    if groups is None:
+        return ()
+    if (not isinstance(groups, list) or not 1 <= len(groups) <= 6
+            or any(not isinstance(group, list) or not 1 <= len(group) <= 8 for group in groups)
+            or sum(map(len, groups)) > 16
+            or any(not isinstance(t, str) or not t.strip() or len(t) > 96 or not t.isprintable()
+                   for group in groups for t in group)):
+        raise ValueError("doc_terms needs 1–6 groups of 1–8 nonblank phrases, at most 16 phrases "
+                         "in total and 96 printable characters per phrase")
+    return tuple(tuple(_literal(t.strip(), wrapped=True) for t in group) for group in groups)
+
+
+def _readable(match):
+    """Keep readable link labels. Mask addresses and examples without losing line numbers."""
+    token = match[0]
+    if token.startswith("["):
+        return token[1:token.index("]")]
+    return " " + "\n" * token.count("\n")
+
+
+def _group_hits(lines, start, end, groups):
+    """Find one witness per group inside this unit, including across hard line wraps."""
+    text = _PROSE_MARKUP.sub(_readable, "\n".join(lines[start - 1:end]))
+    hits = []
+    for group in groups:
+        for k, term in enumerate(group):
+            if m := term.search(text):
+                hits.append({"line": start + text.count("\n", 0, m.start()), "term_index": k})
+                break
+        else:
+            return None
+    return hits
+
+
 def _definition_lookup(facts, focus, query):
     """A selected definition supplies a search term, never authority over the other occurrences."""
     if len(focus) != 1 or not (m := re.fullmatch(r":(\d{1,9})", query.strip())):
@@ -146,17 +190,14 @@ def _definition_lookup(facts, focus, query):
         return None
     definitions = {(f["file"], f["line"]) for f in facts if f["kind"] == "doc.definition"
                    and f["detail"]["name"].casefold() == term.casefold()}
-    # Latin identifiers must not match a substring of another identifier. Han text need not have spaces.
-    start = r"(?<![a-z0-9_])" if term[0].isascii() and term[0].isalnum() else ""
-    end = r"(?![a-z0-9_])" if term[-1].isascii() and term[-1].isalnum() else ""
-    return term, re.compile(start + re.escape(term) + end, re.I), definitions
+    return term, _literal(term), definitions
 
 
-def document_matches(root: Path, facts: list[dict], focus: set[str], query: str, *, offset=0) -> dict:
+def document_matches(root: Path, facts: list[dict], focus: set[str], query: str, *, offset=0, groups=()) -> dict:
     """Look for unmarked text on demand. No prose index, implicit dependency or generated snippet."""
     terms = [s.casefold() for s in query.split()[:8] if 0 < len(s) <= 128]
     lookup = _definition_lookup(facts, focus, query)
-    if not terms or (not lookup and re.fullmatch(r":\d{1,9}", query.strip())):
+    if not groups and (not terms or (not lookup and re.fullmatch(r":\d{1,9}", query.strip()))):
         return {}
     files_by_name, units = {}, defaultdict(list)
     for f in facts:
@@ -185,7 +226,12 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
         for line, u in units[name]:
             if u["type"] in {"metadata", "comment", "literal", "opaque", "mixed", "destination"}:
                 continue
-            if lookup:
+            if groups:
+                evidence = _group_hits(lines, line, u["end"], groups)
+                if not evidence:
+                    continue
+                hit = min(row["line"] for row in evidence) - 1
+            elif lookup:
                 _, pattern, definitions = lookup
                 hit = next((i for i in range(line - 1, u["end"]) if (name, i + 1) not in definitions
                             and pattern.search(_PROSE_MARKUP.sub(" ", lines[i]))), None)
@@ -201,7 +247,11 @@ def document_matches(root: Path, facts: list[dict], focus: set[str], query: str,
                     break
                 matches.append({"file": name, "line": line, "end": u["end"], "hash": u["hash"],
                                 "match_line": hit + 1, "type": u["type"]})
+                if groups:
+                    matches[-1]["matches"] = evidence
     search = {"scanned": scanned, "skipped": skipped, "limited": bool(skipped or more), "more": more}
     if lookup:
         search.update(term=lookup[0], definitions=len(lookup[2]), kind="possible_usage")
+    elif groups:
+        search.update(kind="grouped_terms", groups=len(groups))
     return {"occurrences": matches, "search": search}

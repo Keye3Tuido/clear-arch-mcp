@@ -294,10 +294,16 @@ def build() -> MCPServer:
     def arch_context(project_root: ProjectRoot,
                      paths: Annotated[list[str], Field(description="Files or directories, relative to project_root.")] = [],
                      query: str = "",
+                     doc_terms: Annotated[list[list[str]] | None, Field(description=(
+                         "Instead of query, match all phrase groups within one document unit. Each group lists "
+                         "literal alternatives, e.g. [['free user','free account'],['export','download']]. "
+                         "Use 1–6 groups, at most 8 phrases per group, 16 total, 96 characters per phrase."
+                     ))] = None,
                      doc_offset: Annotated[int, Field(ge=0, description=(
                          "For more document results repeat the same query with architecture.documents.next_offset."
                      ))] = 0) -> Annotated[CallToolResult, ContextResult]:
-        return _report(reports.context, project_root, paths, query=query, doc_offset=doc_offset, notes=_update_note())
+        return _report(reports.context, project_root, paths, query=query, doc_offset=doc_offset,
+                       doc_terms=doc_terms, notes=_update_note())
 
     @srv.tool(annotations=MAINTAIN, description=(
         "Before adding imports or includes, check whether `source` may depend on each target. "
@@ -429,6 +435,7 @@ def build() -> MCPServer:
             "Use arch_context and read the relevant source spans. Classify each section by reading order, "
             "audience and scope. Preserve facts, attribution, uncertainty, exceptions, negation, quantities, "
             "units, conditions, instructions, links, attachments and unknown syntax. Keep sequences intact. "
+            "Use doc_terms to look for alternate phrasings in the same unit. Verify every match in context. "
             "Compare claims per fact and version. A code default, a specification and an example may differ "
             "deliberately. Use arch_record_decision with doc_relations for verified relationships. "
             "Default to section evidence. Use context=field with field_hash only for independent numeric fields. "

@@ -460,3 +460,80 @@ class Quantities(Knowledge):
         self.write("spec.md", "fetch.timeout defaults to 60000 ms.\n")
         self.assertEqual(self.view()["relations"][0]["status"], "stale")
         self.assertEqual([r["target"] for r in self.comparisons()], ["api.py", "api.py"])
+
+
+class GroupedSearch(Knowledge):
+    terms = [["免费用户", "免费账号"], ["导出", "下载"], ["每天", "一天"]]
+
+    def find(self, *paths, terms=None, offset=0):
+        v, summary = reports.context(self.root, paths, doc_terms=self.terms if terms is None else terms,
+                                     doc_offset=offset)
+        self.assertIn("phrase groups", summary)
+        return v["architecture"]["documents"]
+
+    def test_grouped_search_exposes_variants_and_negation_without_guessing_authority(self):
+        for i in range(32):
+            self.write(f"notes/{i:03}.md", f"免费用户查看第 {i} 条提醒。\n" if i % 2 else f"导出第 {i} 份付费记录。\n")
+        self.write("faq.md", "免费账号一天能下载 5 份报表。\n")
+        self.write("policy.md", "免费用户每天最多导出 3 次。\n")
+        self.write("legacy.md", "免费用户\n每天不能导出报表。\n")
+        self.write("sample.md", "免费用户每天查看账单。\n\n付费用户导出账单。\n")
+        hits = []
+        for offset in (0, 12, 24, 36):
+            hits.extend(self.view(query="免费用户 免费账号 导出 下载", offset=offset)["occurrences"])
+        self.assertEqual(len(hits), 37)
+        v = self.find()
+        self.assertEqual(v["search"]["kind"], "grouped_terms")
+        self.assertEqual([o["file"] for o in v["occurrences"]], ["faq.md", "legacy.md", "policy.md"])
+        self.assertEqual([m["line"] for m in v["occurrences"][1]["matches"]], [1, 2, 2])
+        self.assertEqual([m["term_index"] for m in v["occurrences"][0]["matches"]], [1, 1, 1])
+        self.assertEqual([r["hash"] for r in v["units"]], [o["hash"] for o in v["occurrences"]])
+        self.assertNotIn("next_offset", v)
+        self.assertFalse(self.graph()[0].deps)
+        self.assertFalse(self.find("notes")["occurrences"])
+
+    def test_word_boundaries_markup_private_paths_and_scan_limits(self):
+        terms = [["account", "visitor"], ["A+B", "download"]]
+        self.write("ok.md", "Visitor may use A+B but cannot download a PDF.\n")
+        self.write("other.md", "accounting: A+B\n\naccount: AAB\n\naccount: downloads\n")
+        self.write("opaque.md", "<!-- account A+B -->\n\n~~~\naccount A+B\n~~~\n\naccount `A+B`\n")
+        self.write("ref.md", "account [docs](download.md) https://example.org/download\n")
+        self.write("passwords.md", "account download\n")
+        self.write("large.md", "account download\n" + " " * 262144)
+        result = self.find(terms=terms)
+        self.assertEqual([o["file"] for o in result["occurrences"]], ["ok.md"])
+        self.assertTrue(result["search"]["limited"])
+        self.assertGreaterEqual(result["search"]["skipped"], 2)
+        self.assertEqual(result["units"][0]["line"], 1)
+
+    def test_wrapped_phrase_and_readable_link_label_keep_original_start_lines(self):
+        self.write("one.md", "A free\naccount can [download](manual.md) files.\n")
+        self.write("two.md", "A free account can [read](manual.md#download) files.\n")
+        self.write("three.md", "A free\n\naccount can download files.\n")
+        self.write("manual.md", "# Download\n")
+        row, = self.find(terms=[["free account"], ["download"]])["occurrences"]
+        self.assertEqual(row["file"], "one.md")
+        self.assertEqual([item["line"] for item in row["matches"]], [1, 2])
+
+    def test_group_pages_only_include_matching_units_and_preserve_original_hashes(self):
+        for i in range(27):
+            self.write(f"guides/{i:02}.md", f"# 规则 {i}\n\n免费用户每天导出上限为 {i} 次。\n\n无关说明。\n")
+        self.write("elsewhere.md", "免费账号一天只能下载一次。\n")
+        rows = []
+        for offset in (0, 12, 24):
+            v = self.find("guides", offset=offset)
+            self.assertEqual(v.get("next_offset"), offset + 12 if offset != 24 else None)
+            self.assertEqual([r["line"] for r in v["units"]], [3] * len(v["occurrences"]))
+            rows.extend(v["occurrences"])
+        self.assertEqual([r["file"] for r in rows], [f"guides/{i:02}.md" for i in range(27)])
+        self.assertEqual(rows[0]["hash"], unit(self.view("guides/00.md"), "guides/00.md", 3)["hash"])
+        self.assertFalse(self.find("guides", offset=99)["occurrences"])
+
+    def test_invalid_phrase_groups_are_rejected_before_access(self):
+        for terms in ([], [""], [[]], [[" "]], [["x\nx"]], [["x" * 97]], [[None]],
+                      [["a"] * 9], [["a"]] * 7, [["a"] * 6] * 3):
+            with self.subTest(terms=terms), self.assertRaisesRegex(service.ServiceError, "doc_terms"):
+                service.context(self.root, doc_terms=terms)
+        with self.assertRaisesRegex(service.ServiceError, "query"):
+            service.context(self.root, query=":3", doc_terms=self.terms)
+        self.assertFalse((self.root / "arch.yml").exists())

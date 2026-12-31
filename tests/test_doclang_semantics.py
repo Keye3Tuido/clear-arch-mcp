@@ -707,4 +707,10 @@ class Semantics(Documents):
                 self.assertEqual([r["status"] for r in docs["relations"]], ["confirmed", "confirmed"])
                 self.assertEqual([r["subject"] for r in docs["candidates"]], ["quota (definition)"])
                 self.assertFalse((await call("arch_record_decision", decisions=[review]))["written"])
+                self.write("help.md", "免费账号每天不能下载上月的账单。\n")
+                terms = [["免费用户", "免费账号"], ["下载", "导出"]]
+                docs = (await call("arch_context", doc_terms=terms))["architecture"]["documents"]
+                self.assertEqual([r["file"] for r in docs["occurrences"]], ["help.md"])
+                self.assertEqual(docs["search"]["kind"], "grouped_terms")
+                self.assertEqual(docs["totals"]["relation"], 3)
         asyncio.run(exercise())

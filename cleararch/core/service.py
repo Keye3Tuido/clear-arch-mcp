@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Iterable, get_args
 
 from . import DEFAULT_INCLUDE, Include, Scope, ServiceError
-from . import configstore, doc_relations, documents, extraction, measurements, ports
+from . import configstore, doc_relations, documents, extraction, measurements, navigation, ports
 from . import assess as _assess
 from .checks import build_graph, finding, scoped
 from . import config as _config
@@ -32,9 +32,16 @@ from .project import (
 
 # ---------------------------------------------------------------- arch_context
 
-def context(project_root: str | Path, paths: Iterable[str] = (), *, query: str = "", doc_offset: int = 0) -> dict:
+def context(project_root: str | Path, paths: Iterable[str] = (), *, query: str = "", doc_offset: int = 0,
+            doc_terms: list[list[str]] | None = None) -> dict:
     if type(doc_offset) is not int or doc_offset < 0:
         raise ServiceError("doc_offset must be a non-negative integer")
+    if doc_terms is not None and query.strip():
+        raise ServiceError("choose query or doc_terms for this lookup")
+    try:
+        groups = navigation.phrase_groups(doc_terms)
+    except ValueError as exc:
+        raise ServiceError(str(exc)) from exc
     try:
         root, notes = prepare(project_root)
     except NoAdapter as gap:
@@ -44,7 +51,7 @@ def context(project_root: str | Path, paths: Iterable[str] = (), *, query: str =
     paths = [relative(root, p) for p in inputs(project_root, root, paths)]
     try:
         architecture = _project_standard.preview(root, cfg, set(paths) | set(_dirty(root)),
-                                                 lookup=(paths, query, doc_offset))
+                                                 lookup=(paths, query, doc_offset, groups))
     except (ports.PluginError, ServiceError, OSError, ValueError) as exc:
         notes.append(f"Dependency analysis unavailable: {exc}")
         architecture = None

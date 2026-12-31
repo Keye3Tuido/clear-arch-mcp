@@ -83,6 +83,11 @@ def _architecture(data: dict) -> list[str]:
                     lookup = docs["search"]
                     lines.append(f"Possible uses of {lookup['term']} ({lookup['definitions']} definitions). "
                                  "Read the matched units to verify scope and meaning.")
+                elif docs.get("search", {}).get("kind") == "grouped_terms":
+                    search = docs["search"]
+                    lines.append(f"Matching all {search['groups']} phrase groups within each unit. "
+                                 f"{search['scanned']} files searched, {search['skipped']} skipped. "
+                                 "Read each match to verify conditions and negation.")
             for row in docs.get("occurrences", [])[:6]:
                 lines.append(f"{row['file']}:{row['match_line']} text match in unit {row['line']} {row['hash']}")
             for row in [*docs.get("relations", []), *docs.get("candidates", [])][:6]:

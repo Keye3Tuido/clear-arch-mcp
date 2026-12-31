@@ -58,7 +58,7 @@ def _brief(data):
     return row
 
 
-def describe(facts, focus, query="", *, context=False, deps=(), offset=0):
+def describe(facts, focus, query="", *, context=False, deps=(), offset=0, matched=None):
     """Index a single graph snapshot. Return offsets and digests, never another copy of the book."""
     terms = [key(w) for w in query.split()[:8] if len(w) <= 128]
     line = int(m[1]) if (m := re.fullmatch(r":(\d{1,9})", query.strip())) else None
@@ -72,6 +72,14 @@ def describe(facts, focus, query="", *, context=False, deps=(), offset=0):
         name, n, data = f["file"], f["line"], f["detail"]
         kind = f["kind"][4:]
         totals[kind] += 1
+        if matched is not None:
+            # The bounded prose scan already applied the offset. Unrelated
+            # definitions, references and routes must not add empty search pages.
+            if kind == "unit" and (name, n) in matched:
+                units[name, n] = data
+                groups["unit"].append((name, n))
+                selected[kind] += 1
+            continue
         if kind == "unit":
             unit = (name, n)
             # Ordinary checks return counts and dependency routes, not a second
@@ -122,7 +130,7 @@ def describe(facts, focus, query="", *, context=False, deps=(), offset=0):
             matches.add((target, data["target_line"]))
         groups[kind].append(row)
     result = {"totals": dict(totals), "selected": dict(selected),
-              "impact": impacts(facts, focus, deps, offset, _LIMIT) if focus else None}
+              "impact": impacts(facts, focus, deps, offset, _LIMIT) if focus and matched is None else None}
     if line and len(focus) == 1 and (section := section_at(units, next(iter(focus)), line)):
         result["unit_impact"] = impacts(facts, focus, deps, offset, _LIMIT, section)
     for kind in ("definition", "mention", "link", "candidate", "relation"):

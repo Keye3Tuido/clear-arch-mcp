@@ -156,17 +156,22 @@ def describe(root, graph, selected, lookup=None):
     facts = [f for f in graph.facts if f["kind"].startswith("doc.")]
     if not facts:
         return {}
-    paths, query, offset = lookup or ([], "", 0)
+    paths, query, offset = lookup[:3] if lookup else ([], "", 0)
+    groups = lookup[3] if lookup and len(lookup) > 3 else ()
     focus = set(paths if lookup is not None else selected or ())
     if paths:
         prefixes = tuple(p.rstrip("/") + "/" for p in paths)
         focus.update(p for p in graph.files if p.startswith(prefixes) or "." in paths)
-    result = knowledge.describe(facts, focus, query, context=lookup is not None, deps=graph.deps, offset=offset)
-    if query:
-        result.update(navigation.document_matches(root, facts, focus, query, offset=offset))
+    matches = (navigation.document_matches(root, facts, focus, query, offset=offset, groups=groups)
+               if query or groups else {})
+    points = {(r["file"], r["line"]) for r in matches["occurrences"]} if groups else None
+    result = knowledge.describe(facts, focus, query, context=lookup is not None, deps=graph.deps, offset=offset,
+                                matched=points)
+    if matches:
+        result.update(matches)
         if result.get("search", {}).get("more"):
             result["next_offset"] = offset + len(result["occurrences"])
-    if paths:
+    if paths and not groups:
         endpoints = doc_relations.Endpoints(root, graph)
         code = []
         for p in paths:

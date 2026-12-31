@@ -10,8 +10,8 @@ from . import output
 
 
 def context(root: str | Path, paths: Iterable[str], *, query: str = "", notes: Iterable[str] = (),
-            fmt: str = "summary", doc_offset: int = 0) -> tuple[dict, str]:
-    data = service.context(root, paths, query=query, doc_offset=doc_offset)
+            fmt: str = "summary", doc_offset: int = 0, doc_terms: list[list[str]] | None = None) -> tuple[dict, str]:
+    data = service.context(root, paths, query=query, doc_offset=doc_offset, doc_terms=doc_terms)
     data["notes"] = [*data.get("notes", []), *notes]
     if query.strip():
         data["matches"] = navigation.locate(Path(data["root"]), query)

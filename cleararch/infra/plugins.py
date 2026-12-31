@@ -20,7 +20,7 @@ from pathlib import Path, PurePosixPath
 from threading import Lock
 from typing import Any
 
-from cleararch.core.graph import Dep, External, Graph, Symbol, Use
+from cleararch.core.graph import Graph
 from cleararch.core.ports import PluginError, Resolution
 from cleararch.core.yamlsubset import YamlError, loads
 from cleararch.domain.model import Violation
@@ -28,8 +28,8 @@ from cleararch.domain.model import Violation
 from . import storage
 from .plugin_paths import (BUNDLED, PLUGIN_PATH_ENV as PLUGIN_PATH_ENV,
                            project_notes as project_notes, search_path as search_path)
+from .plugin_results import API_VERSION, parse_checks, parse_graph, parse_resolutions
 
-API_VERSION = 1
 DEFAULT_TIMEOUT = 60
 
 
@@ -187,7 +187,7 @@ def _run(cmd: tuple[str, ...], request: dict, timeout: int) -> Any:
     try:
         proc = subprocess.run(list(cmd), input=json.dumps(request), capture_output=True,
                               text=True, timeout=timeout, check=False)
-    except FileNotFoundError as e:
+    except (OSError, UnicodeError) as e:
         raise PluginError(f"cannot run {cmd[0]}: {e}") from e
     except subprocess.TimeoutExpired as e:
         raise PluginError(f"{cmd[0]} timed out after {timeout}s") from e
@@ -195,78 +195,8 @@ def _run(cmd: tuple[str, ...], request: dict, timeout: int) -> Any:
         raise PluginError(f"{cmd[0]} exited with {proc.returncode}: {proc.stderr.strip()[:500]}")
     try:
         return json.loads(proc.stdout)
-    except json.JSONDecodeError as e:
+    except (ValueError, RecursionError) as e:
         raise PluginError(f"{cmd[0]} printed invalid JSON: {e}") from e
-
-
-def _rel(root: Path, path: Any, what: str) -> str:
-    if not isinstance(path, str) or not path:
-        raise PluginError(f"plugin output: {what} must be a non-empty string")
-    p = PurePosixPath(path.replace("\\", "/"))
-    if p.is_absolute() or Path(path).is_absolute():
-        try:
-            p = PurePosixPath(Path(path).resolve().relative_to(root.resolve()).as_posix())
-        except ValueError as e:
-            raise PluginError(f"plugin output: {what} {path!r} is outside the project") from e
-    if ".." in p.parts or (Path(path).drive and not Path(path).is_absolute()):
-        raise PluginError(f"plugin output: {what} {path!r} escapes the project")
-    return str(p)
-
-
-def parse_graph(root: Path, data: Any) -> Graph:
-    """Validate extract output and convert it to a Graph. Rejects anything malformed."""
-    if not isinstance(data, dict) or data.get("api") != API_VERSION:
-        raise PluginError(f"plugin output must be an object with api {API_VERSION}")
-    g = Graph()
-    for f in data.get("files", []):
-        g.files.add(_rel(root, f.get("path") if isinstance(f, dict) else f, "files[].path"))
-    for d in data.get("deps", []):
-        g.deps.append(Dep(_rel(root, d.get("from"), "deps[].from"), _rel(root, d.get("to"), "deps[].to"),
-                          int(d.get("line", 0)), str(d.get("kind", "import"))))
-    for s in data.get("symbols", []):
-        g.symbols.append(Symbol(_rel(root, s.get("file"), "symbols[].file"), str(s.get("name", "")),
-                                bool(s.get("abstract", False)), int(s.get("methods", 0) or 0),
-                                int(s.get("line", 0) or 0)))
-    for fct in data.get("facts", []):
-        if isinstance(fct, dict) and fct.get("kind"):
-            name = fct.get("file")
-            if not isinstance(name, str) or name not in g.files:
-                name = _rel(root, name, "facts[].file")
-            g.facts.append({"file": name, "line": int(fct.get("line", 0)),
-                            "kind": str(fct["kind"]), "detail": fct.get("detail")})
-    for u in data.get("uses", []):
-        ext = u.get("external") or []
-        if not isinstance(ext, list):
-            raise PluginError("uses[].external must be a list of names")
-        g.uses.append(Use(_rel(root, u.get("from"), "uses[].from"), int(u.get("line", 0)), str(u.get("kind", "")),
-                          str(u.get("name", "")), _rel(root, u["to"], "uses[].to") if u.get("to") else None,
-                          tuple(map(str, ext))))
-    for n in data.get("notes", []):
-        if isinstance(n, dict) and n.get("message"):
-            note = {"file": _rel(root, n.get("file"), "notes[].file"), "line": int(n.get("line", 0)),
-                    "message": str(n["message"])}
-            if n.get("ambiguous_include") is True:
-                note["ambiguous_include"] = True
-            g.notes.append(note)
-    for e in data.get("external", []):
-        g.external.append(External(_rel(root, e.get("from"), "external[].from"), str(e.get("name", "")),
-                                   int(e.get("line", 0))))
-    return g
-
-
-def parse_checks(root: Path, data: Any) -> list[Violation]:
-    if not isinstance(data, list):
-        raise PluginError("checks output must be a JSON array")
-    out = []
-    for v in data:
-        if not isinstance(v, dict) or not isinstance(v.get("rule"), str) or not v.get("message"):
-            raise PluginError("each checks item needs rule and message")
-        sev = v.get("severity", "blocking")
-        if sev not in ("blocking", "warning"):
-            raise PluginError(f"checks item severity must be blocking or warning: {sev!r}")
-        out.append(Violation(v["rule"], _rel(root, v.get("file"), "checks[].file"), int(v.get("line", 0)),
-                             str(v.get("subject", v["message"])), str(v["message"]), str(v.get("fix", "")), sev))
-    return out
 
 
 BUNDLED_PYTHON = BUNDLED / "python"
@@ -357,6 +287,23 @@ def _unchanged_document(root: Path, name: str, entry: list) -> bool:
     return len(raw) == size and sha256(raw).hexdigest() == digest
 
 
+def _valid_probe(probe: Any) -> bool:
+    return (isinstance(probe, list) and len(probe) == 3 and isinstance(probe[0], str)
+            and isinstance(probe[1], list) and all(isinstance(x, str) for x in probe[1])
+            and (probe[2] is None or isinstance(probe[2], str)))
+
+
+def _python_fragment(file: str, entry: Any) -> dict:
+    if not isinstance(entry, list) or len(entry) != 3 or not isinstance(entry[2], dict):
+        raise PluginError(f"missing or malformed Python cache entry for {file}")
+    digest, probes, fragment = entry
+    # Unreadable sources have no digest and cannot match a future cache lookup.
+    if not (digest is None and probes == {}) and not (
+            isinstance(digest, str) and isinstance(probes, list) and all(map(_valid_probe, probes))):
+        raise PluginError(f"invalid Python cache signature for {file}")
+    return fragment
+
+
 def extract(plugin: Plugin, root: Path, files: list[str], timeout: int = DEFAULT_TIMEOUT) -> Graph:
     if not files:
         return Graph()
@@ -377,22 +324,33 @@ def extract(plugin: Plugin, root: Path, files: list[str], timeout: int = DEFAULT
     if not isinstance(data, dict) or key + "_updates" not in data:
         return parse_graph(root, data)
     updates = data[key + "_updates"]
+    if not isinstance(updates, dict) or updates.keys() - set(request["files"]):
+        raise PluginError(f"invalid {plugin.name} cache update set")
     pending = {}
     graph = Graph()
     for f in files:
-        entry = updates[f] if f in updates else cached[f]
+        entry = updates.get(f, cached.get(f))
+        if not independent:
+            payload = _python_fragment(f, entry)
+        elif (not isinstance(entry, list) or len(entry) != 3 or type(entry[1]) is not int
+              or entry[1] < 0 or not (isinstance(entry[0], str) or entry[:2] == [None, 0])):
+            raise PluginError(f"invalid DocLang cache entry for {f}")
+        else:
+            payload = entry[2]
         # A private list in the bundled DocLang cache contains validated facts, never
         # a plugin response. Snapshot decoding gives each graph its own mutable copy.
         if independent and f not in updates and isinstance(entry[2], list):
             graph.files.add(f)
             graph.facts.extend(entry[2])
             continue
-        if not isinstance(entry[2], dict):
+        if not isinstance(payload, dict):
             raise PluginError("plugin cache update must contain a graph fragment")
-        fragment = parse_graph(root, {"api": API_VERSION, **entry[2]})
+        fragment = parse_graph(root, {"api": API_VERSION, **payload})
+        if fragment.files != {f} or (independent and any(row["file"] != f for row in fragment.facts)):
+            raise PluginError(f"wrong file in {plugin.name} cache entry for {f}")
         graph.merge(fragment)
         if f in updates:
-            if independent and fragment.files == {f} and entry[2].keys() == {"files", "facts"}:
+            if independent and payload.keys() == {"files", "facts"}:
                 pending[f] = [entry[0], entry[1], fragment.facts]
             else:
                 pending[f] = entry
@@ -420,27 +378,4 @@ def resolve(plugin: Plugin, root: Path, src: str, specs: list[str],
         return {}
     data = _run(plugin.resolve, {"api": API_VERSION, "root": str(root.resolve()), "from": src,
                                  "specs": specs}, timeout)
-    if not isinstance(data, dict) or not isinstance(data.get("results"), list):
-        raise PluginError("resolve output must be an object with a results list")
-    out = {}
-    for item in data["results"]:
-        if not isinstance(item, dict) or not isinstance(item.get("spec"), str):
-            raise PluginError("each resolve result needs spec")
-        if item.get("file"):
-            out[item["spec"]] = Resolution(file=_rel(root, item["file"], "resolve[].file"),
-                                           inferred=item.get("inferred") is True)
-        elif "ambiguous" in item:
-            paths = item["ambiguous"]
-            external = item.get("external_variant") is True
-            if not isinstance(paths, list) or len(paths) < (1 if external else 2):
-                raise PluginError("ambiguous resolution needs at least two paths")
-            candidates = tuple(_rel(root, p, "resolve[].ambiguous") for p in paths)
-            if external:
-                candidates += ("<external or unresolved>",)
-            out[item["spec"]] = Resolution(candidates=candidates)
-        else:
-            names = item.get("external") or []
-            if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
-                raise PluginError("resolve external must be a list of names")
-            out[item["spec"]] = Resolution(libraries=tuple(names))
-    return out
+    return parse_resolutions(root, data)

@@ -2,13 +2,18 @@
 setup. Part of the main component; registered with the CLI by ``wiring``."""
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
+
 from cleararch.adapters import cli
 from cleararch.core.project import find_root
 from cleararch.infra import plugin_paths, plugins
 from cleararch.integrations import maintenance, setup
 
 
+@dataclass(frozen=True)
 class IntegrationCommands:
+    run_mcp: Callable[[], int]
     errors = (setup.SetupError, plugins.PluginError)
 
     def add(self, sub, cmd) -> None:
@@ -44,8 +49,7 @@ class IntegrationCommands:
                 raise plugins.PluginError(str(exc)) from exc
             return cli.EXIT_OK
         if args.command == "mcp":
-            from cleararch.integrations import mcp_server  # lazy: the MCP SDK is optional
-            return mcp_server.main()
+            return self.run_mcp()
         if args.command == "setup":
             r = root()
             if args.print_hook_command:
@@ -60,11 +64,8 @@ class IntegrationCommands:
         return cli.EXIT_OK if handler(args) else cli.EXIT_ERROR
 
 
-COMMANDS = IntegrationCommands()
-
-
-def register() -> None:
-    cli.register(COMMANDS)
+def register(run_mcp: Callable[[], int]) -> None:
+    cli.register(IntegrationCommands(run_mcp))
 
 
 def main(argv: list[str] | None = None) -> int:

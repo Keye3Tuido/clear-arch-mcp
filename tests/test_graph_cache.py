@@ -7,6 +7,38 @@ from cleararch.infra import plugins
 
 
 class PythonGraphCacheTests(unittest.TestCase):
+    def test_broken_updates_are_never_cached(self):
+        plugin = plugins.load_plugin(plugins.BUNDLED_PYTHON)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            files = ["a.py", "b.py"]
+            valid = ["digest", [], {"files": ["a.py"]}]
+            for updates in (None, {}, {"a.py": []}, {"a.py": valid, "b.py": [None, {}, None]},
+                            {"a.py": valid, "b.py": valid},
+                            {"a.py": valid, "b.py": ["digest", [None], {"files": ["b.py"]}]}):
+                with self.subTest(updates=updates), patch.object(
+                        plugins, "_run", return_value={"python_cache_updates": updates}):
+                    with self.assertRaises(plugins.PluginError):
+                        plugins.extract(plugin, root, files)
+            self.assertFalse(plugins._FRAGMENTS.snapshot(
+                plugins._cache_namespace(plugin, str(root.resolve())), files))
+
+    def test_invalid_document_batch_does_not_cache_partial_results(self):
+        plugin = plugins.load_plugin(plugins.BUNDLED / "doclang")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            files = ["a.md", "b.md"]
+            valid = ["digest", 1, {"files": ["a.md"], "facts": []}]
+            foreign = {"file": "a.md", "kind": "doc.file", "detail": {}}
+            for bad in (None, valid, ["digest", True, {"files": ["b.md"]}],
+                        ["digest", 1, {"files": ["b.md"], "facts": [foreign]}]):
+                response = {"doclang_cache_updates": {"a.md": valid, "b.md": bad}}
+                with self.subTest(bad=bad), patch.object(plugins, "_run", return_value=response):
+                    with self.assertRaises(plugins.PluginError):
+                        plugins.extract(plugin, root, files)
+                self.assertFalse(plugins._FRAGMENTS.snapshot(
+                    plugins._cache_namespace(plugin, str(root)), files))
+
     def test_nested_imports_are_scoped_to_the_importer_and_rechecked(self):
         plugin = plugins.load_plugin(plugins.BUNDLED_PYTHON)
         with tempfile.TemporaryDirectory() as directory:

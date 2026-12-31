@@ -1,13 +1,15 @@
 """Analysis accepts immutable inputs and still detects high-risk concrete dependencies."""
 from __future__ import annotations
 
+import datetime
 import unittest
 from dataclasses import dataclass
 from pathlib import Path
 
 from cleararch.core.config import Component, Config
 from cleararch.core.graph import Dep, Graph, Symbol
-from cleararch.domain import assessment, metrics, rules
+from cleararch.domain import assessment, changes, metrics, rules
+from cleararch.domain.model import Violation
 
 
 @dataclass(frozen=True)
@@ -87,6 +89,35 @@ class DomainViewsTest(unittest.TestCase):
         frozen = assessment.Inputs(self.config, snapshot, [], table, summary, test_graph=snapshot)
         assembled = assessment.Inputs(self.config, graph, [], table, summary, test_graph=graph)
         self.assertEqual(assessment.assess(frozen), assessment.assess(assembled))
+
+    def test_policy_views_do_not_require_unrelated_project_settings(self):
+        class Owners:
+            component_of = self.config.component_of
+            is_test = self.config.is_test
+            is_ignored = self.config.is_ignored
+
+        class Layers(Owners):
+            components = self.config.components
+            ranked = self.config.ranked
+            layer_rank = self.config.layer_rank
+
+        class Overrides:
+            severity = {"DEP-01": "warning"}
+            confirmed = True
+            exception_for = self.config.exception_for
+
+        class Trend:
+            d_jump = 0.1
+
+        self.assertEqual(set(changes.production_components(Owners(), self.snapshot)), self.snapshot.files)
+        src, dst = "orders/model.py", "web/request.py"
+        rule, message, fix = rules.dependency_violation(Layers(), src, dst)
+        issue = Violation(rule, src, 1, dst, message, fix)
+        reviewed = rules.finalize(Overrides(), [issue], datetime.date(2026, 1, 1))
+        self.assertEqual((reviewed[0].rule, reviewed[0].severity), ("DEP-01", "warning"))
+        table = metrics.compute(self.config, self.snapshot)
+        delta = metrics.compare(Trend(), table, {"orders": 0.0}, "previous")
+        self.assertEqual([row["component"] for row in delta], ["orders"])
 
     def test_rule_check_only_needs_file_references(self) -> None:
         @dataclass(frozen=True)

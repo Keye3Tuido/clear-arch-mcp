@@ -60,9 +60,13 @@ class Alerts(unittest.TestCase):
                     self.assertEqual(reviewed["evidence"], active[rid]["evidence"])
                     self.assertIn(f"reviewed: {rid}", text)
                     self.assertIn(reviewed["evidence"][0], text)
+            adr = self.root / "docs/adr/architecture-assessment.md"
+            for rid in rules:
+                self.assertIn(f"**{rid}** [evidence matches]", adr.read_text())
             commits.append(paths)
             for rid in rules:
                 self.assertEqual(rules_of(service.check(self.root))[rid]["status"], "warn")
+                self.assertIn(f"**{rid}** [historical]", adr.read_text())
             commits.pop()
             page.write_text("class View: value = 1\n")
             self.assertEqual(rules_of(service.check(self.root))["CMP-02"]["status"], "warn")

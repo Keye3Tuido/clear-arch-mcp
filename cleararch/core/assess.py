@@ -170,6 +170,12 @@ def run(root: Path, strict, graph: Graph, found: list, changed: set[str] | None,
     if can_review and not verification_errors and not notes:
         try:
             risk_review.apply(root, inputs, evaluation, reviews)
+            # History reviews bind to the graph and joint changes, not file lists.
+            matched = {r["id"] for r in results if r.get("review_state") == "reviewed"}
+            for entry in recent:
+                rid = entry["rule"]
+                if rid in matched and entry.get("review_token") == reviews[rid]["review_token"]:
+                    entry["evidence_state"] = "evidence matches"
         except (OSError, ValueError, RuntimeError) as exc:
             verification_errors.append(f"cannot verify change history review: {exc}")
     overview = assessment.overview(results)

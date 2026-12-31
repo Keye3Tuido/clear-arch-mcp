@@ -35,7 +35,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from cleararch.infra.storage import default_home as default_home
+from cleararch.core import ports
 
 from . import __version__, running_package
 
@@ -70,6 +70,10 @@ class UpdateError(RuntimeError):
 
 
 # ---------------------------------------------------------------- locations
+
+def default_home() -> Path:
+    return ports.storage().default_home()
+
 
 def installed_root(home: Path) -> Path | None:
     """Version directory the running code came from, when it runs from ``home``."""

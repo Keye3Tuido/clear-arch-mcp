@@ -133,6 +133,8 @@ def resolve(root: Path, src: str, spec: str, base_url: Path | None, paths) -> st
 
 
 def package_name(spec: str) -> str:
+    if spec.startswith("/"):
+        return spec  # An unresolved web-root import has no package prefix.
     if spec.startswith("@"):
         return "/".join(spec.split("/")[:2])
     return spec.split("/")[0]

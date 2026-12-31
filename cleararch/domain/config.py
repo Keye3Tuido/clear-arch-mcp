@@ -56,44 +56,52 @@ class ExceptionView(Protocol):
     def expires(self) -> dt.date | None: ...
 
 
-class Layout(Protocol):
-    """File classification shared by cycle detection and metric computation."""
-
-    @property
-    def components(self) -> Sequence[Component]: ...
+class SourceOwnership(Protocol):
+    """Classify one file without requiring the entire component inventory."""
 
     def component_of(self, file: str) -> Component | None: ...
     def is_test(self, file: str) -> bool: ...
     def is_ignored(self, file: str) -> bool: ...
 
 
-class LayerPolicy(Layout, Protocol):
+class Layout(SourceOwnership, Protocol):
+    @property
+    def components(self) -> Sequence[Component]: ...
+
+
+class DependencyPolicy(Layout, Protocol):
     def ranked(self, layer: str) -> bool: ...
     def layer_rank(self, layer: str) -> int: ...
 
+
+class LayerPolicy(DependencyPolicy, Protocol):
     @property
     def forbidden(self) -> Mapping[str, Sequence[str]]: ...
 
 
-class RulePolicy(LayerPolicy, Protocol):
+class FindingPolicy(Protocol):
     @property
     def confirmed(self) -> bool: ...
 
     @property
     def severity(self) -> Mapping[str, Severity]: ...
 
-    @property
-    def exceptions(self) -> Sequence[ExceptionView]: ...
-
     def exception_for(self, rule: str, file: str, today: dt.date) -> ExceptionView | None: ...
 
 
-class MetricPolicy(Layout, Protocol):
+class RulePolicy(LayerPolicy, FindingPolicy, Protocol):
     @property
-    def d_max(self) -> float: ...
+    def exceptions(self) -> Sequence[ExceptionView]: ...
 
+
+class TrendPolicy(Protocol):
     @property
     def d_jump(self) -> float: ...
+
+
+class MetricPolicy(Layout, TrendPolicy, Protocol):
+    @property
+    def d_max(self) -> float: ...
 
     @property
     def stable_exempt(self) -> Sequence[str]: ...

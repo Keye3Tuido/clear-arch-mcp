@@ -10,6 +10,9 @@ _DECL = re.compile(r"\s*(?:(?:public|static|export|default|async|function)\s+){0
                    r"([a-zA-Z]\w{1,63})\s*(?:<[^;{}()]{1,180}>)?\s*\(")
 _TITLE = re.compile(r"\.?([a-zA-Z]\w{1,63})(?:\([^()]{0,180}\))?")
 _PREFIX = re.compile(r"^(?:returns?\s+|返回\s*)", re.I)
+_EXPORT = re.compile(r"export\s+(?:default\s+)?(?:declare\s+)?(?:async\s+)?function\s+([a-zA-Z]\w{1,63})\s*[(<]")
+_CONDITION = re.compile(r"\b(?:except|unless|only|never|rejects?|throws?|errors?|aborts?|stops?|skips?|"
+                        r"fails?|cancelled|canceled|otherwise|instead)\b|仅|失败|中止|停止|除非|抛出|取消|否则", re.I)
 
 
 _REQUIRES = re.compile(r"\b(?:requires?|must|needs?)\b|必须|需要", re.I)
@@ -106,6 +109,9 @@ def _member(lines, line, after, kind):
                 return
     for i in range(line, min(line + 48, len(lines) - 1)):
         if lines[i].strip() == "*/":
+            if kind == "property_prose" and (symbol := re.match(
+                    r"export const ([a-zA-Z]\w{1,63}):\s*unique symbol;", lines[i + 1][:512])):
+                return symbol[1], i + 2
             if kind == "function_options" or (kind == "property_prose" and lines[i + 1].lstrip().startswith("export ")):
                 match = re.match(r"\s*export\s+(?:default\s+)?(?:async\s+)?function\s+([a-zA-Z]\w{1,63})\s*[(<]",
                                  lines[i + 1][:512])
@@ -289,6 +295,130 @@ def property_evidence(page, lines, locations, edits, limits):
 def _prefix(page):
     prefix = "" if page.startswith(("docs/", "doc/")) else page.rpartition("/")[0]
     return prefix.split("/docs/")[0].removesuffix("/docs")
+
+
+def observe_export(exports, path, line, row, limits):
+    if path.endswith((".test-d.ts", ".spec-d.ts")) or not (m := _EXPORT.match(row[1:513])):
+        return
+    if len(exports) >= 32:
+        limits.add("export_budget")
+    else:
+        # A changed signature, moved declaration or overload is not a new function.
+        key = path, m[1]
+        exports[key] = line if row[0] == "+" and key not in exports else None
+
+
+def _export_key(sentence):
+    return re.sub(r"^A ", "a ", _key(sentence))
+
+
+def _export_terms(lines, at, limits):
+    if at >= 3 and lines[at - 2].startswith("// eslint-disable-next-line "):
+        at -= 1
+    if at < 3 or lines[at - 2].strip() != "*/":
+        return {}
+    terms = {}
+    for index in range(at - 3, max(-1, at - 67), -1):
+        raw = lines[index]
+        if raw.strip() == "/**":
+            return terms
+        if len(raw) > 1024:
+            limits.add("export_budget")
+            return {}
+        if "*/" in raw or "@private" in raw or "@internal" in raw:
+            return {}
+        text = raw.lstrip(" *\t")
+        if text.startswith(("@example", "```", "~~~")):
+            terms.clear()
+            continue
+        tag = re.fullmatch(r"@(?:returns?|throws?|exception)\s+(.+)", text)
+        if tag or (not text.startswith("@") and _CONDITION.search(text)):
+            for sentence in _sentences(tag[1] if tag else text):
+                terms.setdefault(_export_key(sentence), index + 1)
+    limits.add("export_budget")
+    return {}
+
+
+def export_locations(exports, facts, read, files, public, limits):
+    """Bind new functions to a local manual with two established API headings."""
+    if not exports or "export_budget" in limits:
+        return {}
+    result = {}
+    remaining = 8
+    for path in sorted({p for (p, _), at in exports.items() if at}):
+        if path not in files:
+            if len(files) >= 4:
+                limits.add("export_budget")
+                break
+            files[path] = read(path).decode("utf-8-sig", "replace").splitlines()
+        lines = files[path]
+        if not lines:
+            limits.add("export_unverified")
+            continue
+        functions = {}
+        comment = False
+        for at, raw in enumerate(lines, 1):
+            if comment or raw.lstrip().startswith("/*"):
+                comment = "*/" not in raw
+                continue
+            if m := _EXPORT.match(raw[:512]):
+                functions[m[1]] = at if m[1] not in functions else None
+        peers = {n for n, at in functions.items() if at and (path, n) not in exports}
+        if len(peers) < 2:
+            continue
+        for page, entries in _headings(facts, peers, public, calls=True).items():
+            if page.rpartition("/")[0] != path.rpartition("/")[0]:
+                continue
+            calls = {}
+            for line, d in entries:
+                title = d["title"].strip("`")
+                if not d.get("section_role") and "(" in title and (m := _TITLE.fullmatch(title)):
+                    calls.setdefault(m[1], []).append((line, d))
+            anchors = [calls[n][0] for n in peers if len(calls.get(n, ())) == 1]
+            if len(anchors) < 2 or len({d["level"] for _, d in anchors}) > 1:
+                continue
+            for name, at in functions.items():
+                if not at or exports.get((path, name)) != at or len(calls.get(name, ())) > 1:
+                    continue
+                terms = _export_terms(lines, at, limits)
+                if not terms:
+                    continue
+                heading = calls.get(name)
+                line, section = heading[0] if heading else max(anchors, key=lambda a: a[0])
+                if not remaining:
+                    limits.add("export_budget")
+                    return result
+                remaining -= 1
+                result.setdefault(page, []).append((line, section["section"] if heading else None,
+                                                     path, at, name, terms))
+    return result
+
+
+def export_evidence(page, lines, rows, facts, limits):
+    wanted = {section for _, section, *_ in rows if section is not None}
+    found = {section: set() for section in wanted}
+    if wanted:
+        remaining = 256
+        for f in facts:
+            d = f["detail"]
+            if (f["file"] != page or f["kind"] != "doc.unit" or d["section"] not in wanted
+                    or d["type"] not in ("paragraph", "quote", "warning", "item")):
+                continue
+            remaining -= 1
+            if remaining < 0 or d["end"] - f["line"] > 16:
+                limits.add("export_budget")
+                return
+            raw = "\n".join(lines[f["line"] - 1:d["end"]])
+            if len(raw) > 4096:
+                limits.add("export_budget")
+                return
+            if raw.lstrip().startswith("> [!") and "\n" in raw:
+                raw = raw.partition("\n")[2]
+            found[d["section"]].update(_export_key(s) for s in _sentences(raw))
+    for line, section, path, at, name, terms in rows:
+        missing = tuple(sorted({i for s, i in terms.items() if s not in found.get(section, ())}))
+        if missing:
+            yield page, line, (path, at, name, section is None, missing), "export_contract"
 
 
 def bind(rows, facts, read, public, limits, requirements, reviews, files):

@@ -292,7 +292,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                 buckets["direct"].append({"file": name, "line": line, "action": "possible_use",
                                           "target": target, "match": origin, "example_context": context})
             continue
-        if origin in ("property_prose", "count_scope", "behavior", "return_contract", "property_note",
+        if origin in ("export_contract", "property_prose", "count_scope", "behavior", "return_contract", "property_note",
                       "previous_text", "previous_link",
                       "source_address", "public_option", "constructor_arity", "build_command",
                       "package_version", "package_context", "package_api"):
@@ -304,14 +304,17 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                 group = {"count_scope": "direct", "public_option": "direct", "constructor_arity": "direct", "behavior": "behavior",
                          "source_address": "direct", "package_api": "behavior", "package_context": "option",
                          "return_contract": "direct", "property_note": "direct",
-                         "property_prose": "direct"}.get(origin, "remaining_copy")
+                         "property_prose": "direct", "export_contract": "direct"}.get(origin, "remaining_copy")
                 if origin == "property_prose" and option[3]:
                     group = "revised_contract"
                 bucket = buckets[group]
                 if len(bucket) < offset + _PAGE:
                     row = {"file": name, "line": line, "action": "possible_use",
                            "target": option[0], "target_line": option[1], "match": origin}
-                    if origin == "property_prose":
+                    if origin == "export_contract":
+                        row.update(edited_name=option[2], status="candidate", nearby_api=option[3],
+                                   compare_lines=list(option[4]))
+                    elif origin == "property_prose":
                         row.update(edited_name=option[2], status="candidate")
                         if option[3]:
                             row["manual_revision_line"] = option[3]

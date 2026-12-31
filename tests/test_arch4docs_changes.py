@@ -736,6 +736,49 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_export_contract_keeps_uncovered_conditions_after_adding_a_heading(self):
+        peers = "export function load(): void;\nexport function save(): void;\n"
+        body = "## load()\n\n## save()\n"
+        self.write("index.d.ts", peers)
+        self.write("guide.md", body)
+        self.write("other/guide.md", body)
+        self.write("CHANGELOG.md", body)
+        self.write("intro.md", "## save()\n")
+        self.commit()
+        rule = "取消时仅保留已完成的条目。"
+        result = "返回一个新对象。该对象的原型为空。"
+        failure = "输入为空时抛出异常。"
+        added = ("/**\n * " + rule + "\n * @returns " + result + "\n * @throws " + failure + "\n * @example\n"
+                 " * Throws in this example only.\n */\nexport function collect(): object;\n")
+        self.write("index.d.ts", peers + added)
+        data, summary = reports.context(self.root, ())
+        self.assertIn("nearby API: compare collect", summary)
+
+        def hits(docs):
+            return [(r["file"], r["line"], r["nearby_api"], r["compare_lines"])
+                    for r in docs.get("maintenance", {}).get("items", []) if r.get("match") == "export_contract"]
+
+        self.assertEqual(hits(data["architecture"]["documents"]), [("guide.md", 3, True, [4, 5, 6])])
+        section = body + "\n## collect()\n\n" + rule + "\n\n" + failure + "\n\n"
+        self.write("guide.md", section + "返回一个新对象。\n\n```text\n" + result + "\n```")
+        self.assertEqual(hits(self.view()), [("guide.md", 5, False, [5])])
+        self.write("guide.md", section + result)
+        self.assertFalse(hits(self.view()))
+
+    def test_export_contract_skips_changed_signatures_overloads_and_hidden_declarations(self):
+        peers = "export function load(): void;\nexport function save(): void;\n"
+        method = "export function collect(): object;\n"
+        new = "/**\n * @returns A new container with stable order.\n */\n" + method
+        self.write("index.d.ts", peers + method)
+        self.write("guide.md", "## load()\n\n## save()\n")
+        self.commit()
+        for code in (new.replace("():", "(n: number):"), method + new, method + new.replace(
+                "collect", "hidden").replace("@returns", "@internal\n * @returns")):
+            self.write("index.d.ts", peers + code)
+            self.assertNotIn("export_contract", str(self.view()))
+        self.write("index.d.ts", peers + method + "".join(new.replace("collect", f"item{i}") for i in range(33)))
+        self.assertIn("export_budget", self.view()["discovery_limits"])
+
     def test_property_prose_tracks_partial_lists_and_ignores_examples(self):
         lead = "调用者可以在批量提交任务时指定失败后的处理策略。"
         source = "/**\n * " + lead + "\n */\nexport function submit(): void;\n"

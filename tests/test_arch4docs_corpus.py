@@ -896,6 +896,37 @@ class HistoricalChanges(Documents):
         self.assertEqual((row["file"], row["line"], row["detail"]["target"], row["detail"]["target_line"]),
                          ("reference.md", 5, "readme.md", 45))
 
+    def test_p_map_export_contract_keeps_result_and_stop_rules_visible(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "p-map"
+        if not repo.is_dir():
+            self.skipTest("requires p-map under ARCH4DOCS_HISTORY")
+        rev = "a05fd50f318e68712769a8042fa26fda1e300a92"
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        def hits():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return {r["target_line"]: r["compare_lines"] for r in docs.get("maintenance", {}).get("items", [])
+                    if r.get("match") in ("export_contract", "property_prose")}
+
+        for path in ("index.d.ts", "readme.md"):
+            self.write(path, read(rev + "^", path))
+        self.commit()
+        self.write("index.d.ts", read(rev, "index.d.ts"))
+        rows = hits()
+        self.assertEqual(set(rows), {7, 31, 236, 271, 312, 355, 359})
+        self.assertIn(255, rows[271])
+        self.assertIn(288, rows[312])
+        manual = read(rev, "readme.md")
+        partial = manual.splitlines(keepends=True)
+        for n in (91, 119):
+            partial[n - 1] = b"\n"
+        self.write("readme.md", b"".join(partial))
+        self.assertEqual(hits(), {271: [255], 312: [288]})
+        self.write("readme.md", manual)
+        self.assertFalse(hits())
+
     def test_p_map_property_prose_tracks_lists_functions_and_multiple_edits(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "p-map"
         if not repo.is_dir():

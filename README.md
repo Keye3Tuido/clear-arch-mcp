@@ -167,6 +167,8 @@ python -m unittest discover -s tests -t .
 
 ### Arch4Docs 的测试语料
 
+[新函数的返回值与例外条件](docs/arch4docs.md#新函数的返回值与例外条件) 用 p-map [a05fd50](https://github.com/sindresorhus/p-map/commit/a05fd50f318e68712769a8042fa26fda1e300a92) 和父版本（[MIT](https://github.com/sindresorhus/p-map/blob/a05fd50f318e68712769a8042fa26fda1e300a92/license)）验证新增函数、仅补部分说明和完整修订。测试只从本地 Git 读取声明和手册，不执行或分发上游文件。将 `ARCH4DOCS_HISTORY` 指向包含 `p-map` 的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_p_map_export_contract_keeps_result_and_stop_rules_visible`。
+
 [声明列表与导出函数复测](docs/arch4docs.md#声明列表与导出函数复测) 选用 p-map 的三个提交及其父版本，分别核对同一属性的多处变更 [cada71d](https://github.com/sindresorhus/p-map/commit/cada71d3fd121d84be7d1d387e476dd50d82ff39)、并发策略列表 [d9cd930](https://github.com/sindresorhus/p-map/commit/d9cd930fe93c2b2d39314fe7b73cf3a89460b51c) 和迭代器释放说明 [1051ec7](https://github.com/sindresorhus/p-map/commit/1051ec70aa1b0f5e7cafe15c85311729386370c6)。三版均采用 [MIT 许可](https://github.com/sindresorhus/p-map/blob/1051ec70aa1b0f5e7cafe15c85311729386370c6/license)。测试只从本地 Git 读取 `index.d.ts` 和 `readme.md`，不执行上游代码，也不随项目分发这两个文件。将 `ARCH4DOCS_HISTORY` 指向包含 `p-map` 仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_p_map_property_prose_tracks_lists_functions_and_multiple_edits`。
 
 [待发布区定位复测](docs/arch4docs.md#待发布区定位复测) 使用 Hatch [6744e60](https://github.com/pypa/hatch/commit/6744e6038c9f026cde718666f12501545c13556d) 和父版本的命令入口、子命令与两份发布历史（[MIT](https://github.com/pypa/hatch/blob/6744e6038c9f026cde718666f12501545c13556d/LICENSE.txt)）。从本地 Git 读取，不执行或分发上游程序。将 `ARCH4DOCS_HISTORY` 指向包含 `hatch` 仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_hatch_release_notes_follow_imported_test_command`。

@@ -219,6 +219,7 @@ class Changes:
         self.events = {}
         self.contracts = {}
         self.property_locations = {}
+        self.export_locations = {}
         self.constructors = {}
         self.public_options = {}
         self.manual_edits = set()

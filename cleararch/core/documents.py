@@ -168,6 +168,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     references, hunks = set(), {}
     notices, contracts, forwarded = [], [], {}
     property_rows = []
+    exports = {}
     page = None
     in_hunk = False
     if len(patch) > 2_000_000:
@@ -216,6 +217,8 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
             if row.startswith("+") and previous.startswith("-") and single:
                 replacements.add(page, first, previous[1:], row[1:], limits, hunks[page][-1][0])
         elif in_hunk and page in code and row.startswith(("+", "-")):
+            if row[1:8] == "export " and page.endswith(".d.ts"):
+                return_contracts.observe_export(exports, page, number, row, limits)
             if row.startswith("-") and removed_one and 1 < size <= 128 and len(row) <= 1025 and "@return" in row:
                 old_return = row[1:]
             if row.startswith("+"):
@@ -276,6 +279,8 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
         changes.public_options = public_options.bind(graph, lines, code, files, read_contract, limits)
     changes.property_locations = return_contracts.property_locations(
         property_rows, facts, read_contract, files, navigation.current_manual, limits)
+    changes.export_locations = return_contracts.export_locations(
+        exports, facts, read_contract, files, navigation.current_manual, limits)
     replacements.bind(facts, reviews, limits)
     reviews.extend(reference_review.review(root, base, facts, references, hunks, limits, replacements))
     if removed_read:

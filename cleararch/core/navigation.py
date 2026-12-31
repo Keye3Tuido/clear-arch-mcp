@@ -234,8 +234,15 @@ def _declarations(graph):
             yield fact["file"], fact["line"], fact["detail"].get("name")
 
 
-def code_paths(scope):
-    return {name for name in scope if _candidate(Path(name)) == "use"}
+def code_paths(scope, limits=None):
+    result = set()
+    for name in scope:
+        path = Path(name)
+        if _candidate(path) == "use":
+            result.add(name)
+        elif limits is not None and path.suffix.lower() in _SOURCE_SUFFIXES and _private(path):
+            limits.add("private_source")
+    return result
 
 
 _URL_ORIGIN = re.compile(r"\bhttps?://[a-zA-Z0-9.-]{3,128}(?=/)")
@@ -310,6 +317,9 @@ def option_evidence(root, facts, hints, returns, limits, paths):
                                     (_URL_ORIGIN, "origin")) if r in roles]
     for f in facts:
         name, line, d = f["file"], f["line"], f["detail"]
+        if f["kind"] == "doc.unit" and (subject := d.get("option_subject")):
+            if (subject in hints or subject in predicates) and not _private(Path(name)):
+                yield name, line, subject if subject in hints else "is_" + subject, "option_behavior"
         if f["kind"] == "doc.file":
             if patterns and not _private(Path(name)):
                 files_by_name[name] = d["hash"]

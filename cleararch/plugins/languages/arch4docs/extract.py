@@ -15,6 +15,9 @@ import claims
 import markup
 
 _INERT = {"metadata", "comment", "literal", "opaque"}
+_OPTION_SUBJECT = re.compile(
+    r"(?:(?:note|warning|注意|警告)[:：]\s*)?(?:this (?:option|setting|parameter)\b|[此该本](?:选项|设置|参数))", re.I)
+
 
 
 def _prose(body, kind, detail):
@@ -84,6 +87,7 @@ def _facts(path, digest, content):
             refs.setdefault(detail[0], detail[1])
     contexts, ordinal, parsed, shapes = _scopes(lines, parts, refs)
     heading_path = []
+    option = None
     scopes = []
     lead = None
     pending_limits = {} if claims.EXEMPT_CUE.search(content) else None
@@ -124,7 +128,12 @@ def _facts(path, digest, content):
             if condition := claims.premise(lines[start], start + 1, title):
                 conditions = (*conditions, condition)
             scopes.append((example, claims.heading_actor(title, lines[start], start + 1, parent), conditions))
+            label = title.strip("\x60")
+            option = label if not example and re.fullmatch(r"[a-zA-Z]\w{2,63}", label) else None
             unit.update(title=title[:256], level=level)
+        elif option and kind in {"paragraph", "warning"} and _OPTION_SUBJECT.match(body):
+            # Preserve only the nearest heading, never a resolved pronoun binding.
+            unit["option_subject"] = option
         unit["section"] = stack[-1][1] if stack else ""
         # A moved paragraph may still belong to the same section. The same words
         # under a different heading are not sufficient to reuse a semantic decision.

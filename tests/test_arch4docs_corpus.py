@@ -214,12 +214,27 @@ class HistoricalChanges(Documents):
         row = ("docs/user-guide/configuration.md", 336, "exclude")
         points = self.replay("mkdocs", "d107e6d32c1d9cdb59f4f58a1f6371d377d6d18f", [row])
         self.assertIn("not_in_nav", (self.root / row[0]).read_text(encoding="utf8").splitlines()[331])
-        self.assertTrue(row[:2] in points or (row[0], 332) in points)
+        self.assertIn(row[:2], points)
+        doc = self.root / row[0]
+        old = doc.read_bytes().splitlines(keepends=True)
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "mkdocs"
+        version = "d107e6d32c1d9cdb59f4f58a1f6371d377d6d18f"
+        revised = subprocess.check_output(["git", "-C", str(repo), "show", version + ":" + row[0]])
+        # Replace only the reviewed note. All other bytes must already match.
+        old[335:336] = revised.splitlines(keepends=True)[335:338]
+        doc.write_bytes(b"".join(old))
+        self.assertEqual(doc.read_bytes(), revised)
+        work = service.context(self.root)["architecture"]["documents"]["maintenance"]
+        self.assertFalse(any(r.get("match") == "option_behavior" and r["file"] == row[0]
+                             for r in work["items"]))
 
     def test_mkdocs_private_config_requires_explicit_symbol(self):
         row = ("docs/user-guide/configuration.md", 145, "google_analytics")
         hits = self.replay("mkdocs", "80feaf03a42dacdd0740259b647014d5f0f9d839", [row], query=row[2])
         self.assertIn(row[:2], hits)
+        docs = service.context(self.root)["architecture"]["documents"]
+        self.assertIn("private_source", docs["discovery_limits"])
+        self.assertNotIn("maintenance", docs)
 
     def test_httpx_return_contract(self):
         revision = "9415af643f23600403740baad0a466edc5cdbec1"

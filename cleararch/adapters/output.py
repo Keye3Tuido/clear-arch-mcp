@@ -94,7 +94,12 @@ def _architecture(data: dict) -> list[str]:
             lines.append(prefix + f"Arch4Docs: {n.get('file', 0)} documents, {n.get('definition', 0)} definitions, "
                          f"{n.get('link', 0)} references, {n.get('candidate', 0)} comparison candidates.")
             if limits := docs.get("discovery_limits"):
-                lines.append("Partial example search (" + ", ".join(limits) + "). Check relevant examples manually.")
+                if "private_source" in limits:
+                    lines.append("Option discovery skipped protected source paths (private_source). "
+                                 "Use known public option names to check the manual.")
+                examples = [v for v in limits if v.startswith("example_")]
+                if examples:
+                    lines.append("Partial example search (" + ", ".join(examples) + "). Check relevant examples manually.")
             if work := docs.get("maintenance"):
                 lines.append(f"Related document evidence ({work['total']}). Verify scope before editing. "
                              "Possible uses alone do not establish dependencies.")
@@ -111,7 +116,9 @@ def _architecture(data: dict) -> list[str]:
                     if target and row.get("target_line"):
                         target += f":{row['target_line']}"
                     marker = " [touches edit]" if row.get("touches_edit") else ""
-                    if row.get("edited_name"):
+                    if row.get("match") == "option_behavior":
+                        marker += f" [possible reference to section option: {row['edited_name']}]"
+                    elif row.get("edited_name"):
                         marker += f" [name match only: {row['edited_name']}]"
                     if "same_literal" in row:
                         marker += " [same literal]" if row["same_literal"] else " [different literals]"

@@ -632,6 +632,40 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_option_behavior_stays_with_exact_heading_and_visible_prose(self):
+        self.write("api.py", "pass\n")
+        original = ("# `in_scope`\n\nNOTE: This option does *not* hide pages.\n\n"
+                    "```\nThis option hides pages.\n```\n\n## Other\n\nThis option hides pages.\n")
+        self.write("guide.md", original)
+        self.write("zh.md", "# in_scope\n\n此选项不会隐藏页面。\n")
+        self.write("example.md", "# Examples\n\n## in_scope\n\nThis setting hides pages.\n")
+        self.write("secrets.md", original)
+        self.commit()
+        self.write("api.py", "ok = entry.is_in_scope()\n")
+        for report in (service.context(self.root), self.check(scope="changed")):
+            rows = report["architecture"]["documents"]["maintenance"]["items"]
+            found = [(r["file"], r["line"], r["edited_name"]) for r in rows if r.get("match") == "option_behavior"]
+            self.assertEqual(found, [("guide.md", 3, "is_in_scope"), ("zh.md", 3, "is_in_scope")])
+            self.assertTrue(all(r["action"] == "possible_use" and "target" not in r for r in rows))
+        self.assertEqual((self.root / "guide.md").read_bytes(), original.encode())
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_private_change_reports_only_coverage_without_a_document_hint(self):
+        self.write("config/options.py", "pass\n")
+        self.write("guide.md", "# hidden_arg\n\nThis setting controls visibility.\n")
+        self.commit()
+        self.write("config/options.py", "warn('`hidden_arg` deprecated')\nwarn('`private_only` deprecated')\n")
+        data, summary = reports.context(self.root, [])
+        for report in (data, self.check(scope="changed")):
+            docs = report["architecture"]["documents"]
+            self.assertEqual(docs["discovery_limits"], ["private_source"])
+            self.assertNotIn("maintenance", docs)
+        self.assertIn("private_source", summary)
+        self.assertNotIn("private_only", summary)
+        self.assertNotIn("name match only: hidden_arg", summary)
+        self.assertNotIn("discovery_limits", self.view("guide.md"))
+        self.assertNotIn("discovery_limits", self.view(query="hidden_arg"))
+
     def test_explicit_source_paths_prefer_the_changed_file_over_neighbors(self):
         for name in ("src/api.py", "src/base.py", "tools/api.py", "settings.py"):
             self.write(name, "pass\n")

@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 19, n/a 3, pass 18, review 7, warn 5.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 1 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 3 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | info | no module-level or static mutable state in inner layers |
@@ -93,10 +93,10 @@ Full project. 52 rules assessed: info 19, n/a 3, pass 18, review 7, warn 5.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2026-12-31, agent): 保留插件协议字段名称 Reason: README 和插件指南中的 checks 与 extract 是现有协议字段。新增的条件边界字段描述证据确定程度，与技术平台无关。
-- **CLS-01** [evidence matches] (2026-12-31, agent): 复核视图标出推测的前提边界 Reason: 导航仅透传 boundary 字段，用户可以核对原文坐标。推测的条件不产生数值约束或已确认的依赖。
-- **CMP-01** [evidence matches] (2026-12-31, agent): 保留分块与条件抽取的职责边界 Reason: 提示块识别归入已有 Markdown 分块逻辑，条件边界抽取保留在语言插件。本次未引入新的类型或跨组件依赖。
-- **DEP-07** [evidence matches] (2026-12-31, agent): 保留领域诊断类型 Reason: 现有内层接口使用 Violation，共享诊断语义。返回值线索只产生维护候选，不改变端口类型。
+- **CLS-03** [evidence matches] (2026-12-31, agent): 保留插件协议字段名称 Reason: 现有文档中的 checks 和 extract 对应插件协议。新增的 option_behavior 只描述复核线索。
+- **CLS-01** [evidence matches] (2026-12-31, agent): 按配置项标题定位指代说明 Reason: 识别只限当前章节和明确主语，不越过子标题或示例。覆盖提示不携带私密选项名，不将指代视为确认依赖。
+- **CMP-01** [evidence matches] (2026-12-31, agent): 沿用语言插件与复核视图分工 Reason: 提取器仅记录就近标题，导航核对改动，领域负责排序，未引入新的类型或依赖。
+- **DEP-07** [evidence matches] (2026-12-31, agent): 保留现有诊断协议 Reason: Violation 属于已有领域接口，本批只在维护视图传递证据类型与范围，不增加实体参数。
 - **CMP-06** [evidence matches] (2026-12-31, agent): 保留安装包与仓库各自的规则文本 Reason: 规则同时供离线安装和源码阅读使用，文档适配器使用指南统一在 arch4docs.md。
 - **TST-02** [historical] (2026-12-31, agent): 保留纯函数与项目测试两层验证。 Reason: 集合运算直接调用比较函数，ExemptionScope 使用隔离项目核对原文坐标及增量失效。
 - **BND-02** [historical] (2026-12-31, agent): 输出层只格式化结果。 Reason: 输出仅展示作用域状态、总数和行号，数值判断留在领域层。

@@ -243,7 +243,7 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         edited = (_edited_units(root, facts, dirty & graph.files, doc_base, hints, returns)
                   if ordinary and dirty and doc_base else set())
         limits = set()
-        paths_changed = navigation.code_paths(dirty) if ordinary else ()
+        paths_changed = navigation.code_paths(dirty, limits) if ordinary else ()
         evidence = navigation.option_evidence(root, facts, hints, returns, limits, paths_changed)
         mentions = navigation.edited_mentions(facts, edited) if edited else set()
         leads = navigation.proposition_leads(facts, scope, edited) if ordinary else ()

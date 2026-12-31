@@ -896,6 +896,38 @@ class HistoricalChanges(Documents):
         self.assertEqual((row["file"], row["line"], row["detail"]["target"], row["detail"]["target_line"]),
                          ("reference.md", 5, "readme.md", 45))
 
+    def test_book_install_pin_reaches_other_chapters(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "book"
+        if not repo.is_dir():
+            self.skipTest("requires book under ARCH4DOCS_HISTORY")
+        rev = "a46eff49855fab6b8af6284925dbf1710fa0d7cb"
+        source = "src/ch01-01-installation.md"
+        tutorial = "src/ch02-00-guessing-game-tutorial.md"
+        usage = "src/ch07-04-bringing-paths-into-scope-with-the-use-keyword.md"
+        output = "src/ch14-03-cargo-workspaces.md"
+
+        def copy(version, path):
+            self.write(path, subprocess.check_output(["git", "-C", repo, "show", version + ":" + path]))
+
+        def hits():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [(r["file"], r["line"], r["match"]) for r in docs["maintenance"]["items"]
+                    if r.get("match", "").startswith("package_") and r["target"] == source and r["target_line"] == 164]
+
+        for p in (source, tutorial, usage, output):
+            copy(rev + "^", p)
+        self.commit()
+        copy(rev, source)
+        api = [(tutorial, 532, "package_api"), (usage, 197, "package_api")]
+        build = (output, 242, "package_version")
+        self.assertCountEqual(hits(), [(tutorial, 389, "package_version"), (tutorial, 494, "package_version"),
+                                       build, *[(tutorial, n, "package_context") for n in (362, 470, 480)], *api])
+        copy(rev, tutorial)
+        self.assertCountEqual(hits(), [build, *api])
+        copy(rev, usage)
+        copy(rev, output)
+        self.assertCountEqual(hits(), api)
+
     def test_book_heading_term_reaches_index_and_both_chapters(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "book"
         if not repo.is_dir():

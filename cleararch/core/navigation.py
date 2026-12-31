@@ -402,9 +402,10 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
     runtime, removed = metadata
     copies = replacements and (replacements.units or replacements.commands or replacements.links
                                or replacements.addresses or replacements.heading_terms)
+    packages = replacements.package_pages(facts, current_manual) if replacements else {}
     commands = replacements.commands if copies else {}
     if not (hints or paths or runtime or removed or eligible or prose or module or search or restrictions
-            or removed_env or copies or contracts or requirements or api_rows or recipes):
+            or removed_env or copies or contracts or requirements or api_rows or recipes or packages):
         return
     heading_links = defaultdict(list)
     headings = replacements.heading_terms if copies else {}
@@ -473,7 +474,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                 yield name, line, subject if subject in hints else "is_" + subject, "option_behavior"
         if f["kind"] == "doc.file":
             if ((search or contracts or requirements or restrictions or patterns or module or eligible or name in prose
-                 or name in linked or commands or name in api_rows or recipes or targets)
+                 or name in linked or commands or name in api_rows or recipes or targets or name in packages)
                     and not _private(Path(name))):
                 files_by_name[name] = d["hash"]
         elif f["kind"] == "doc.unit" and d["type"] == "paragraph":
@@ -515,18 +516,19 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                 for match in _CALL.finditer(term):
                     if "call" in hints.get(match[1], ()) and not _private(Path(name)):
                         yield name, line, match[1], "call"
-    if not any((examples, paragraphs, units, linked, api_rows, recipe_blocks, heading_links)):
+    if not any((examples, paragraphs, units, linked, api_rows, recipe_blocks, heading_links, packages)):
         return
     budget, remaining = 1024 * 1024, 64
     # Existing example checks have first use of the shared read budget.
     def priority(path):
         existing = path in examples or path in paragraphs or path in units or path in linked or path in api_rows
-        return not existing, path not in examples, path not in paragraphs
+        supplemental = path not in recipe_blocks and path not in heading_links
+        return not existing, path not in examples, path not in paragraphs, supplemental
 
     for name in sorted(files_by_name, key=priority):
         digest = files_by_name[name]
         if not (name in recipe_blocks or name in examples or name in paragraphs or name in units
-                or name in linked or name in api_rows or name in heading_links):
+                or name in linked or name in api_rows or name in heading_links or name in packages):
             continue
         if budget <= 0 or not remaining:
             limits.add("example_budget")
@@ -538,6 +540,8 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             limits.add("example_unverified")
             continue
         lines = raw.decode("utf-8-sig").splitlines()
+        if name in packages:
+            yield from replacements.package_evidence(name, lines, packages[name], limits)
         for at, target in heading_links.get(name, ()):
             if not 0 < at <= len(lines) or len(lines[at - 1]) > 1024:
                 limits.add("document_edit_budget")

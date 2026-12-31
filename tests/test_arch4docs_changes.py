@@ -2072,6 +2072,74 @@ class OrdinaryMaintenance(Knowledge):
         historical = self.check(scope="changed", base="HEAD~1")["architecture"]["documents"]
         self.assertEqual(historical["maintenance"]["items"], [row])
 
+    def test_install_pin_distinguishes_output_context_and_api(self):
+        command = "```sh\n$ python -m pip install widget==2.4.1 tools==1.0.0\n```\n"
+        self.write("setup.md", command)
+        self.write("usage.md", "Use `widget` at `2.4.1`.\n\nCall `widget.load()`.\n\n"
+                   "```console\nwidget==2.4.1\nother==2.4.1\n```\n\n"
+                   "## History\n\nUse `widget` at `2.4.1`.\n")
+        self.write("other.md", "Use `widget` with `tools` at `2.4.1`.\n\n```sh\nother==2.4.1\nwidget==2.4.10\n"
+                   "widget==2.4.1-rc\nmywidget==2.4.1\n```\n")
+        for p in ("history.md", "tests/case.md", "secrets.md"):
+            self.write(p, "Use `widget` at `2.4.1`.\n")
+        self.commit()
+        self.write("setup.md", command.replace("2.4.1", "3.0.0"))
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            rows = [r for r in docs["maintenance"]["items"] if r.get("match", "").startswith("package_")]
+            self.assertEqual([(r["file"], r["line"], r["match"]) for r in rows], [
+                ("usage.md", 6, "package_version"), ("usage.md", 1, "package_context"),
+                ("usage.md", 3, "package_api")])
+            self.assertTrue(all((r["target"], r["target_line"]) == ("setup.md", 2) for r in rows))
+            self.assertEqual(rows[0]["unit_lines"], [5, 8])
+        self.assertNotIn("package_version", str(self.view("other.md")))
+
+    def test_inline_install_pin_needs_visible_command_and_matching_tool(self):
+        source = "Install `npm install widget@2.4.1`.\n"
+        self.write("install.md", source)
+        self.write("usage.md", "Run `npm install widget@2.4.1`.\n")
+        self.write("other.md", "`widget`\n\n```sh\ncargo add widget@2.4.1\n```\n")
+        self.commit()
+        self.write("install.md", source.replace("2.4.1", "3.0.0"))
+        rows = self.view()["maintenance"]["items"]
+        self.assertEqual([(r["file"], r["line"]) for r in rows if r.get("match") == "package_version"],
+                         [("usage.md", 1)])
+        self.write("install.md", "## History\n\n" + source)
+        self.commit()
+        self.write("install.md", "## History\n\n" + source.replace("2.4.1", "3.0.0"))
+        self.assertNotIn("package_version", str(self.view()))
+
+    def test_install_pin_shares_read_budget_and_pages_without_duplicates(self):
+        cmd = "```sh\npip install widget==2.4.1\n```\n"
+        self.write("install.md", cmd)
+        for i in range(75):
+            self.write(f"doc{i:02d}.md", "`widget`\n\n```console\nwidget==2.4.1\n```\n")
+        self.commit()
+        self.write("install.md", cmd.replace("2.4.1", "3.0.0"))
+        docs = self.view()
+        self.assertIn("example_budget", docs["discovery_limits"])
+        self.assertEqual(docs["maintenance"]["total"], 64)
+        rows = docs["maintenance"]["items"][:]
+        for at in range(12, 64, 12):
+            rows.extend(self.view(offset=at)["maintenance"]["items"])
+        self.assertEqual(len(rows), 64)
+        self.assertEqual(len({r["file"] for r in rows}), 64)
+
+    def test_install_pin_skips_unverified_or_ambiguous_commands(self):
+        cmd = "npm install widget@2.4.1 tools@1.0.0"
+        body = "```sh\n" + cmd + "\n```\n"
+        for p in ("one.md", "two.md"):
+            self.write(p, body)
+        self.write("usage.md", "Use `widget` at `2.4.1`.\n")
+        self.commit()
+        for replacement in ("tools@3.0.0", "widget@^3.0.0", "widget@3.0.0 tools@1.0.1"):
+            self.write("one.md", body.replace("widget@2.4.1", replacement))
+            self.assertNotIn("package_context", str(self.view()))
+        for p in ("one.md", "two.md"):
+            self.write(p, body.replace("2.4.1", "3.0.0"))
+        self.assertNotIn("package_context", str(self.view()))
+        self.write("two.md", body)
+        self.assertIn("package_context", str(self.view()))
+
     def test_preexisting_targets_follow_new_breakage_and_keep_page_offsets(self):
         old = "".join(f"[Read](generated/{i}.html)\n" for i in range(14))
         self.write("guide.md", old + "\n[More][next]\n\n[next]: topic.html\n\n"

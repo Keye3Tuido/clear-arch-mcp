@@ -189,18 +189,21 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                                           "target": target, "match": origin, "example_context": context})
             continue
         if origin in ("behavior", "return_contract", "property_note", "previous_text", "previous_link",
-                      "source_address", "build_command"):
+                      "source_address", "build_command", "package_version", "package_context", "package_api"):
             key = (name, line, "possible_use", *option, origin)
             if not is_archive(name) and key not in seen:
                 seen.add(key)
                 priority += 1
                 # A likely external move should not hide broken internal links or conflicts.
-                group = {"behavior": "behavior", "source_address": "direct",
+                group = {"behavior": "behavior", "source_address": "direct", "package_api": "behavior",
+                         "package_context": "option",
                          "return_contract": "direct", "property_note": "direct"}.get(origin, "remaining_copy")
                 bucket = buckets[group]
                 if len(bucket) < offset + _PAGE:
                     row = {"file": name, "line": line, "action": "possible_use",
                            "target": option[0], "target_line": option[1], "match": origin}
+                    if origin in ("package_version", "package_context", "package_api"):
+                        row.update(edited_name=option[2], unit_lines=list(option[3:5]))
                     if origin == "build_command":
                         row.update(command_block=list(option[2:4]), exact_command=option[4])
                     bucket.append(row)

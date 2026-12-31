@@ -216,6 +216,11 @@ def _architecture(data: dict) -> list[str]:
                         marker += " [former source URL or repository, check label, version and fragment]"
                     elif row.get("match") == "previous_link":
                         marker += " [same former URL, check whether this page also needs the change]"
+                    elif row.get("match") in ("package_version", "package_context", "package_api"):
+                        start, end = row["unit_lines"]
+                        basis = {"package_version": "former package version", "package_context": "nearby version",
+                                 "package_api": "qualified API use"}[row["match"]]
+                        marker += f" [{basis}, check {row['edited_name']} at lines {start}-{end}]"
                     elif row.get("match") == "build_command":
                         start, end = row["command_block"]
                         basis = "former command" if row["exact_command"] else "related command"

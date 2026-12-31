@@ -260,7 +260,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     if lines:
         reviews.extend(return_contracts.callback_types(graph, facts, code, lines, navigation.current_manual,
                                                        read_contract, files, limits))
-    replacements.bind(facts, reviews)
+    replacements.bind(facts, reviews, limits)
     reviews.extend(reference_review.review(root, base, facts, references, hunks, limits, replacements))
     if removed_read:
         for path, oid in env_sources.items():

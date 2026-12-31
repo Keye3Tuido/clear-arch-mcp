@@ -2,6 +2,8 @@
 import hashlib
 import re
 
+from . import package_edits
+
 
 _CODE = re.compile(r"(?<![\x60\\])\x60([^\x60\n]{1,160})\x60(?!\x60)")
 _JOIN = re.compile(r"\s*(?:,?\s+(?:and|or)|[,、，和及与或])\s*", re.I)
@@ -70,6 +72,7 @@ def _key(unit):
 class Replacements:
     def __init__(self):
         self.pairs = {}
+        self.pins = {}
         self.units = {}
         self.commands = {}
         self.heading_terms = {}
@@ -109,7 +112,7 @@ class Replacements:
             return
         self.pairs[page, line] = old, new, base_line
 
-    def bind(self, facts, reviews):
+    def bind(self, facts, reviews, limits):
         if not self.pairs and not self.addresses:
             return
         # Use the current parser's classification. A diff alone cannot distinguish
@@ -164,7 +167,14 @@ class Replacements:
                 if (match[1] in current and prior and 10 <= len(prior) <= 160 and "\x60" not in prior
                         and re.match(r"[\w.-]+ [\w-]", prior) and prior.split()[0] == match[1].split(" ")[0]):
                     self.commands[prior] = pos
+        self.pins = package_edits.collect(self.pairs, facts, limits, self.excluded)
         self.pairs.clear()
+
+    def package_pages(self, facts, public):
+        return package_edits.locations(self.pins, facts, public, self.skipped)
+
+    def package_evidence(self, name, lines, page, limits):
+        return package_edits.evidence(name, lines, page, self.pins, limits)
 
     def heading_labels(self, line, target):
         # A rendered page can have a different extension. This is a reading

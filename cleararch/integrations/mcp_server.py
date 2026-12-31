@@ -299,6 +299,10 @@ def build() -> MCPServer:
     def arch_context(project_root: ProjectRoot,
                      paths: Annotated[list[str], Field(description="Files or directories, relative to project_root.")] = [],
                      query: str = "",
+                     doc_plan: Annotated[bool, Field(description=(
+                         "Request a prioritized knowledge maintenance plan instead of query or doc_terms. "
+                         "Optional paths restrict the work, doc_offset pages through it. Read sources before acting."
+                     ))] = False,
                      doc_terms: Annotated[list[list[str]] | None, Field(description=(
                          "Instead of query, match all phrase groups within one document unit. Each group lists "
                          "literal alternatives, e.g. [['free user','free account'],['export','download']]. "
@@ -309,7 +313,7 @@ def build() -> MCPServer:
                          "For more document results repeat the same query with architecture.documents.next_offset."
                      ))] = 0) -> Annotated[CallToolResult, ContextResult]:
         return _report(reports.context, project_root, paths, query=query, doc_offset=doc_offset,
-                       doc_terms=doc_terms, notes=_update_note())
+                       doc_terms=doc_terms, doc_plan=doc_plan, notes=_update_note())
 
     @srv.tool(annotations=MAINTAIN, description=(
         "Before adding imports or includes, check whether `source` may depend on each target. "
@@ -442,6 +446,10 @@ def build() -> MCPServer:
     @srv.prompt(description="Maintain a knowledge document with the current Agent. Optional editorial constraints.")
     def doclang(instructions: str = "") -> str:
         return (
+            "For library maintenance start with arch_context(doc_plan=true). Inspect coverage and plan.items. "
+            "Recheck stale evidence and resolve contradictions before consolidating copies. Review access from "
+            "the reader's entry page, separate unrelated topics and keep ordered procedures together. "
+            "After each edit refresh the plan from the first page. Counts do not determine authority. "
             "Use arch_context and read the relevant source spans. Classify each section by reading order, "
             "audience and scope. Preserve facts, attribution, uncertainty, exceptions, negation, quantities, "
             "units, conditions, instructions, links, attachments and unknown syntax. Keep sequences intact. "

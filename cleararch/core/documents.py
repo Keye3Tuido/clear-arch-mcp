@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from cleararch.domain import documents, knowledge
+from cleararch.domain import doc_plan, documents, knowledge
 from cleararch.domain.model import Violation
 
 from . import doc_relations, navigation, ports
@@ -162,6 +162,8 @@ def describe(root, graph, selected, lookup=None):
     if paths:
         prefixes = tuple(p.rstrip("/") + "/" for p in paths)
         focus.update(p for p in graph.files if p.startswith(prefixes) or "." in paths)
+    if lookup and len(lookup) > 4 and lookup[4]:
+        return {"documents": doc_plan.describe(facts, focus, offset)}
     matches = (navigation.document_matches(root, facts, focus, query, offset=offset, groups=groups, graph=graph)
                if query or groups else {})
     points = {(r["file"], r["line"]) for r in matches["occurrences"]} if groups else None

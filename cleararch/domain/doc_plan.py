@@ -1,0 +1,114 @@
+"""Prioritize a reading and maintenance pass over the existing document graph."""
+from collections import Counter, defaultdict
+import posixpath
+
+
+_PAGE = 12
+_ORDER = (
+    "repair_reference", "recheck_relation", "resolve_conflict", "compare",
+    "disambiguate", "review_topics", "review_copy", "review_access", "outline",
+)
+_BROKEN = {"missing-file", "missing-anchor", "missing-definition", "unverified-anchor",
+           "ambiguous-anchor", "ambiguous"}
+
+
+def _reachability(pages, links):
+    entries = [p for p in pages if posixpath.splitext(posixpath.basename(p))[0].lower() in {"index", "readme"}]
+    if not entries:
+        return [], set()
+    depth = min(p.count("/") for p in entries)
+    roots = sorted(p for p in entries if p.count("/") == depth)
+    reached, pending = set(roots), list(roots)
+    while pending:
+        for target in links.get(pending.pop(), ()):
+            if target in pages and target not in reached:
+                reached.add(target)
+                pending.append(target)
+    return roots, reached
+
+
+def describe(facts, focus, offset):
+    """Do not infer authority from link direction, location or the number of readers."""
+    pages, protected, outlined = set(), set(), set()
+    links, incoming = defaultdict(set), Counter()
+    headings = defaultdict(list)
+    totals, grouped = Counter(), defaultdict(list)
+    for f in facts:
+        kind, name, line, data = f["kind"][4:], f["file"], f["line"], f["detail"]
+        totals[kind] += 1
+        target = data.get("target")
+        if kind == "file":
+            pages.add(name)
+        if kind == "unit":
+            if data["type"] in {"step", "warning", "opaque", "mixed"}:
+                protected.add(name)
+            if data["type"] == "heading":
+                headings[name].append((data["level"], line))
+        if kind == "link" and data["status"] == "resolved":
+            if target == name and data["raw"].startswith("#"):
+                outlined.add(name)
+            if target and target != name and data["role"] in {"navigation", "uses", "embed"}:
+                links[name].add(target)
+        if focus and name not in focus and target not in focus:
+            continue
+        action = None
+        if kind == "link" and data["status"] in _BROKEN:
+            action = "repair_reference"
+        elif kind == "relation":
+            if data["status"] == "stale":
+                action = "recheck_relation"
+            elif data["role"] == "conflict":
+                action = "resolve_conflict"
+        elif kind == "candidate":
+            action = "review_copy" if data["role"] == "duplicate" else "compare"
+        elif kind == "mention" and data.get("status") == "ambiguous" and data.get("origin") != "code":
+            action = "disambiguate"
+        if action:
+            grouped[action].append((name, line, data))
+
+    for children in links.values():
+        incoming.update(children)
+    roots, reached = _reachability(pages, links)
+    selected = pages & focus if focus else pages
+    for name in selected:
+        titles = [n for level, n in headings.get(name, ()) if level == 1]
+        sections = [n for level, n in headings.get(name, ()) if level == 2]
+        if len(titles) > 1:
+            grouped["review_topics"].append((name, titles[1], {"titles": len(titles)}))
+        elif (len(titles) == 1 and 3 <= len(sections) <= 32 and titles[0] < sections[0]
+              and name not in protected and name not in outlined and not name.lower().endswith(".txt")):
+            grouped["outline"].append((name, titles[0], {"sections": len(sections)}))
+        if (roots and name not in reached) or (not roots and len(pages) >= 3 and not incoming[name]):
+            grouped["review_access"].append((name, 1, {}))
+
+    counts = {k: len(grouped[k]) for k in _ORDER if grouped[k]}
+    result = {"counts": counts, "total": sum(counts.values()), "items": [], "selected_files": len(selected),
+              "entry_count": len(roots), "entries": roots[:_PAGE], "protected_files": len(selected & protected),
+              "reachable": len(selected & reached) if roots else None,
+              "consider_entry": not roots and len(pages) >= 3}
+    skip = offset
+    for action in counts:
+        if skip >= counts[action]:
+            skip -= counts[action]
+            continue
+        ordered = sorted(grouped[action], key=lambda x: (x[0], x[1], x[2].get("target", ""),
+                                                         x[2].get("target_line", 0), x[2].get("subject", "")))
+        for name, line, data in ordered[skip:skip + _PAGE - len(result["items"])]:
+            item = {"action": action, "file": name, "line": line, "inbound_pages": incoming[name]}
+            for key in ("target", "target_line", "role", "subject", "status", "titles", "sections", "name", "count",
+                        "document_value", "target_value", "code_value", "source_candidate", "target_candidate"):
+                if key in data:
+                    item[key] = data[key]
+            target = data.get("target")
+            if target in pages:
+                item["target_inbound_pages"] = incoming[target]
+            if name in protected or target in protected:
+                item["preserve_order"] = True
+            result["items"].append(item)
+        skip = 0
+        if len(result["items"]) == _PAGE:
+            break
+    response = {"totals": dict(totals), "plan": result, "offset": offset}
+    if result["total"] > offset + _PAGE:
+        response["next_offset"] = offset + _PAGE
+    return response

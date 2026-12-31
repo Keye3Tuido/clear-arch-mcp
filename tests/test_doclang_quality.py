@@ -72,6 +72,74 @@ def emit(case, **data):
 
 
 class LibraryQuality(Documents):
+    def test_plan_prioritizes_evidence_and_converges_after_verified_edits(self):
+        self.write("README.md", "# Help\n\n[Join](join.md)\n\n![Logo](old.png)\n")
+        self.write("logo.png", b"image")
+        self.write("join.md", "# Join\n\nMembers pay annually.\n")
+        self.write("fees.md", "# Fees\n\nMembers pay annually.\n")
+
+        def plan():
+            data = service.context(self.root, doc_plan=True)["architecture"]["documents"]
+            self.assertNotIn("units", data)
+            return data["plan"]
+
+        original = snapshot(self.root)
+        todo = plan()
+        reachable_before = todo["reachable"]
+        self.assertEqual(snapshot(self.root), original)
+        self.assertEqual([i["action"] for i in todo["items"]], ["repair_reference", "review_copy", "review_access"])
+        self.assertEqual((todo["reachable"], todo["selected_files"]), (2, 3))
+        for name, options in [
+            ("README.md", dict(actions=["repair"], moves={"old.png": "logo.png"})),
+            ("join.md", dict(actions=["centralize"], start_line=3, canonical="fees.md")),
+        ]:
+            preview = doc_maintenance.organize(self.root, name, **options)
+            doc_maintenance.organize(self.root, name, apply_token=preview["apply_token"], **options)
+            self.assertLess(plan()["total"], todo["total"])
+            todo = plan()
+        self.assertEqual((todo["reachable"], todo["total"]), (3, 0))
+        self.assertEqual((self.root / "logo.png").read_bytes(), b"image")
+        self.assertEqual((self.root / "fees.md").read_bytes(), original["fees.md"])
+        emit("plan", reachable_before=reachable_before, reachable_after=todo["reachable"], remaining=todo["total"])
+
+    def test_access_uses_navigation_from_the_entry_even_with_scoped_queries(self):
+        self.write("index.md", "# About\n\n[Topics](list.md)\n")
+        self.write("list.md", "# List\n\n[Read](notes/found.md)\n")
+        self.write("notes/found.md", "# Found\n\n## A\n\n## B\n\n## C\n")
+        self.write("notes/lost.md", "# Lost\n\n[Cycle](cycle.md)\n")
+        self.write("notes/cycle.md", "# Cycle\n\n[Lost](lost.md)\n")
+        self.write("notes/order.md", "# Order\n\n## A\n\n1. Check\n2. Restore\n\n## B\n\n## C\n")
+        view = service.context(self.root, ["notes"], doc_plan=True)["architecture"]["documents"]["plan"]
+        self.assertEqual((view["selected_files"], view["reachable"]), (4, 1))
+        self.assertEqual(view["counts"], {"review_access": 3, "outline": 1})
+        rows = {r["file"]: r for r in view["items"]}
+        self.assertEqual(rows["notes/found.md"]["action"], "outline")
+        self.assertTrue(rows["notes/order.md"]["preserve_order"])
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_plan_limits_pages_and_keeps_conflicts_ahead_of_layout(self):
+        for i in range(25):
+            self.write(f"pages/{i:02}.md", f"# Entry {i}\n\n[missing](gone{i}.pdf)\n")
+        self.write("a.md", "quota: 1\n")
+        self.write("b.md", "quota: 2\n")
+        offset, rows = 0, []
+        while True:
+            docs = service.context(self.root, doc_plan=True, doc_offset=offset)["architecture"]["documents"]
+            page = docs["plan"]
+            self.assertTrue(page["consider_entry"])
+            self.assertLessEqual(len(page["items"]), 12)
+            rows.extend(page["items"])
+            if "next_offset" not in docs:
+                break
+            self.assertEqual(docs["next_offset"], offset + 12)
+            offset = docs["next_offset"]
+        self.assertEqual([i["action"] for i in rows[:26]], ["repair_reference"] * 25 + ["compare"])
+        self.assertEqual(len({i["file"] for i in rows[:25]}), 25)
+        self.assertEqual(len(rows), page["total"])
+        for options in ({"query": "quota"}, {"doc_terms": [["quota"]]}):
+            with self.assertRaisesRegex(service.ServiceError, "doc_plan"):
+                service.context(self.root, doc_plan=True, **options)
+
     def test_central_edition(self):
         book = {"policy.md": "# 计费规则\n\n团队账户按月计费。\n",
                 "guide.md": "# 账户设置\n\n团队账户按月计费。\n\n检查账单时请核对币种。\n"}
@@ -163,6 +231,7 @@ class LibraryQuality(Documents):
             "reason": "The manual is assigned to this plan in the fixture, even if the values differ.",
             "doc_relations": [{"kind": "uses", "subject": "report exports",
                                "source": point("manual.md"), "target": point("plan.md")}]}])
+        self.assertIn("compare", docs(doc_plan=True)["plan"]["counts"])
         self.assertEqual(docs("plan.md", query=":1")["unit_impact"]["dependencies"], 1)
         self.write("desktop.md", "免费用户每天都可以下载桌面客户端。\n")
         unaffected = docs("plan.md", query=":1")
@@ -172,6 +241,7 @@ class LibraryQuality(Documents):
         changed = docs("plan.md", query=":1")
         self.assertEqual([(r["file"], r["status"]) for r in changed["relations"]], [("manual.md", "stale")])
         self.assertEqual(changed["unit_impact"]["review"]["additional"], 1)
+        self.assertEqual(docs(doc_plan=True)["plan"]["items"][0]["action"], "recheck_relation")
         emit("policy", before=before, after=after, automatic_candidates=len(candidates), expected=sorted(REVIEW),
              literal=literal, grouped=grouped, parallels=sorted(parallels),
              review_after_change=changed["unit_impact"]["review"]["additional"])

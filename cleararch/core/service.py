@@ -33,7 +33,9 @@ from .project import (
 # ---------------------------------------------------------------- arch_context
 
 def context(project_root: str | Path, paths: Iterable[str] = (), *, query: str = "", doc_offset: int = 0,
-            doc_terms: list[list[str]] | None = None) -> dict:
+            doc_terms: list[list[str]] | None = None, doc_plan: bool = False) -> dict:
+    if doc_plan and (query.strip() or doc_terms is not None):
+        raise ServiceError("use doc_plan with optional paths and doc_offset, separately from query or doc_terms")
     if type(doc_offset) is not int or doc_offset < 0:
         raise ServiceError("doc_offset must be a non-negative integer")
     if doc_terms is not None and query.strip():
@@ -51,7 +53,7 @@ def context(project_root: str | Path, paths: Iterable[str] = (), *, query: str =
     paths = [relative(root, p) for p in inputs(project_root, root, paths)]
     try:
         architecture = _project_standard.preview(root, cfg, set(paths) | set(_dirty(root)),
-                                                 lookup=(paths, query, doc_offset, groups))
+                                                 lookup=(paths, query, doc_offset, groups, doc_plan))
     except (ports.PluginError, ServiceError, OSError, ValueError) as exc:
         notes.append(f"Dependency analysis unavailable: {exc}")
         architecture = None

@@ -851,6 +851,8 @@ class Semantics(Documents):
                 self.write("fees.md", "# Billing\n\nMembers pay annually.\n")
                 self.write("join.md", "# Join\n\nMembers pay annually.\n")
                 options = dict(path="join.md", actions=["centralize"], start_line=3, canonical="fees.md")
+                planned = (await call("arch_context", doc_plan=True))["architecture"]["documents"]["plan"]
+                self.assertIn("review_copy", planned["counts"])
                 preview = await call("arch_organize", **options)
                 self.assertEqual(preview["changes"][0]["content_line"], 3)
                 await call("arch_organize", **options, apply_token=preview["apply_token"])

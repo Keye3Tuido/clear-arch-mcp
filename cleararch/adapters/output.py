@@ -67,6 +67,15 @@ def _architecture(data: dict) -> list[str]:
             n = docs["totals"]
             lines.append(prefix + f"DocLang: {n.get('file', 0)} documents, {n.get('definition', 0)} definitions, "
                          f"{n.get('link', 0)} references, {n.get('candidate', 0)} comparison candidates.")
+            if plan := docs.get("plan"):
+                lines.append(f"Review {plan['total']} items across {plan['selected_files']} selected documents. "
+                             "Read both sides before choosing an authority.")
+                if plan["consider_entry"]:
+                    lines.append("No README or index found. Identify the reader's entry page before adding links.")
+                for item_row in plan["items"]:
+                    pair = " -> " + item_row["target"] if item_row.get("target") else ""
+                    detail = item_row.get("name") or item_row.get("subject") or item_row.get("status", "")
+                    lines.append(f"{item_row['action']} {item_row['file']}:{item_row['line']}{pair} {detail}".rstrip())
             for row in docs.get("units", [])[:8]:
                 lines.append(f"{row['file']}:{row['line']}-{row['end']} {row['type']} "
                              f"{row['hash']} {row.get('title', '')}".rstrip())

@@ -152,3 +152,17 @@ python -m unittest discover -s tests -t .
 规则思想参考 Robert C. Martin 的 *Clean Architecture*（2017）。本项目的文字、规则、代码和示例均为独立编写，不包含书中原文、译文、图表或示例，与原书作者和出版社无关联。详见 [docs/sources.md](docs/sources.md)。
 
 本项目以 [MIT 许可](LICENSE) 发布。
+
+### Arch4Docs 的设计参考
+
+下表链接到查阅过的上游实现及其许可证。Arch4Docs 独立实现了这些思路，运行时不依赖这五个项目。
+
+| 项目与版本 | 借鉴范围 | 上游许可 |
+| --- | --- | --- |
+| [Sphinx 9.2.0](https://github.com/sphinx-doc/sphinx/blob/v9.2.0/sphinx/environment/collectors/asset.py) | 跟踪图片和下载资源。附件替换后，定位需要复核的图注和下载说明。 | [BSD-2-Clause](https://github.com/sphinx-doc/sphinx/blob/v9.2.0/LICENSE.rst) |
+| [MkDocs bb7e8b6](https://github.com/mkdocs/mkdocs/blob/bb7e8b62185b11d9f59bb7f50b13c15134f62f8a/mkdocs/structure/pages.py) | 校验页内链接时识别 HTML 元素的 `id` 和旧式 `a` 元素的 `name`。 | [BSD-2-Clause](https://github.com/mkdocs/mkdocs/blob/bb7e8b62185b11d9f59bb7f50b13c15134f62f8a/LICENSE) |
+| [DocLang 446b21e](https://github.com/doclang-project/doclang/blob/446b21eafead62948a2dc01a8e3eb77b4b4d8a03/doclang/validation.py) | 分层校验。写入缓存或生成整理预览前，先核对文件身份、内容摘要和段落范围。 | [Apache-2.0](https://github.com/doclang-project/doclang/blob/446b21eafead62948a2dc01a8e3eb77b4b4d8a03/LICENSE) |
+| [Evidoc 6cf98b9](https://github.com/handong66/Evidoc/blob/6cf98b9899f02f0a83631d0cd4cfade2b2eade33/packages/core/src/detectors.ts) | 用仓库事实核对文档中的路径。源码改动后，按完整路径定位引用它的说明。 | [MIT](https://github.com/handong66/Evidoc/blob/6cf98b9899f02f0a83631d0cd4cfade2b2eade33/LICENSE) |
+| [Driftlock 7b26589](https://github.com/KairosSignal/driftlock-agent-docs/blob/7b26589164e0cdc487f9208e5cf47da9da6a63c3/driftlock_next/impact.py) | 区分影响证据与检查覆盖范围。示例扫描达到上限时，明确提示还有内容未经核验。 | [MIT](https://github.com/KairosSignal/driftlock-agent-docs/blob/7b26589164e0cdc487f9208e5cf47da9da6a63c3/LICENSE) |
+
+[历史回放和语料测试](tests/test_arch4docs_corpus.py) 从本地 Git 仓库读取 HTTPX、MkDocs 和《ECMAScript 6 入门》的指定版本。测试所用的完整文档和附件不随 ClearArch 分发。

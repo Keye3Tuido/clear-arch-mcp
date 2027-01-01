@@ -1562,6 +1562,54 @@ class OrdinaryMaintenance(Knowledge):
         self.write("guide.md", "# Option\n\n" + bad)
         self.assertIn("review_option_range", str(self.view()))
 
+    def test_condition_pair_requires_public_unambiguous_code_and_contrasting_tests(self):
+        src, suite = "packages/a/src/store.ts", "packages/a/test/store.ts"
+        page = "packages/a/docs/options.md"
+        title = "# Options\n\n## `storeMode`\n"
+        positive = "it('storeMode allows sample_private_input', () => {});\n"
+        negative = "test('storeMode rejects unknown files', () => {});\n"
+        self.write(page, title)
+        self.write(src, "export const store = true;\n")
+        self.write(suite, "// Tests\n")
+        self.write("packages/b/test/store.ts", "// Tests\n")
+        self.write("secrets.md", title)
+        self.commit()
+
+        def matches():
+            return [r for r in self.view().get("maintenance", {}).get("items", ())
+                    if r["action"] == "review_test_conditions"]
+
+        self.write(suite, positive + negative)
+        self.write(src, "// options.storeMode\nconst note = 'options.storeMode';\n")
+        self.assertFalse(matches())
+        self.write(src, "export const store = options.storeMode;\n")
+        [row] = matches()
+        self.assertEqual((row["file"], row["line"], row["target"], row["positive_line"], row["negative_line"]),
+                         (page, 3, src, 1, 2))
+        data, text = reports.context(self.root, ())
+        self.assertIn("Test titles only", text)
+        self.assertNotIn("sample_private_input", str(data) + text)
+        self.write("packages/b/test/store.ts", positive + negative)
+        self.write(suite, positive)
+        self.assertFalse(matches())
+        for bad in ("does not reject", "allows or rejects", "unclear"):
+            self.write(suite, positive + negative.replace("rejects", bad))
+            self.assertFalse(matches())
+        self.write(suite, positive + negative)
+        self.write("packages/a/docs/other.md", title)
+        self.assertFalse(matches())
+        self.write("packages/a/docs/other.md", "# Other\n")
+        for i in range(3):
+            self.write(f"packages/a/test/extra{i}.ts", "// Prior\n")
+        self.commit()
+        self.write(src, "export const store = !options.storeMode;\n")
+        self.write(suite, positive.replace("allows", "accepts") + negative.replace("rejects", "forbids"))
+        self.write("packages/b/test/store.ts", "// Changed\n")
+        for i in range(3):
+            self.write(f"packages/a/test/extra{i}.ts", "// Changed\n")
+        self.assertIn("condition_budget", self.view()["discovery_limits"])
+        self.assertFalse(matches())
+
     def test_deprecated_member_tracks_resolved_incoming_links_across_partial_edits(self):
         path = "packages/red/src/client.ts"
         original = "class Client {\n  /**\n   * Legacy format.\n   */\n  get oldMode() { return true; }\n}\n"

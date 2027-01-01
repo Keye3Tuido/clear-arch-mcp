@@ -157,6 +157,8 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
                  if f["kind"] in ("doc.candidate", "doc.relation", "doc.mention")
                  and f["detail"].get("target") in scope)
     code = navigation.code_paths(scope)
+    tests = navigation.script_tests(scope) if code else ()
+    uses = {}
     # Optional discovery must not displace existing document endpoints in large edits.
     if len(pages | code) <= 32 and sum(map(len, pages | code)) <= 4096:
         pages.update(code)
@@ -254,6 +256,8 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
                 if page.endswith(".py"):
                     call_examples.observe(forwarded, page, number, row[1:], limits)
                 changes.add(page, number, row[1:])
+                if tests:
+                    behavior.option_uses(uses, page, number, row[1:], limits)
                 number += 1
             navigation.option_names(row[1:], hints, removed=row.startswith("-"))
             if page.endswith(".py"):
@@ -271,6 +275,10 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
                 navigation.return_change(previous[1:], row[1:], returns)
         previous = row
     changes.flush()
+    if uses:
+        additions_in_tests = project_metadata.test_additions(root, base, tests, limits, "condition")
+        reviews.extend(behavior.condition_reviews(uses, facts, additions_in_tests,
+                                                  navigation.current_manual, limits))
     reviews.extend(behavior.revision_reviews(changes.revision_guards, facts, navigation.current_manual, limits))
     if changes.boundaries and any(f["kind"] == "doc.file" and navigation.current_manual(f["file"]) for f in facts):
         reviews.extend(changes.boundaries)

@@ -336,6 +336,79 @@ def revision_reviews(guards, facts, current, limits):
             yield dict(file=f["file"], line=at, action="review_git_revision", target=path, target_line=n)
 
 
+_SCRIPT_TEST = re.compile(r"""^\s*(?:test|it)\(\s*(['"`])(.{1,320}?)\1\s*,""")
+_OPTION = re.compile(r"\b[a-z][a-z0-9]{1,36}[A-Z][a-zA-Z0-9]{1,42}\b")
+_SUCCESS = re.compile(r"\b(?:allows?|accepts?|validates?|resolves?|works?|succeeds?)\b|允许|成功", re.I)
+_FAILURE = re.compile(r"\b(?:rejects?|throws?|fails?|denies|cannot|forbids?)\b|拒绝|失败|抛出", re.I)
+
+
+def option_uses(sources, path, number, line, limits):
+    if len(line) > 512 or not path.endswith((".ts", ".js", ".tsx", ".jsx", ".mjs", ".cjs")):
+        return
+    code = re.split(r"""['"`]|//|/\*""", line, maxsplit=1)[0]
+    if code.lstrip().startswith("*"):
+        return
+    for token in _OPTION.finditer(code):
+        if not token.start() or code[token.start() - 1] != ".":
+            continue
+        key = token[0]
+        if key in sources:
+            if sources[key] and sources[key][0] != path:
+                sources[key] = None
+        elif len(sources) < 128:
+            sources[key] = path, number
+        else:
+            limits.add("condition_budget")
+
+
+def condition_reviews(sources, facts, additions, public, limits):
+    """Pair contrasting test names with an exact manual heading. Test outcomes remain unverified."""
+    if not sources:
+        return
+    headings = {}
+    for f in facts:
+        d = f["detail"]
+        if f["kind"] != "doc.unit" or d["type"] != "heading" or d.get("section_role"):
+            continue
+        name = d["title"].strip("`")
+        if sources.get(name) and public(f["file"]):
+            headings[name] = None if name in headings else (f["file"], f["line"])
+    if not any(headings.values()):
+        return
+    pairs = {}
+    for path, line, text in additions:
+        if len(text) > 512 or not (match := _SCRIPT_TEST.match(text)):
+            continue
+        title = re.sub(r"\$\{[^{}]*\}", "", match[2])
+        if re.search(r"\b(?:not|never|doesn't|shouldn't)\b|不允许|不会", title, re.I):
+            continue
+        success, failure = bool(_SUCCESS.search(title)), bool(_FAILURE.search(title))
+        if success == failure:
+            continue
+        for name in sorted(set(_OPTION.findall(title))):
+            if not headings.get(name):
+                continue
+            src, _ = sources[name]
+            roots = {"/".join(p.split("/")[:2]) for p in (src, path, headings[name][0])
+                     if p.startswith(("packages/", "apps/", "libs/"))}
+            if len(roots) > 1:
+                continue
+            pairs.setdefault((name, path), {}).setdefault(success, line)
+    complete = Counter(name for (name, _), cases in pairs.items() if len(cases) == 2)
+    count = 0
+    for (name, path), cases in pairs.items():
+        if len(cases) != 2 or complete[name] != 1:
+            continue
+        if count == 3:
+            limits.add("condition_budget")
+            return
+        count += 1
+        page, at = headings[name]
+        src, number = sources[name]
+        yield dict(action="review_test_conditions", file=page, line=at, target=src, target_line=number,
+                   edited_name=name, test_file=path, positive_line=cases[True], negative_line=cases[False])
+
+
 class Changes:
     """Discard each hunk after extracting shared terms and comment coordinates."""
 

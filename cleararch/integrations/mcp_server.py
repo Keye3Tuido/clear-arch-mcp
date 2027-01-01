@@ -108,6 +108,8 @@ INSTRUCTIONS = (
     "For review_removed_references use base_lines in the Git base to verify intentional changes or moves. "
     "When additional_base_lines is present, inspect the full diff. Restore accidental losses without adding provenance links. "
     "For review_deprecation check compatibility, version, examples and contents in each applicable guide. "
+    "For review_test_conditions compare both test locations and the implementation. Check the distinction "
+    "where the feature is explained. A shared option heading is a lookup point, not an instruction to edit. "
     "An alias does not establish a removal date. A removed marker alone does not reinstate an API. "
     "For former_declaration check re-exports, aliases and site-generated references. "
     "base_declaration_line is in the Git base. Do not assume a replacement or a broken link. "

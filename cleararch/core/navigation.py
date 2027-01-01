@@ -258,6 +258,11 @@ def test_paths(scope):
     return (p for p in scope if p.endswith(".py") and _candidate(Path(p)) == "test")
 
 
+def script_tests(scope):
+    return sorted(p for p in scope if p.endswith((".js", ".ts", ".mjs", ".tsx", ".jsx", ".cjs"))
+                  and _candidate(Path(p)) == "test")
+
+
 def release_sources(sources, dirty, deps):
     # A production entry point may import a command named "test".
     tests = set(test_paths(dirty))

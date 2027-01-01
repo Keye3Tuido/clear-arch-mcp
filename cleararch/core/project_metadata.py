@@ -114,31 +114,12 @@ def fragment_tests(root, base, paths, facts, limits):
                    and isinstance(f["detail"], dict) and str(f["detail"].get("name")).split(".")[-1].startswith("test_")}
     if not definitions:
         return []
-    try:
-        diff = ports.vcs().run(root, "-c", "core.quotePath=false", "--literal-pathspecs", "diff",
-                               "--relative", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
-                               "--diff-filter=AM", "--dst-prefix=b/", "-U0", base, "--", *names)
-    except (ports.VcsError, OSError):
-        limits.add("fragment_tests_unverified")
-        return []
-    if len(diff) > 131072:
-        limits.add("fragment_budget")
-        return []
     locations, additions = {}, {}
-    page = at = None
-    for row in diff.split("\n"):
-        if row.startswith("diff --git "):
-            page = at = None
-        elif page is None and row.startswith("+++ b/"):
-            page = row[6:].rstrip("\t")
-        elif page in names and row.startswith("@@ -"):
-            at = int(row.split(" ", 3)[2][1:].partition(",")[0])
-        elif at and row.startswith("+"):
-            if row[1:].strip() and not row[1:].lstrip().startswith("#"):
-                additions.setdefault(page, set()).add(at)
-            if (page, at) in definitions and re.match(r"\+\s*(?:async\s+)?def\s+test_\w+\s*\(", row[:256]):
-                locations.setdefault(page, []).append(at)
-            at += 1
+    for page, at, text in test_additions(root, base, names, limits, "fragment"):
+        if text.strip() and not text.lstrip().startswith("#"):
+            additions.setdefault(page, set()).add(at)
+        if (page, at) in definitions and re.match(r"\s*(?:async\s+)?def\s+test_\w+\s*\(", text[:255]):
+            locations.setdefault(page, []).append(at)
     for path in sorted(additions.keys() - locations.keys()):
         first = min(additions[path])
         if any(p == path and first < n for p, n in definitions):
@@ -148,6 +129,36 @@ def fragment_tests(root, base, paths, facts, limits):
     if len(rows) > 4:
         limits.add("fragment_budget")
     return [{"file": p, "line": n} for _, p, n in rows[:4]]
+
+
+def test_additions(root, base, names, limits, kind):
+    """Read a small test diff only when there is a production change to compare."""
+    if not names or not base or base.startswith("-"):
+        return
+    if len(names) > 4 or sum(map(len, names)) > 1024:
+        limits.add(kind + "_budget")
+        return
+    try:
+        diff = ports.vcs().run(root, "-c", "core.quotePath=false", "--literal-pathspecs", "diff",
+                               "--relative", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
+                               "--diff-filter=AM", "--dst-prefix=b/", "-U0", base, "--", *names)
+    except (ports.VcsError, OSError):
+        limits.add(kind + "_tests_unverified")
+        return
+    if len(diff) > 131072:
+        limits.add(kind + "_budget")
+        return
+    page = at = None
+    for row in diff.split("\n"):
+        if row.startswith("diff --git "):
+            page = at = None
+        elif page is None and row.startswith("+++ b/"):
+            page = row[6:].rstrip("\t")
+        elif page in names and row.startswith("@@ -"):
+            at = int(row.split(" ", 3)[2][1:].partition(",")[0])
+        elif at and row.startswith("+"):
+            yield page, at, row[1:]
+            at += 1
 
 
 def _project(body):

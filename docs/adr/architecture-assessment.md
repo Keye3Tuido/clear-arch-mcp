@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 3 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 5 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 优先指向明确声明的链接，兼容说明保留人工判断 Reason: 歧义、异包同名标题、私密和示例声明有反例。默认前十项覆盖20/37页，不能据此判断条件已完整。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 用迁移前后及部分修订验证仍需复核的链接 Reason: Got旧稿后两份迁移说明和README仍能定位，上游改完后弃用提示消退。初次定位前后同为46次读取515062字节。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 复用 JSDoc 声明绑定，分开处理弃用提示和属性条件 Reason: 在同一缓存中识别附着声明，弃用检查消费明确的标题和引用，属性核对沿用共享语句。
-- **DEP-07** [evidence matches] (2027-01-01, agent): 沿已解析的锚点反向追踪受弃用影响的页面 Reason: 复用现有源码读取和文档图，不引入新依赖，不将复核候选写成确定关系。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 成对测试措辞仅作为补充线索 Reason: 438次生产和测试同时变化的样本中仅6次通过宽松筛选，3次完整回放出现对照。标题不证明实际行为，也不作为文档缺失结论。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 限制额外差异读取和候选数量 Reason: 第九批十二例仅两例各追加一次测试差异，分别5695与12364字节。超出四个测试文件跳过并标记限制。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 共用测试差异读取，分离条件识别、排序和呈现 Reason: 复用发布片段的 Git 差异解析，行为模块仅消费位置与新增行，MCP 要求回到实现核实。
+- **DEP-07** [evidence matches] (2027-01-01, agent): 让测试条件对照提供位置证据，不生成依赖 Reason: 复用现有变更扫描和手册标题，未引入外部包，跨包冲突和歧义跳过。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 沿用单项声明快照，继承关系和手册每次重新核对 Reason: 仅缓存不可变名称、行号和同组选项，不保存 AST 或正文。超限跳过缓存。修改子类排除条件后提示可消退，既有全局缓存仍有并发命中率风险。

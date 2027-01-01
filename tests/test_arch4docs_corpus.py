@@ -1011,6 +1011,42 @@ class HistoricalChanges(Documents):
         self.write("docs/errors.md", read(rev, "docs/errors.md"))
         self.assertFalse(hits())
 
+    def test_ky_condition_pair_points_to_the_public_option_and_both_cases(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "ky"
+        if not repo.is_dir():
+            self.skipTest("requires ky under ARCH4DOCS_HISTORY")
+        rev = "6b6756935c2d62897c89eaeb79cc30bc8cf1f5da"
+        src, suite = "source/core/Ky.ts", "test/validation.ts"
+        for path in (src, suite, "readme.md"):
+            self.write(path, subprocess.check_output(["git", "-C", repo, "show", f"{rev}^:{path}"]))
+        self.commit()
+        for path in (src, suite):
+            self.write(path, subprocess.check_output(["git", "-C", repo, "show", f"{rev}:{path}"]))
+        rows = service.context(self.root)["architecture"]["documents"]["maintenance"]["items"]
+        [row] = [r for r in rows if r["action"] == "review_test_conditions"]
+        self.assertEqual((row["file"], row["line"], row["edited_name"]), ("readme.md", 737, "throwHttpErrors"))
+        self.assertEqual((row["target_line"], row["positive_line"], row["negative_line"]), (666, 110, 95))
+
+    def test_got_condition_pairs_bind_changed_test_locations_to_options(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "got"
+        if not repo.is_dir():
+            self.skipTest("requires got under ARCH4DOCS_HISTORY")
+        for rev, src, suite, name, expected in (
+                ("99a3e12647ea49bdfea5d066143258096c12166b", "core/options", "unix-socket",
+                 "allowAbsoluteUrls", (216, 1128, 386, 356)),
+                ("d6fb3bda78137b03a57d4ab85be144b9f54f9944", "as-promise/index", "promise",
+                 "parseJson", (459, 297, 805, 824))):
+            source, tests = f"source/{src}.ts", f"test/{suite}.ts"
+            for path in ("documentation/2-options.md", source, tests):
+                self.write(path, subprocess.check_output(["git", "-C", repo, "show", f"{rev}^:{path}"]))
+            self.commit()
+            for path in (source, tests):
+                self.write(path, subprocess.check_output(["git", "-C", repo, "show", f"{rev}:{path}"]))
+            rows = service.context(self.root)["architecture"]["documents"]["maintenance"]["items"]
+            [row] = [r for r in rows if r["action"] == "review_test_conditions"]
+            self.assertEqual((row["target"], row["test_file"], row["edited_name"]), (source, tests, name))
+            self.assertEqual((row["line"], row["target_line"], row["positive_line"], row["negative_line"]), expected)
+
     def test_got_deprecated_member_locates_migration_pages_and_readme(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "got"
         if not repo.is_dir():

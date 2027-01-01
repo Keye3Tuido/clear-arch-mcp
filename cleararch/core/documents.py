@@ -228,7 +228,9 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     except (ports.VcsError, OSError):
         return incomplete()
     lines = set()
-    references, hunks = set(), {}
+    references, hunks, example_hunks = set(), {}, {}
+    selected_examples = {f["detail"].get("target") for f in facts if f["kind"] == "doc.link"
+                         and f["detail"].get("syntax") == "include" and f["detail"].get("selected_lines")}
     notices, contracts, forwarded = [], [], {}
     errors = {}
     variants = {}
@@ -275,6 +277,11 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
             if page in manuals:
                 old, _, deleted = row.split(" ", 3)[1][1:].partition(",")
                 hunks.setdefault(page, []).append((int(old), int(deleted or 1), first, size))
+            elif page in selected_examples and page in code:
+                old, _, deleted = row.split(" ", 3)[1][1:].partition(",")
+                spans = example_hunks.setdefault(page, [])
+                if len(spans) <= 128:
+                    spans.append((int(old), int(deleted or 1), size))
             if page in signatures_only:
                 in_hunk = True
                 previous = row
@@ -432,6 +439,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
             candidates.setdefault(path, (oid, False))
     additions.include_references(candidates, removed_api, facts, navigation.public_manual, limits)
     python_methods.include(python_files, candidates, facts, navigation.current_manual, limits)
+    changes.example_hunks = example_hunks
     if not lines:
         return set()
     # Keep exact added lines separate from unit starts inferred for semantic ranking.
@@ -504,7 +512,8 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
             pages = {f["file"] for f in facts if f["kind"] == "doc.file"}
             cross_file = any(p in graph.files and p not in pages for p in focus)
         ordinary = scope and not query.strip()
-        dirty = scope & lookup[5] if lookup and len(lookup) > 5 else scope
+        all_dirty = lookup[5] if lookup and len(lookup) > 5 else scope
+        dirty = scope & all_dirty
         hints, returns, candidates = {}, {}, {}
         changes = behavior.Changes()
         reviews, limits = [], set()
@@ -571,7 +580,7 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         highlights = call_examples.highlight_checks(
             facts, dirty, edited, navigation.current_manual,
             lambda p, size: ports.storage().source(root, Path(p), size) if navigation.code_paths([p]) else b"",
-            limits) if ordinary and dirty else {}
+            limits, changes.example_hunks, all_dirty) if ordinary and dirty else {}
         if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file, leads=leads,
                                         highlights=highlights, changed_targets=dirty,
                                         edited=edited, mentions=mentions, evidence=evidence, reviews=reviews,

@@ -270,7 +270,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
         direct = bool(former) or (name, line) in edited or (target, data.get("target_line")) in edited
         include = action == "constraint" and data.get("syntax") == "include"
         if include and target in changed_targets and not terms:
-            direct = True
+            direct = (highlights or {}).get((name, line), {}).get("selection_change") != "outside"
         urgent = action in {"repair_reference", "recheck_relation", "resolve_conflict", "disambiguate"}
         archived = action == "possible_use" and not terms and name not in focus and is_archive(name)
         existing = (action == "repair_reference" and status == "missing-file" and target not in focus

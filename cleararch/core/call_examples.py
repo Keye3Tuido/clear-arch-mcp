@@ -251,10 +251,38 @@ def _parameter_sites(lines):
     return sites
 
 
-def highlight_checks(facts, dirty, edited, public, read, limits):
+def _selection_change(selectors, spans, length):
+    """Map intact Git base lines only. For an insertion, old is the line before the gap."""
+    original = length - sum(size - count for _, count, size in spans)
+    shifted = {}
+    moved = False
+    for part, ranges in selectors.items():
+        mapped = []
+        for bounds in ranges:
+            start, end = bounds[0], bounds[-1]
+            if not 1 <= start <= end <= original:
+                return {}
+            offset = 0
+            for old, count, size in spans:
+                if old + max(0, count - 1) < start:
+                    offset += size - count
+                elif old < end or (count and old == end):
+                    return {"selection_change": "overlap"}
+                else:
+                    break
+            moved |= offset != 0
+            mapped.append(":".join(str(n + offset) for n in bounds))
+        shifted[part] = ",".join(mapped)
+    if moved:
+        return {"selection_change": "shifted", "mapped_selection": shifted}
+    return {"selection_change": "outside"}
+
+
+def highlight_checks(facts, dirty, edited, public, read, limits, example_hunks, all_dirty):
     """Read only changed examples or edited selectors, once per file within a shared byte cap."""
     cache, checks = {}, {}
     budget = 256 * 1024
+    comparisons = 8192
     for f in facts:
         d = f["detail"]
         if (f["kind"] != "doc.link" or d.get("syntax") != "include" or d.get("status") != "resolved"
@@ -283,6 +311,7 @@ def highlight_checks(facts, dirty, edited, public, read, limits):
         if cache[path] is None:
             continue
         length, sites = cache[path]
+        selectors = {}
         for part in ("selected_lines", "highlight"):
             selector = d.get(part)
             if not selector or (part == "selected_lines" and selector == "0"):
@@ -292,11 +321,25 @@ def highlight_checks(facts, dirty, edited, public, read, limits):
                 limits.add("highlight_unverified")
                 break
             ranges = [tuple(map(int, span.split(":"))) for span in selector.split(",")]
+            selectors[part] = ranges
             if any(not 1 <= span[0] <= span[-1] <= length for span in ranges):
                 checks[key] = {"example_lines": length}
-                break
+                continue
             if part == "highlight" and len(ranges) == 1 and len(ranges[0]) == 1 and (params := sites.get(ranges[0][0])):
-                checks[key] = {"parameter_lines": params}
+                checks.setdefault(key, {})["parameter_lines"] = params
+        else:
+            spans = example_hunks.get(path)
+            if spans and "selected_lines" in selectors and f["file"] not in all_dirty:
+                cost = len(spans) * sum(map(len, selectors.values()))
+                if len(spans) > 128 or cost > comparisons:
+                    limits.add("highlight_budget")
+                    continue
+                comparisons -= cost
+                change = _selection_change(selectors, spans, length)
+                if change and (key not in checks or change["selection_change"] != "outside"):
+                    if key in checks:
+                        checks[key].pop("parameter_lines", None)
+                    checks.setdefault(key, {}).update(change)
     return checks
 
 

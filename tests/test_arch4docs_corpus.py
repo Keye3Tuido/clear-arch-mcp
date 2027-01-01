@@ -1104,6 +1104,34 @@ class HistoricalChanges(Documents):
         self.assertFalse(self._yargs_methods("1341519c0a3755072325e1b70f8fbaedd54c4d5b",
                                             ["lib/validation.ts", "test/validation.mjs"]))
 
+    def test_sqlmodel_include_distinguishes_overlaps_from_shifted_examples(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "sqlmodel"
+        if not repo.is_dir():
+            self.skipTest("requires sqlmodel under ARCH4DOCS_HISTORY")
+        rev = "8da92357f55f1295c4e39072263106f5122ee34d"
+        page = "docs/tutorial/relationship-attributes/cascade-delete-relationships.md"
+        folder = "docs_src/tutorial/relationship_attributes/cascade_delete_relationships/"
+        sources = [folder + f"tutorial00{i}_py310.py" for i in (3, 4, 5)]
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        for path in [page, *sources]:
+            self.write(path, read(rev + "^", path))
+        self.commit()
+        for path in sources:
+            self.write(path, read(rev, path))
+        work = service.context(self.root)["architecture"]["documents"]["maintenance"]
+        rows = [r for r in work["items"] if r.get("selection_change")]
+        self.assertEqual([(r["line"], r["selection_change"]) for r in rows],
+                         [(441, "overlap"), (519, "overlap"), (596, "shifted"), (455, "outside"), (533, "outside")])
+        current = read(rev, page)
+        self.write(page, current)
+        actual, = [f["detail"] for f in self.graph()[0].facts if f["kind"] == "doc.link"
+                   and f["detail"].get("target") == sources[-1]]
+        self.assertEqual(rows[2]["mapped_selection"], {k: actual[k] for k in ("selected_lines", "highlight")})
+        self.assertNotIn("mapped_selection", str(service.context(self.root)["architecture"]["documents"]))
+
     def test_sqlmodel_include_renamed_source_keeps_selections(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "sqlmodel"
         if not repo.is_dir():

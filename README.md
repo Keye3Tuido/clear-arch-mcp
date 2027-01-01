@@ -169,6 +169,8 @@ python -m unittest discover -s tests -t .
 
 ### Arch4Docs 的测试语料
 
+[内嵌选段偏移复测](docs/arch4docs.md#内嵌选段偏移复测) 使用 Sebastián Ramírez 的 [SQLModel 8da92357](https://github.com/fastapi/sqlmodel/commit/8da92357f55f1295c4e39072263106f5122ee34d) 及父版本（[MIT](https://github.com/fastapi/sqlmodel/blob/8da92357f55f1295c4e39072263106f5122ee34d/LICENSE)）。将 `ARCH4DOCS_HISTORY` 指向包含 `sqlmodel` 克隆的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges -k sqlmodel_include`。偏移测试只读取一页教程与三个示例，另在隔离副本比较整仓复核位置和读取成本。未执行或分发上游程序与文档。
+
 [第十四批首次修订评测](docs/arch4docs.md#第十四批首次修订评测) 使用 Sindre Sorhus 的 [Chalk 96a79b9](https://github.com/chalk/chalk/tree/96a79b9fd859b1d0b9e2d2a6ea53803262f22a7f)（[MIT](https://github.com/chalk/chalk/blob/96a79b9fd859b1d0b9e2d2a6ea53803262f22a7f/license)）和 Sebastián Ramírez 的 [SQLModel 7122aa7](https://github.com/fastapi/sqlmodel/tree/7122aa77a962fe9d24364888511e07685f17798d)（[MIT](https://github.com/fastapi/sqlmodel/blob/7122aa77a962fe9d24364888511e07685f17798d/LICENSE)）的 Git 历史。仅在临时副本试改、解析和比较，不执行或分发上游程序与文档。将 `ARCH4DOCS_HISTORY` 指向包含 `sqlmodel` 克隆的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges -k sqlmodel_include`，从 [92af0749](https://github.com/fastapi/sqlmodel/commit/92af0749e4a83e1efe47bbb30d4c0b815db501fb) 和父版本读取一页教程与一个改名示例，核对三处嵌入引用。
 
 [跨操作测试复核](docs/arch4docs.md#跨操作测试复核) 使用 Sindre Sorhus 的 [Conf 473ff89](https://github.com/sindresorhus/conf/commit/473ff89e170d22e2b0e17f62925aa7094c9d1716) 和父版本（[MIT](https://github.com/sindresorhus/conf/blob/473ff89e170d22e2b0e17f62925aa7094c9d1716/license)）。将 `ARCH4DOCS_HISTORY` 指向包含 `conf` 克隆的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges -k conf_operation_pair`。测试读取一页手册、类型声明和一份测试文件，另用本地占位文件模拟批量变更。整仓复测沿用下列第十二、十三批的固定版本与许可，仅比较本地 Git 副本，不执行或分发上游程序与手册。

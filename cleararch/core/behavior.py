@@ -536,6 +536,7 @@ class Changes:
 
     def __init__(self):
         self.sources = []
+        self.example_hunks = {}
         self.boundaries = []
         self.guards = []
         self.inputs = {}

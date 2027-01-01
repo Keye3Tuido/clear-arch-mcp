@@ -266,6 +266,15 @@ def _architecture(data: dict) -> list[str]:
                             marker += f" [ln[{row['selected_lines']}]]"
                         if "highlight" in row:
                             marker += f" [highlight {row['highlight']}]"
+                        if mapped := row.get("mapped_selection"):
+                            marker += f" [verify shifted ln[{mapped['selected_lines']}]"
+                            if "highlight" in mapped:
+                                marker += f" hl[{mapped['highlight']}]"
+                            marker += "]"
+                        elif row.get("selection_change") == "overlap":
+                            marker += " [source edit intersects selection. Check excerpt and highlights]"
+                        elif row.get("selection_change") == "outside":
+                            marker += " [source edit outside selection]"
                         if "example_lines" in row:
                             marker += f" [invalid range in {row['example_lines']}-line example]"
                         if "parameter_lines" in row:

@@ -1298,6 +1298,60 @@ class OrdinaryMaintenance(Knowledge):
         self.assertIn("behavior_budget", docs["discovery_limits"])
         self.assertNotIn("review_policy_scope", str(docs))
 
+    def test_include_maps_mixed_offsets_and_skips_already_edited_manual(self):
+        page = "{* ./samples/run.py ln[1:2,4:5,8] hl[1,5,8] *}\n"
+        self.write("guide.md", page)
+        path = "samples/run.py"
+        self.write(path, "".join(f"a{n} = {n}\n" for n in range(1, 9)))
+        self.commit()
+        self.write(path, "".join(f"a{n} = {n}\n" for n in (1, 2, 3, 9, 4, 5, 8)))
+        for docs in (self.view(), self.view(path), self.check(scope="changed")["architecture"]["documents"]):
+            row, = [r for r in docs["maintenance"]["items"] if r.get("match") == "include"]
+            self.assertEqual(row["selection_change"], "shifted")
+            self.assertEqual(row["mapped_selection"], {"selected_lines": "1:2,5:6,7", "highlight": "1,6,7"})
+            self.assertEqual(row["example_lines"], 7)
+        _, text = reports.context(self.root, ())
+        self.assertIn("verify shifted ln[1:2,5:6,7] hl[1,6,7]", text)
+        self.write("guide.md", page.replace("4:5,8", "5:6,7").replace("1,5,8", "1,6,7"))
+        for docs in (self.view(), self.view(path)):
+            self.assertNotIn("mapped_selection", str(docs))
+
+    def test_include_insertion_edges_and_deletion_only(self):
+        self.write("guide.md", "\n\n".join("{* samples/run.py ln[" + s + "] *}"
+                                           for s in ("1:2", "2:3", "3:5", "0")) + "\n")
+        path = "samples/run.py"
+        self.write(path, "a\nb\nc\nd\ne\n")
+        self.commit()
+
+        def rows():
+            return {r["selected_lines"]: r for r in self.view()["maintenance"]["items"]
+                    if r.get("match") == "include"}
+
+        self.write(path, "a\nb\nx\nc\nd\ne\n")
+        by_span = rows()
+        self.assertEqual(by_span["1:2"]["selection_change"], "outside")
+        self.assertNotIn("touches_edit", by_span["1:2"])
+        self.assertEqual(by_span["2:3"]["selection_change"], "overlap")
+        self.assertNotIn("mapped_selection", by_span["2:3"])
+        self.assertEqual(by_span["3:5"]["mapped_selection"], {"selected_lines": "4:6"})
+        self.assertNotIn("selection_change", by_span["0"])
+        self.write(path, "a\nc\nd\ne\n")
+        by_span = rows()
+        self.assertEqual(by_span["3:5"]["mapped_selection"], {"selected_lines": "2:4"})
+        self.assertEqual(by_span["1:2"]["selection_change"], "overlap")
+
+    def test_include_large_source_diff_retains_file_evidence(self):
+        path = "samples/run.py"
+        self.write("guide.md", "{* samples/run.py ln[1:2] *}\n")
+        self.write(path, "".join(f"v{i} = 1\n" for i in range(270)))
+        self.commit()
+        self.write(path, "".join(f"v{i} = {i % 2}\n" for i in range(270)))
+        docs = self.view()
+        self.assertIn("highlight_budget", docs["discovery_limits"])
+        row, = [r for r in docs["maintenance"]["items"] if r.get("match") == "include"]
+        self.assertTrue(row["touches_edit"])
+        self.assertNotIn("selection_change", row)
+
     def test_include_root_prefix_and_line_selection(self):
         sample = "{* ./examples/run.py ln[1,3:4] hl[3] *}\n"
         self.write("docs/a.md", sample + "\n{* ./../escape.py ln[2] *}\n\n{* ./examples/run.py ln[0:1] *}\n")

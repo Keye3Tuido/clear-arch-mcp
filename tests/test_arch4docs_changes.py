@@ -749,6 +749,41 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_table_variant_uses_header_and_distinguishes_reversed_conditions(self):
+        self.write("views.py", "def render(opts, compact):\n    return opts\n")
+        table = "| Type | layout | Options |\n| --- | --- | --- |\n"
+        old = "| Card compact=False | `full.xml` | border |\n"
+        new = "| Card compact=True | small.xml | border |\n"
+        self.write("guide.md", table + old)
+        self.commit()
+        source = ("def render(opts, compact):\n    if compact:\n"
+                  "        if opts.get('layout') == 'full.xml':\n"
+                  "            opts['layout'] = 'small.xml'\n    return opts\n")
+        self.write("views.py", source)
+
+        def rows():
+            return [r for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_table_variant"]
+
+        row, = rows()
+        self.assertEqual((row["header_line"], row["key_column"], row["line"], row["status"]), (1, 2, 3, "candidate"))
+        self.write("guide.md", table + old + new.replace("border", "private-caption"))
+        row, = rows()
+        self.assertEqual(row["changed_columns"], [3])
+        self.assertNotIn("private-caption", str(row))
+        self.write("guide.md", table + old.replace("False", "True") + new.replace("True", "False"))
+        self.assertTrue(rows()[0]["verify_condition"])
+        self.write("guide.md", table + old + new)
+        self.assertEqual(rows(), [])
+        for wrong in (table + old + old, table.replace("layout", "filename") + old,
+                      "```md\n" + table + old + "```\n"):
+            self.write("guide.md", wrong)
+            self.assertEqual(rows(), [])
+        self.write("guide.md", table + old)
+        for wrong in (source.replace("opts[", "other["), '"""' + source + '"""\n'):
+            self.write("views.py", wrong)
+            self.assertEqual(rows(), [])
+
     def test_source_copy_large_edit_keeps_existing_endpoints_and_declaration_group(self):
         sentence = "The service retries a pending export only when its queue is available."
         self.write("guide.md", sentence + "\n\nCall `external_hook` for details.\n")

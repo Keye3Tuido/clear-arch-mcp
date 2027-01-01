@@ -8,7 +8,7 @@ from cleararch.domain.model import Violation
 
 from . import (additions, behavior, call_examples, deprecations, doc_relations, document_edits, navigation,
                error_contracts, input_policy, option_lists, option_scope, ports, project_metadata, public_options, reference_review,
-               return_contracts, site_navigation, source_copies)
+               return_contracts, site_navigation, source_copies, table_variants)
 from .graph import Dep, Graph
 
 
@@ -217,6 +217,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     references, hunks = set(), {}
     notices, contracts, forwarded = [], [], {}
     errors = {}
+    variants = {}
     copies = source_copies.Copies(limits) if changes.changed_sources and code else None
     property_rows = []
     grouped = []
@@ -322,6 +323,14 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
                 return_contracts.grouped_condition(grouped, page, number, row[1:], limits)
                 return_contracts.function_options(contracts, page, number, row[1:], limits)
                 if page.endswith(".py"):
+                    if (len(row) <= 513 and row[1:].lstrip().startswith("if ") and ".get(" in row
+                            and " == " in row and "." in row.partition(" == ")[2]
+                            and row.endswith(":") and number + 1 < first + size
+                            and page not in tests):
+                        if (page in variants or len(variants) < 4) and sum(map(len, variants.values())) < 16:
+                            variants.setdefault(page, set()).add(number)
+                        else:
+                            limits.add("variant_budget")
                     call_examples.observe(forwarded, page, number, row[1:], limits)
                 changes.add(page, number, row[1:])
                 if tests:
@@ -361,6 +370,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     def read_contract(path):
         return ports.storage().source(root, Path(path), 262144)
 
+    changes.table_variants = table_variants.changes(variants, read_contract, limits)
     files = {}
     changes.contracts = return_contracts.bind(contracts, facts, read_contract, navigation.public_manual,
                                               limits, changes.requirements, reviews, files)

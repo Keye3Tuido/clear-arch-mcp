@@ -381,12 +381,12 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
             if len(buckets["direct"]) < offset + _PAGE:
                 buckets["direct"].append(option)
             continue
-        if origin in ("guard_range", "input_condition"):
+        if origin in ("guard_range", "input_condition", "table_variant"):
             seen.add((name, line, origin, option["target"], option["target_line"]))
             priority += 1
-            if len(buckets["direct"]) < offset + _PAGE:
-                buckets["direct"].append(dict(file=name, line=line, action="review_" + origin,
-                                              status="candidate", **option))
+            bucket = buckets["edited_risk" if origin == "table_variant" else "direct"]
+            if len(bucket) < offset + _PAGE:
+                bucket.append(dict(file=name, line=line, action="review_" + origin, status="candidate", **option))
             continue
         if origin == "option_requirement":
             target, at, member = option

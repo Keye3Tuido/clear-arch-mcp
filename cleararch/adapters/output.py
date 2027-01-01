@@ -322,6 +322,12 @@ def _architecture(data: dict) -> list[str]:
                     elif row["action"] == "review_git_revision":
                         marker += (" [check abbreviated Git revision for uniqueness and reachability;"
                                    " use a verified full commit ID for an exact pin]")
+                    elif row["action"] == "review_table_variant":
+                        marker += (f" [compare header line {row['header_line']}, key column {row['key_column']}"
+                                   f" and reference row {row['reference_line']}. Verify conditional variant")
+                        if row.get("changed_columns"):
+                            marker += f" and differing columns {row['changed_columns']}"
+                        marker += "]"
                     elif row["action"] == "review_source_copy":
                         marker += (f" [{row['copy_kind']} matches removed source at Git base line {row['base_source_line']}."
                                    " Verify the current contract before editing]")

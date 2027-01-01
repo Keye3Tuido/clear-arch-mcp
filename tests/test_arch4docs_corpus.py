@@ -1087,6 +1087,29 @@ class HistoricalChanges(Documents):
         self._source_copy("execa", "e8bab97df3e054eff65ecf28d161d3952c6b25e3", "types/ipc.d.ts",
                           "docs/api.md", [(145, 57, "paragraph"), (314, 91, "paragraph")])
 
+    def test_framework_template_table_variant(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "django-rest-framework"
+        if not repo.is_dir():
+            self.skipTest("requires django-rest-framework under ARCH4DOCS_HISTORY")
+        rev = "657e4afe1083eff831f62c9f6454cfaeccc9255d"
+        page, source = "docs/topics/html-and-forms.md", "rest_framework/renderers.py"
+
+        def restore(version, path):
+            self.write(path, subprocess.check_output(["git", "-C", repo, "show", version + ":" + path]))
+
+        for path in (page, source):
+            restore(rev + "^", path)
+        self.commit()
+        restore(rev, source)
+        docs = service.context(self.root)["architecture"]["documents"]
+        row = docs["maintenance"]["items"][0]
+        self.assertEqual((row["action"], row["header_line"], row["reference_line"], row["target_line"]),
+                         ("review_table_variant", 210, 218, 335))
+        restore(rev, page)
+        docs = service.context(self.root)["architecture"]["documents"]
+        self.assertFalse(any(r["action"] == "review_table_variant"
+                             for r in docs.get("maintenance", {}).get("items", [])))
+
     def test_framework_runtime_lists_precede_incidental_symbol_matches(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "django-rest-framework"
         if not repo.is_dir():

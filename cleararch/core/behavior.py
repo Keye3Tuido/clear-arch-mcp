@@ -407,9 +407,54 @@ def option_uses(sources, path, number, line, limits):
             limits.add("condition_budget")
 
 
-def condition_reviews(sources, facts, additions, public, limits):
-    """Pair contrasting test names with an exact manual heading. Test outcomes remain unverified."""
-    if not sources:
+_EXCLUDED = re.compile(r"\b(?:not passed to|never reaches|does not (?:run|call|trigger|invoke)) `(\w+)` hooks?(?:[.,;]|$)")
+_NO_CALL = re.compile(r"\b(?:does not|never) (?:run|call|trigger|invoke) `(\w+)` hooks?\.?$")
+
+
+def _excluded_hooks(rows):
+    """Keep the subject of a complete added declaration comment, before any examples."""
+    previous, claims, prose = None, [], False
+    for i, (path, line, text) in enumerate(rows):
+        if previous is None or line != previous + 1:
+            previous = line if text.strip() == "/**" else None
+            claims, prose = [], True
+        elif text.strip() == "*/":
+            previous = None
+            if i + 1 < len(rows) and rows[i + 1][1] == line + 1:
+                decl = re.match(r"\s*export class ([A-Z]\w{1,63})\b", rows[i + 1][2])
+                if decl:
+                    for name, at in claims:
+                        yield name, (path, at, decl[1])
+        else:
+            previous = line
+            if "*/" in text or text.lstrip("* \t").startswith(("@internal", "@private")):
+                previous = None
+                continue
+            if text.lstrip("* \t").startswith(("@", "```")):
+                prose = False
+            if prose and (match := _EXCLUDED.search(text)):
+                if _OPTION.fullmatch(match[1]):
+                    claims.append((match[1], line))
+
+
+def _links_type(facts, page, at, subject):
+    for f in facts:
+        if f["file"] != page or f["line"] <= at:
+            continue
+        d = f["detail"]
+        if f["kind"] == "doc.unit" and d["type"] == "heading":
+            break
+        if (f["kind"] == "doc.link" and d["status"] == "resolved"
+                and d.get("fragment") == subject.lower()):
+            return any(t["file"] == d["target"] and t["line"] == d.get("target_line")
+                       and t["kind"] == "doc.unit" and t["detail"].get("title", "").strip("`") == subject
+                       for t in facts)
+    return False
+
+
+def condition_reviews(sources, facts, additions, public, limits, excluded):
+    """Correlate contrasting tests or explicit exclusions. Test outcomes remain unverified."""
+    if not sources and not excluded:
         return
     headings = {}
     for f in facts:
@@ -417,22 +462,40 @@ def condition_reviews(sources, facts, additions, public, limits):
         if f["kind"] != "doc.unit" or d["type"] != "heading" or d.get("section_role"):
             continue
         name = d["title"].strip("`")
-        if sources.get(name) and public(f["file"]):
+        if (sources.get(name) or excluded.get(name)) and public(f["file"]):
             headings[name] = None if name in headings else (f["file"], f["line"])
     if not any(headings.values()):
         return
-    pairs = {}
+    pairs, negative, pending = {}, {}, None
     for path, line, text in additions:
+        if pending:
+            name, test, start, prev, indent = pending
+            pending = None
+            if (path == test and line == prev + 1 and line <= start + 24 and len(text) <= 512
+                    and (not text.strip() or len(text) - len(text.lstrip()) > indent)
+                    and not _SCRIPT_TEST.match(text)):
+                code = re.split(r"""['"`]|//|/\*""", text, maxsplit=1)[0]
+                if not code.lstrip().startswith("*") and excluded[name][2] in re.findall(r"\b\w+\b", code):
+                    negative[name] = None if name in negative else (path, start)
+                else:
+                    pending = name, path, start, line, indent
         if len(text) > 512 or not (match := _SCRIPT_TEST.match(text)):
             continue
         title = re.sub(r"\$\{[^{}]*\}", "", match[2])
+        if excluded and (skip := _NO_CALL.search(title)) and excluded.get(skip[1]) and headings.get(skip[1]):
+            name = skip[1]
+            src = excluded[name][0]
+            roots = {"/".join(p.split("/")[:2]) for p in (src, path, headings[name][0])
+                     if p.startswith(("packages/", "apps/", "libs/"))}
+            if len(roots) <= 1 and text.rstrip().endswith("{"):
+                pending = name, path, line, line, len(text) - len(text.lstrip())
         if re.search(r"\b(?:not|never|doesn't|shouldn't)\b|不允许|不会", title, re.I):
             continue
         success, failure = bool(_SUCCESS.search(title)), bool(_FAILURE.search(title))
         if success == failure:
             continue
         for name in sorted(set(_OPTION.findall(title))):
-            if not headings.get(name):
+            if not headings.get(name) or not sources.get(name):
                 continue
             src, _ = sources[name]
             roots = {"/".join(p.split("/")[:2]) for p in (src, path, headings[name][0])
@@ -453,6 +516,19 @@ def condition_reviews(sources, facts, additions, public, limits):
         src, number = sources[name]
         yield dict(action="review_test_conditions", file=page, line=at, target=src, target_line=number,
                    edited_name=name, test_file=path, positive_line=cases[True], negative_line=cases[False])
+    for name, case in negative.items():
+        if not case:
+            continue
+        page, at = headings[name]
+        src, number, subject = excluded[name]
+        if _links_type(facts, page, at, subject):
+            continue
+        if count == 3:
+            limits.add("condition_budget")
+            return
+        count += 1
+        yield dict(action="review_hook_exception", file=page, line=at, target=src, target_line=number,
+                   edited_name=name, excluded_type=subject, test_file=case[0], negative_line=case[1])
 
 
 class Changes:
@@ -485,6 +561,7 @@ class Changes:
         self.replaced_headings = set()
         self.requirements = {}
         self.hunk = []
+        self.excluded_hooks = {}
         self.has_comment = False
         self.limited = False
 
@@ -515,6 +592,12 @@ class Changes:
 
     def flush(self):
         rows, self.hunk = self.hunk, []
+        if rows and rows[0][0].endswith((".js", ".ts", ".mjs", ".cjs")):
+            for name, claim in _excluded_hooks(rows):
+                if len(self.excluded_hooks) >= 8 and name not in self.excluded_hooks:
+                    self.limited = True
+                    break
+                self.excluded_hooks[name] = None if name in self.excluded_hooks else claim
         before, self.previous_rows = self.previous_rows, []
         if before and (len(before) > 128 or len(rows) >= 128):
             if any(".read_" in s or "os.getenv(" in s or "os.environ.get(" in s for s in before):

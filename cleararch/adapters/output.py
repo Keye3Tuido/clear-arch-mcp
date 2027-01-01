@@ -306,6 +306,9 @@ def _architecture(data: dict) -> list[str]:
                         left, right = row["alternative_keys"]
                         marker += (f" [verify {row['required_key']} AND ({left} OR {right})"
                                    f" against fields at {', '.join(map(str, row['field_lines']))}]")
+                    elif row["action"] == "review_hook_exception":
+                        marker += (f" [verify whether {row['excluded_type']} skips {row['edited_name']}"
+                                   f" in {row['test_file']}:{row['negative_line']}]")
                     elif row["action"] == "review_test_conditions":
                         marker += (f" [compare {row['edited_name']} in {row['test_file']}:"
                                    f"{row['positive_line']} and {row['negative_line']}. "

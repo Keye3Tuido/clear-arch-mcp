@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 提示区分已识别的外层判断与手册未点名的成员 Reason: 条件和使用位置分别给出，调用方可直接核对两处分支，无需访问内部解析状态。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 在现有成员检查中附加可选条件证据 Reason: 复用原文档事实和读取预算，不改领域依赖和评分规则。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 成员归属、分支和正文核对由成员模块统一处理 Reason: 文档入口提供已有变更范围，输出层只展示候选，不推断条件。
-- **DEP-07** [evidence matches] (2027-01-01, agent): 条件证据只含路径、行号、成员名和运算符 Reason: 解析对象保留在核心模块，展示层只接收普通字典、列表和标量。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 分开提供被排除类型、钩子和测试位置 Reason: 调用者能沿两个独立位置核对声明和测试，输出不把测试标题视为已验证的行为。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 扩展已有测试条件识别流程 Reason: 共享一次有界测试差异和标题索引，沿用清单优先级与三条提示上限。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 测试与注释的排除条件由行为模块核对 Reason: 入口只传送同一批变更和测试差异，适配器展示待复核的例外并说明边界。
+- **DEP-07** [evidence matches] (2027-01-01, agent): 钩子复核只交付文件位置和标识符 Reason: 领域清单不接收测试源码、正则对象或存储接口。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 仅在本轮复用已读取的签名字节，保持现有缓存失效条件 Reason: 新增读取结果按请求传递，不加入全局状态。保留现有单项缓存的根路径、对象和内容摘要校验。Typer额外读取61806字节。

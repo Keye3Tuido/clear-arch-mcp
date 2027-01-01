@@ -2095,6 +2095,40 @@ class OrdinaryMaintenance(Knowledge):
         self.write(page, block + "\n" + sentence + "\n")
         self.assertFalse(check(sentence))
 
+    def test_hook_exception_needs_matching_type_and_heading(self):
+        src, suite, page = "src/events.ts", "test/events.ts", "docs/events.md"
+        manual = "# Events\n\n## `afterSave`\n\n## Other\n\n[Skipped](errors.md#skipped)\n"
+        self.write(src, "// Events\n")
+        self.write(suite, "// Cases\n")
+        self.write(page, manual)
+        self.write("docs/errors.md", "# Errors\n\n## Skipped\n")
+        self.commit()
+        decl = "/**\n * This error never reaches `afterSave` hooks.\n */\nexport class Skipped {}\n"
+        case = "it('save does not call `afterSave` hooks', () => {\n  expectFailure(Skipped);\n});\n"
+
+        def rows():
+            return [r for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_hook_exception"]
+
+        self.write(src, decl)
+        for body in (case.replace("Skipped", "Other"), case.replace("Skipped", "'Skipped'"),
+                     case.replace("does not call", "calls"), case + case,
+                     case.replace("  expectFailure(Skipped);", "") + "  use(Skipped);\n"):
+            self.write(suite, body)
+            self.assertFalse(rows())
+        self.write(suite, case)
+        for tag in ("@example", "@private"):
+            self.write(src, decl.replace("/**", "/**\n * " + tag))
+            self.assertFalse(rows())
+        self.write(src, decl)
+        self.write(page, manual + "\n## afterSave\n")
+        self.assertFalse(rows())
+        self.write(page, manual)
+        row, = rows()
+        self.assertEqual((row["line"], row["target_line"], row["negative_line"]), (3, 2, 1))
+        self.write(page, manual.replace("## Other", "Excludes [Skipped](errors.md#skipped).\n\n## Other"))
+        self.assertFalse(rows())
+
     def test_condition_pair_requires_public_unambiguous_code_and_contrasting_tests(self):
         src, suite = "packages/a/src/store.ts", "packages/a/test/store.ts"
         page = "packages/a/docs/options.md"

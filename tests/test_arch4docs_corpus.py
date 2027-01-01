@@ -1027,6 +1027,33 @@ class HistoricalChanges(Documents):
         self.assertEqual((row["file"], row["line"], row["edited_name"]), ("readme.md", 737, "throwHttpErrors"))
         self.assertEqual((row["target_line"], row["positive_line"], row["negative_line"]), (666, 110, 95))
 
+    def test_got_hook_exception_requires_the_hook_page(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "got"
+        if not repo.is_dir():
+            self.skipTest("requires got under ARCH4DOCS_HISTORY")
+        rev = "d6fb3bda78137b03a57d4ab85be144b9f54f9944"
+        paths = ("source/core/errors.ts", "test/promise.ts", "documentation/8-errors.md", "documentation/9-hooks.md")
+
+        def restore(version, path):
+            self.write(path, subprocess.check_output(["git", "-C", repo, "show", version + ":" + path]))
+
+        def hits():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [r for r in docs["maintenance"]["items"][:10] if r["action"] == "review_hook_exception"]
+
+        for path in paths:
+            restore(rev + "^", path)
+        self.commit()
+        for path in paths[:2]:
+            restore(rev, path)
+        row, = hits()
+        self.assertEqual((row["file"], row["line"], row["target_line"], row["negative_line"]),
+                         (paths[3], 401, 269, 1025))
+        restore(rev, paths[2])
+        self.assertEqual(hits(), [row])
+        restore(rev, paths[3])
+        self.assertFalse(hits())
+
     def test_got_call_form_generic_and_validator_on_three_pages(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "got"
         if not repo.is_dir():

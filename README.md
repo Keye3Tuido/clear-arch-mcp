@@ -169,6 +169,8 @@ python -m unittest discover -s tests -t .
 
 ### Arch4Docs 的测试语料
 
+[钩子例外复核](docs/arch4docs.md#钩子例外复测) 使用 Sindre Sorhus 的 Got [d6fb3bd](https://github.com/sindresorhus/got/commit/d6fb3bda78137b03a57d4ab85be144b9f54f9944) 及父版本（[MIT](https://github.com/sindresorhus/got/blob/d6fb3bda78137b03a57d4ab85be144b9f54f9944/license)）。将 `ARCH4DOCS_HISTORY` 指向含 `got` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges -k got_hook_exception`。测试只从本地 Git 读取异常声明、Promise 测试文件及异常和钩子两页手册，不执行或分发上游代码与文档。
+
 [第十二批首次修订评测](docs/arch4docs.md#第十二批首次修订评测) 取自 Sindre Sorhus 的 [Conf 4b48955](https://github.com/sindresorhus/conf/tree/4b4895551419a7aa162048b45a70cc605cc789df)（[MIT](https://github.com/sindresorhus/conf/blob/4b4895551419a7aa162048b45a70cc605cc789df/license)）和 Matteo Collina、David Mark Clements 及其他贡献者的 [Pino 180d249](https://github.com/pinojs/pino/tree/180d2494d079d110586f097132a76dbc86764874)（[MIT](https://github.com/pinojs/pino/blob/180d2494d079d110586f097132a76dbc86764874/LICENSE)）。在本地临时副本中比较父版本、生产变更和独立首稿。未执行上游代码，也未将上游源码、手册或附件打包进测试。采样和评分方法见评测记录。
 
 字段注释复测沿用上述两个 MIT 仓库的本地 Git 历史。将 `ARCH4DOCS_HISTORY` 指向包含 `conf`、`pino` 的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges -k field_comments`。测试只从 Conf [3e04d61](https://github.com/sindresorhus/conf/commit/3e04d617c569b5aa860a25bcdde85f203d7a5811)、[d22f423](https://github.com/sindresorhus/conf/commit/d22f423dbd685ba4fdd360827e75bda8a51039cb)、[83e2671](https://github.com/sindresorhus/conf/commit/83e267178fb6d19e6447eb3ac3ed0ce5ea1258a0)、Pino [cefb92a](https://github.com/pinojs/pino/commit/cefb92aa955911399f95c20f6d6b6b4960141a92) 及各自父版本读取类型声明和对应手册页。整仓覆盖与读取成本见[第十二批复测](docs/arch4docs.md#第十二批首次修订评测)。

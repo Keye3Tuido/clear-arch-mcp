@@ -139,15 +139,15 @@ def link(root: Path, graph: Graph, inventory: list[str] | None = None, *, is_doc
     return issues
 
 
-def _test_reviews(root, base, tests, uses, facts, defaults, fields, reviews, limits):
-    if uses or fields:
+def _test_reviews(root, base, tests, uses, facts, defaults, fields, reviews, limits, excluded):
+    if uses or fields or excluded:
         def changed(path, at, old, new):
             behavior.test_default(defaults, path, at, old, new, limits)
 
         additions = project_metadata.test_additions(root, base, tests, limits, "condition",
                                                    replacements=changed if fields else None)
-        if uses:
-            reviews.extend(behavior.condition_reviews(uses, facts, additions, navigation.current_manual, limits))
+        if uses or excluded:
+            reviews.extend(behavior.condition_reviews(uses, facts, additions, navigation.current_manual, limits, excluded))
         if fields:
             # Contrast checks can stop before reaching a later default change.
             for _ in additions:
@@ -363,7 +363,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
         changed_tests = sorted(navigation.test_paths(scope))
         changes.input_assertions = input_policy.asserted_fields(
             project_metadata.test_additions(root, base, changed_tests, limits, "behavior"), limits)
-    _test_reviews(root, base, tests, uses, facts, defaults, test_fields, reviews, limits)
+    _test_reviews(root, base, tests, uses, facts, defaults, test_fields, reviews, limits, changes.excluded_hooks)
     reviews.extend(behavior.revision_reviews(changes.revision_guards, facts, navigation.current_manual, limits))
     reviews.extend(error_contracts.reviews(errors, facts, lines, navigation.current_manual, limits))
     if changes.boundaries and any(f["kind"] == "doc.file" and navigation.current_manual(f["file"]) for f in facts):

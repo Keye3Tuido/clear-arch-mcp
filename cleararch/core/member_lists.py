@@ -108,7 +108,67 @@ def _manuals(facts, owners, public):
     return groups
 
 
-def reviews(changes, facts, read, files, public, limits):
+_PAIR = re.compile(r"\s*if\s*\((\w+)\.(\w+)\s*(\|\||&&)\s*\1\.(\w+)\)\s*\{\s*")
+_INNER = re.compile(r"\s*if\s*\((\w+)\.(\w+)(?:\s*&&\s*[^{};|]+)?\)\s*\{\s*")
+
+
+def _branch(path, owner, new, peers, code, lines, read, files, limits):
+    """Keep a local enclosing condition as evidence, without inferring the outcome."""
+    paths = [p for p in code if Path(p).parent == Path(path).parent
+             and Path(p).stem == owner and p.endswith((".js", ".mjs", ".cjs", ".ts"))]
+    if len(paths) != 1 or len(new) != 1:
+        return
+    source, = paths
+    if source not in files:
+        if len(files) >= 4:
+            limits.add("member_list_budget")
+            return
+        files[source] = read(source).decode("utf-8-sig", "replace").splitlines()
+    if not files[source]:
+        limits.add("member_list_unverified")
+        return
+    masked = _TOKEN.sub(lambda m: "0" + "\n" * m[0].count("\n"), "\n".join(files[source]))
+    rows = masked.split("\n")
+    found = None
+    for i, row in enumerate(rows):
+        if (source, i + 1) not in lines or len(row) > 512:
+            continue
+        inner = _INNER.fullmatch(row)
+        if not inner or inner[2] not in new:
+            continue
+        for j in range(i - 1, max(-1, i - 6), -1):
+            if len(rows[j]) > 512:
+                break
+            if pair := _PAIR.fullmatch(rows[j]):
+                receiver, left, op, right = pair.groups()
+                if receiver == inner[1] and left != right and {left, right} <= peers:
+                    if found:
+                        return
+                    found = dict(condition_file=source, condition_line=j + 1, member_line=i + 1,
+                                 condition_keys=[left, right], operator=op)
+                break
+            if rows[j].strip() and not re.fullmatch(r"\s*const \w+ = \w+\([\w., ]*\);?\s*", rows[j]):
+                break
+    return found
+
+
+def _mentions(facts, page, start):
+    end, item = 0, False
+    for f in facts:
+        if f["file"] != page or f["line"] < start:
+            continue
+        d = f["detail"]
+        if f["kind"] == "doc.unit":
+            if f["line"] == start:
+                item = d["type"] == "item"
+            elif item or d["type"] == "heading":
+                break
+            end = d["end"] if d["type"] in ("paragraph", "item") else 0
+        elif f["kind"] == "doc.mention" and f["line"] <= end:
+            yield d["name"]
+
+
+def reviews(changes, facts, read, files, public, limits, code, lines):
     if not changes or "member_list_budget" in limits:
         return
     added = {(page, line, key) for page, line, key, sign, _ in changes if sign == "+"}
@@ -152,7 +212,14 @@ def reviews(changes, facts, read, files, public, limits):
             continue
         path, owner, new, peers, keys = candidates[0]
         missing = sorted(new.keys() - keys.keys(), key=new.get)
+        branch = _branch(path, owner, new, peers, code, lines, read, files, limits)
         if missing:
             yield dict(file=page, line=at, action="review_option_list", status="candidate",
                        target=path, target_line=new[missing[0]], edited_name=owner, missing_keys=missing,
-                       peer_lines=sorted(keys[k] for k in peers.intersection(keys))[:4])
+                       peer_lines=sorted(keys[k] for k in peers.intersection(keys))[:4], **(branch or {}))
+        elif branch:
+            key, = new
+            absent = sorted(set(branch["condition_keys"]).difference(_mentions(facts, page, keys[key])))
+            if absent:
+                yield dict(file=page, line=keys[key], action="review_member_condition", status="candidate",
+                           target=path, target_line=new[key], edited_name=key, unmentioned_keys=absent, **branch)

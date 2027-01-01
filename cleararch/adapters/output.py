@@ -384,6 +384,8 @@ def _architecture(data: dict) -> list[str]:
                     elif row["action"] == "review_option_scope":
                         cases = ", ".join(f"{c['file']}:{c['line']}" for c in row["test_cases"])
                         marker += f" [verify {row['edited_name']} across cases at {cases}]"
+                    elif row["action"] == "review_member_condition":
+                        marker += f" [verify {row['edited_name']} for {', '.join(row['unmentioned_keys'])}]"
                     elif row["action"] == "review_option_list":
                         subject = f"members of {row['edited_name']}" if row.get("edited_name") else "defaults"
                         marker += f" [check {subject} for {', '.join(row['missing_keys'])}]"
@@ -479,6 +481,10 @@ def _architecture(data: dict) -> list[str]:
                     other = [str(n) for n in row.get("related_lines", ()) if (row["file"], n) not in visible]
                     if other:
                         marker += f" [other matches on this page: {', '.join(other)}]"
+                    if "condition_keys" in row:
+                        condition = (" " + row["operator"] + " ").join(row["condition_keys"])
+                        marker += (f" [check {condition} at {row['condition_file']}:{row['condition_line']}"
+                                   f" before line {row['member_line']}]")
                     lines.append(f"{row['action']} {row['file']}:{row['line']}{target}{marker}")
             if plan := docs.get("plan"):
                 lines.append(f"Review {plan['total']} items across {plan['selected_files']} selected documents. "

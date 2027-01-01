@@ -401,7 +401,8 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     reviews.extend(call_examples.form_reviews(forms, facts, navigation.current_manual, read_signature, files, limits))
     reviews.extend(return_contracts.grouped_reviews(grouped, facts, read_contract, files,
                                                     navigation.current_manual, limits))
-    reviews.extend(member_lists.reviews(members, facts, read_contract, files, navigation.current_manual, limits))
+    reviews.extend(member_lists.reviews(members, facts, read_contract, files, navigation.current_manual, limits,
+                                       code, lines))
     replacements.bind(facts, reviews, limits)
     reviews.extend(reference_review.review(root, base, facts, references, hunks, limits, replacements))
     replacements.pairs.clear()

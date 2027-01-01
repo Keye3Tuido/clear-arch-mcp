@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 1 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 2 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 通过声明行区分成员清单与默认配置 Reason: 用户按缺失成员和同级参照行定位手册，声明行标明核对入口。清单只表示需复核，不代表语义完整。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 沿用现有选项清单和读取额度 Reason: 新增模块通过原有复核入口和选项清单交付结果，复用已读取的声明及文档事实，不改变依赖边。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 独立模块核对新增成员和已有同组条目 Reason: 差异入口收集候选，成员模块判断所有者与同级证据。输出只负责区别配置默认值与类型声明提示。
-- **DEP-07** [evidence matches] (2027-01-01, agent): 成员清单仅输出相对路径、名称和行号 Reason: 类型声明解析与文档事实比对均在核心内部完成。界面不接收声明正文或解析器对象。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 提示区分已识别的外层判断与手册未点名的成员 Reason: 条件和使用位置分别给出，调用方可直接核对两处分支，无需访问内部解析状态。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 在现有成员检查中附加可选条件证据 Reason: 复用原文档事实和读取预算，不改领域依赖和评分规则。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 成员归属、分支和正文核对由成员模块统一处理 Reason: 文档入口提供已有变更范围，输出层只展示候选，不推断条件。
+- **DEP-07** [evidence matches] (2027-01-01, agent): 条件证据只含路径、行号、成员名和运算符 Reason: 解析对象保留在核心模块，展示层只接收普通字典、列表和标量。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 仅在本轮复用已读取的签名字节，保持现有缓存失效条件 Reason: 新增读取结果按请求传递，不加入全局状态。保留现有单项缓存的根路径、对象和内容摘要校验。Typer额外读取61806字节。

@@ -2914,6 +2914,31 @@ class OrdinaryMaintenance(Knowledge):
         self.assertIn("member_list_budget", data["architecture"]["documents"]["discovery_limits"])
         self.assertIn("Partial member comparison", summary)
 
+    def test_member_lists_branch_requires_same_receiver_and_local_prose(self):
+        source = "export interface Panel {\n  wide: boolean;\n  tall: boolean;\n}\n"
+        manual = "# Panel\n\n## wide\n\nUses `tall`.\n\n## tall\n"
+        self.write("index.d.ts", source)
+        self.write("Panel.js", "export function run(cfg) {\n}\n")
+        self.write("readme.md", manual)
+        self.commit()
+        self.write("index.d.ts", source.replace("}", "  resize: boolean;\n}"))
+        draft = manual + "\n## resize\n\nSee `wide`.\n\n```js\ncfg.tall\n```\n"
+        self.write("readme.md", draft)
+        branch = "if (cfg.wide && cfg.tall) {\n  if (cfg.resize) {\n    change()\n  }\n}\n"
+
+        def rows(body):
+            self.write("Panel.js", "export function run(cfg) {\n" + body + "}\n")
+            return [r for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_member_condition"]
+
+        for invalid in ("/*\n" + branch + "*/\n", branch.replace("cfg.resize", "other.resize"),
+                        branch.replace("cfg.tall", "cfg.tall || cfg.extra"), branch + branch):
+            self.assertEqual(rows(invalid), [])
+        row, = rows(branch)
+        self.assertEqual((row["operator"], row["unmentioned_keys"]), ("&&", ["tall"]))
+        self.write("readme.md", draft.replace("See `wide`.", "Requires `wide` and `tall`."))
+        self.assertEqual(rows(branch), [])
+
     def test_member_lists_require_qualified_definitions_under_the_owner(self):
         source = "export const colors: {\n  blue: string;\n  green: string;\n};\n"
         manual = "# `paint.colors` (Object)\n\n- `paint.colors.blue`: Sky\n- `paint.colors.green`: Leaf\n"

@@ -1121,7 +1121,7 @@ class HistoricalChanges(Documents):
         self._field_comments("conf", "83e267178fb6d19e6447eb3ac3ed0ce5ea1258a0",
                              "source/types.ts", "readme.md", [(108, "schema", [54])])
 
-    def _member_list(self, name, rev, source, page, at, expected):
+    def _member_list(self, name, rev, source, page, at, expected, implementation=None):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / name
         if not repo.is_dir():
             self.skipTest(f"requires {name} under ARCH4DOCS_HISTORY")
@@ -1132,15 +1132,27 @@ class HistoricalChanges(Documents):
         def rows():
             docs = service.context(self.root)["architecture"]["documents"]
             return [r for r in docs.get("maintenance", {}).get("items", [])[:10]
-                    if r["action"] == "review_option_list" and r["file"] == page]
+                    if r["action"] in ("review_option_list", "review_member_condition") and r["file"] == page]
 
+        if implementation:
+            restore(rev + "^", implementation)
         for path in (source, page):
             restore(rev + "^", path)
         self.commit()
         restore(rev, source)
+        if implementation:
+            restore(rev, implementation)
         row, = rows()
         self.assertEqual((row["line"], row["missing_keys"]), (at, expected))
         self.assertGreaterEqual(len(row["peer_lines"]), 2)
+        if implementation:
+            self.assertEqual((row["condition_file"], row["condition_line"], row["member_line"]),
+                             (implementation, 328, 330))
+            self.assertEqual((row["condition_keys"], row["operator"]), (["asObject", "formatters"], "||"))
+            original = (self.root / page).read_text(encoding="utf-8")
+            self.write(page, original + "\n### `reportCaller`\n\nCheck `asObject` mode.\n")
+            pending, = rows()
+            self.assertEqual(pending["unmentioned_keys"], ["formatters"])
         restore(rev, page)
         self.assertEqual(rows(), [])
 
@@ -1150,7 +1162,7 @@ class HistoricalChanges(Documents):
 
     def test_member_list_pino_browser(self):
         self._member_list("pino", "ebe4ac2fef804c02f1d6e69bc0494fcdecd7cebf",
-                          "pino.d.ts", "docs/browser.md", 10, ["reportCaller"])
+                          "pino.d.ts", "docs/browser.md", 10, ["reportCaller"], "browser.js")
 
     def test_member_list_retry_ignores_removed_example(self):
         self._member_list("p-retry", "6a898279685699ed3934a402c84d7d5e44ccff4e", "index.d.ts", "readme.md",

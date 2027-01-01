@@ -511,8 +511,8 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
                     if len(conditions) > 3:
                         limits.add("fragment_budget")
                 result["release_fragments"] = fragments
-        extras = {}
-        metadata = (project_metadata.changes(root, doc_base, limits, extras, dirty)
+        extras, bounds = {}, {}
+        metadata = (project_metadata.changes(root, doc_base, limits, extras, dirty, bounds)
                     if ordinary and dirty.intersection({"pyproject.toml", "setup.py"}) else ({}, set()))
         module = (project_metadata.package_changes(root, doc_base, limits, metadata[0])
                   if ordinary and "package.json" in dirty else None)
@@ -538,7 +538,7 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
                                                    limits))
         evidence = navigation.option_evidence(root, facts, hints, returns, limits, paths_changed, metadata, growth,
                                               extras, module, changes, replacements if cross_file else None, recipes,
-                                              published, edited)
+                                              published, edited, bounds)
         highlights = call_examples.highlight_checks(
             facts, dirty, edited, navigation.current_manual,
             lambda p, size: ports.storage().source(root, Path(p), size) if navigation.code_paths([p]) else b"",

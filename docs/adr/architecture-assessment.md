@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 2 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 4 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 分开提供被排除类型、钩子和测试位置 Reason: 调用者能沿两个独立位置核对声明和测试，输出不把测试标题视为已验证的行为。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 扩展已有测试条件识别流程 Reason: 共享一次有界测试差异和标题索引，沿用清单优先级与三条提示上限。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 测试与注释的排除条件由行为模块核对 Reason: 入口只传送同一批变更和测试差异，适配器展示待复核的例外并说明边界。
-- **DEP-07** [evidence matches] (2027-01-01, agent): 钩子复核只交付文件位置和标识符 Reason: 领域清单不接收测试源码、正则对象或存储接口。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 安装复核分别显示原下限与目标范围 Reason: 按依赖名定位同一行的多个约束，使用者可直接比对元数据位置和上下限。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 复用 setup.py 解析和文档读取额度 Reason: 扩展既有静态元数据比对，清单按依赖名去重，避免同一行的第二项约束丢失。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 元数据解析、手册查找和清单输出分离 Reason: 项目元数据提供新旧版本，导航模块复用已校验段落，清单逐项保留同一行的不同依赖。
+- **DEP-07** [evidence matches] (2027-01-01, agent): 安装范围仅传递名称、版本字符串和行号 Reason: AST 节点留在元数据解析模块，文档定位与输出使用简单结构。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 仅在本轮复用已读取的签名字节，保持现有缓存失效条件 Reason: 新增读取结果按请求传递，不加入全局状态。保留现有单项缓存的根路径、对象和内容摘要校验。Typer额外读取61806字节。

@@ -404,8 +404,30 @@ def _recipe_examples(lines, start, end, recipes):
             yield number, at, exact
 
 
+_MINIMUM = re.compile(r"(?<![\w.-])([a-zA-Z0-9][a-zA-Z0-9._-]{0,63})\s+(\d+(?:\.\d+){1,2})\+")
+
+
+def _version_triplet(number):
+    return number + ".0" if number.count(".") == 1 else number
+
+
+def _setup_requirements(text, bounds):
+    if not re.match(r"^\s*(?:Requires?|Needs?)\s+", text, re.I):
+        return
+    for match in _MINIMUM.finditer(text.splitlines()[0]):
+        change = bounds.get(match[1].lower())
+        if not change:
+            continue
+        old, floor, ceiling, at = change
+        actual = _version_triplet(match[2])
+        if (actual == _version_triplet(old) and actual != _version_triplet(floor)
+                or ceiling and actual == _version_triplet(floor)):
+            yield dict(target="setup.py", target_line=at, edited_name=match[1], previous_floor=match[2],
+                       required_range=">=" + floor + (",<" + ceiling if ceiling else ""))
+
+
 def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth, extras, module, changes,
-                    replacements, recipes, published=(), edited=()):
+                    replacements, recipes, published=(), edited=(), bounds=None):
     """Read verified public examples and paragraphs under one shared budget."""
     neighbors, groups, configs, sentences, removed_env, flags, declarations = growth
     api_rows = {}
@@ -422,7 +444,8 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
     if changes.limited:
         limits.add("behavior_budget")
     contracts, requirements = changes.contracts, changes.requirements
-    if extras or any(growth) or search or contracts or requirements:
+    entries = {"readme.md", "docs/index.md", "doc/index.md", "docs/readme.md", "doc/readme.md"} if bounds else set()
+    if extras or any(growth) or search or contracts or requirements or bounds:
         public = {f["file"] for f in facts if f["kind"] == "doc.file" and not _private(Path(f["file"]))}
         if neighbors or groups or extras:
             for row in additions.evidence(facts, public, neighbors, groups, extras):
@@ -470,7 +493,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
     option_docs = {p for p, _ in locations}
     for (page, at), info in locations.items():
         yield page, at, info, "public_option"
-    if not (mirrors or inputs or ranges or mode or exports or properties or counts or options or constructors or hints or paths or runtime or removed or eligible or prose or module
+    if not (bounds or mirrors or inputs or ranges or mode or exports or properties or counts or options or constructors or hints or paths or runtime or removed or eligible or prose or module
             or search or restrictions or removed_env or copies or contracts or requirements or api_rows or recipes or packages):
         return
     heading_links = defaultdict(list)
@@ -523,7 +546,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
         if f["kind"] == "doc.unit" and name in public and d.get("prose_spans", ()) is not None:
             section = name, d["section"]
             ordinary = d["type"] in ("paragraph", "warning")
-            compare = ordinary and (search or restrictions and not doc_plan.is_archive(name))
+            compare = ordinary and (name.lower() in entries or search or restrictions and not doc_plan.is_archive(name))
             contract = (ordinary or d["type"] == "quote") and (section in contracts or section in requirements)
             if (compare or contract) and section not in ignored:
                 units[name].append((line, d))
@@ -546,7 +569,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
         if f["kind"] == "doc.file":
             if name in related_fields or name in tables or name in mirrors or name in published and name in inputs:
                 files_by_name[name] = d["hash"]
-            if ((search or contracts or requirements or restrictions or patterns or module or eligible or name in prose
+            if ((name.lower() in entries or search or contracts or requirements or restrictions or patterns or module or eligible or name in prose
                  or name in linked or commands or name in api_rows or recipes or constructors or options or name in ranges or name in inputs
                  or targets or name in packages or name in counts or name in properties or name in exports or name in mode_pages)
                     and not _private(Path(name))):
@@ -697,6 +720,9 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                     continue
                 calls = {} if search and search.events else None
                 text = _prose(source, unit.get("prose_spans", ()), captions=False, flags=True, identifiers=calls)
+                if name.lower() in entries:
+                    for requirement in _setup_requirements(text, bounds):
+                        yield name, start, requirement, "setup_requirement"
                 if contract and contract[3] == "return_contract":
                     if return_contracts.matches(text, contract[2]):
                         yield name, start, contract[:2], "return_contract"
@@ -712,6 +738,8 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             else:
                 if search:
                     search.limited = True
+                if name.lower() in entries:
+                    limits.add("manifest_dependencies_unavailable")
                 if restrictions:
                     limits.add("support_budget")
                 if (name, unit["section"]) in requirements:

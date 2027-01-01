@@ -169,6 +169,10 @@ python -m unittest discover -s tests -t .
 
 ### Arch4Docs 的测试语料
 
+[第十三批首次修订评测](docs/arch4docs.md#第十三批首次修订评测) 使用 5 Monkeys Agency AB 的 [RESPX 57d8c29](https://github.com/lundberg/respx/tree/57d8c29705fdbbaeb5cd216f1ea3bb0386d7ba16)（[BSD-3-Clause](https://github.com/lundberg/respx/blob/57d8c29705fdbbaeb5cd216f1ea3bb0386d7ba16/LICENSE.md)）及 James Halliday 和贡献者的 [Yargs 3f99b82](https://github.com/yargs/yargs/tree/3f99b828f79b0e3a75acc9be0ce9eac571e6e363)（[MIT](https://github.com/yargs/yargs/blob/3f99b828f79b0e3a75acc9be0ce9eac571e6e363/LICENSE)）。仅在临时副本分析历史差异，未执行或分发上游代码和手册。
+
+依赖范围复测使用 RESPX [179deb9](https://github.com/lundberg/respx/commit/179deb9b6e83061b6741ef74e1586664440fbaa6) 及父版本。将 `ARCH4DOCS_HISTORY` 指向包含 `respx` 仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges -k respx_setup_requirement`。测试读取本地 Git 的 `setup.py`、`README.md` 和 `docs/index.md`，检查只更新最低版本后是否还会提示缺失的上限。
+
 [钩子例外复核](docs/arch4docs.md#钩子例外复测) 使用 Sindre Sorhus 的 Got [d6fb3bd](https://github.com/sindresorhus/got/commit/d6fb3bda78137b03a57d4ab85be144b9f54f9944) 及父版本（[MIT](https://github.com/sindresorhus/got/blob/d6fb3bda78137b03a57d4ab85be144b9f54f9944/license)）。将 `ARCH4DOCS_HISTORY` 指向含 `got` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges -k got_hook_exception`。测试只从本地 Git 读取异常声明、Promise 测试文件及异常和钩子两页手册，不执行或分发上游代码与文档。
 
 [第十二批首次修订评测](docs/arch4docs.md#第十二批首次修订评测) 取自 Sindre Sorhus 的 [Conf 4b48955](https://github.com/sindresorhus/conf/tree/4b4895551419a7aa162048b45a70cc605cc789df)（[MIT](https://github.com/sindresorhus/conf/blob/4b4895551419a7aa162048b45a70cc605cc789df/license)）和 Matteo Collina、David Mark Clements 及其他贡献者的 [Pino 180d249](https://github.com/pinojs/pino/tree/180d2494d079d110586f097132a76dbc86764874)（[MIT](https://github.com/pinojs/pino/blob/180d2494d079d110586f097132a76dbc86764874/LICENSE)）。在本地临时副本中比较父版本、生产变更和独立首稿。未执行上游代码，也未将上游源码、手册或附件打包进测试。采样和评分方法见评测记录。

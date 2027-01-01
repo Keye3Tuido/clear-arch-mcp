@@ -1027,6 +1027,34 @@ class HistoricalChanges(Documents):
         self.assertEqual((row["file"], row["line"], row["edited_name"]), ("readme.md", 737, "throwHttpErrors"))
         self.assertEqual((row["target_line"], row["positive_line"], row["negative_line"]), (666, 110, 95))
 
+    def test_respx_setup_requirement_keeps_missing_upper_bound(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "respx"
+        if not repo.is_dir():
+            self.skipTest("requires respx under ARCH4DOCS_HISTORY")
+        rev = "179deb9b6e83061b6741ef74e1586664440fbaa6"
+        pages = ("README.md", "docs/index.md")
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        def rows():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [r for r in docs.get("maintenance", {}).get("items", [])[:10]
+                    if r["action"] == "review_setup_requirement"]
+
+        for path in ("setup.py", *pages):
+            self.write(path, read(rev + "^", path))
+        self.commit()
+        self.write("setup.py", read(rev, "setup.py"))
+        self.assertEqual(len(rows()), 4)
+        for page in pages:
+            self.write(page, read(rev, page))
+        self.assertEqual({(r["file"], r["line"], r["required_range"]) for r in rows()},
+                         {(pages[0], 81, ">=0.25.0,<0.28.0"), (pages[1], 71, ">=0.25.0,<0.28.0")})
+        for page in pages:
+            self.write(page, read(rev, page).replace(b"0.25+", b">=0.25.0,<0.28.0"))
+        self.assertFalse(rows())
+
     def test_got_hook_exception_requires_the_hook_page(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "got"
         if not repo.is_dir():

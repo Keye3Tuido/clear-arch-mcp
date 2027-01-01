@@ -308,8 +308,34 @@ def _unique(pairs):
     return obj
 
 
+_RANGE = re.compile(r"\s*([a-zA-Z0-9][a-zA-Z0-9._-]{0,63})\s*>=\s*(\d{1,4}(?:\.\d{1,4}){1,2})"
+                    r"(?:\s*,\s*<\s*(\d{1,4}(?:\.\d{1,4}){1,2}))?\s*")
+
+
+def _setup_bounds(fields):
+    versions = {}
+    python = fields.get("python_requires")
+    if isinstance(python, ast.Constant) and (match := _FLOOR.fullmatch(str(python.value))):
+        versions["python"] = (match[1], None, python.lineno)
+    deps = fields.get("install_requires")
+    if deps is None:
+        return versions, True
+    if not isinstance(deps, (ast.List, ast.Tuple)) or len(deps.elts) > 128:
+        return versions, False
+    dependencies = {}
+    for node in deps.elts:
+        if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+            return versions, False
+        match = _RANGE.fullmatch(node.value)
+        if not match or match[1].lower() in dependencies or match[1].lower() == "python":
+            return versions, False
+        dependencies[match[1].lower()] = (match[2], match[3], node.lineno)
+    versions.update(dependencies)
+    return versions, True
+
+
 def _setup_groups(body):
-    """Read just literal project and extra names from a direct setuptools call."""
+    """Read literal requirements and extra names from a direct setuptools call."""
     try:
         tree = ast.parse(body)
     except SyntaxError as exc:
@@ -333,7 +359,7 @@ def _setup_groups(body):
     if None in fields or not isinstance(name, ast.Constant) or not isinstance(name.value, str):
         raise ValueError("dynamic package name")
     if groups is None:
-        return name.value, ()
+        return name.value, (), _setup_bounds(fields)
     if not isinstance(groups, ast.Dict) or len(groups.keys) > 64:
         raise ValueError("dynamic optional groups")
     result = []
@@ -346,14 +372,19 @@ def _setup_groups(body):
                                   for e in entries):
             raise ValueError("dynamic requirements")
         result.append(key.value)
-    return name.value, result
+    return name.value, result, _setup_bounds(fields)
 
 
-def _setup_extras(root, base, limits):
+def _setup_extras(root, base, limits, bounds):
     pair = manifest_pair(root, base, "setup.py", _setup_groups, limits)
     if pair:
-        (name, old), (current, new) = pair
+        (name, old, (prior, verified)), (current, new, (now, complete)) = pair
         if name == current and _NAME.fullmatch(name):
+            if not verified or not complete:
+                limits.add("manifest_dependencies_unavailable")
+            for key in prior.keys() & now.keys():
+                if prior[key][:2] != now[key][:2]:
+                    bounds[key] = prior[key][0], *now[key]
             return _expanded_groups(name, old, new)
     return {}
 
@@ -413,14 +444,14 @@ def package_changes(root, base, limits, floors):
     return None
 
 
-def changes(root, base, limits, extras, dirty):
+def changes(root, base, limits, extras, dirty, bounds):
     """Compare public requirements and collect optional group names without storing their values."""
     empty = {}, set()
     pair = manifest_pair(root, base, _FILE, _project, limits) if _FILE in dirty else None
     if "setup.py" in dirty:
         # Tool-only TOML edits can accompany a change to setuptools metadata.
         if _FILE not in dirty or (tomllib and pair and not any(pair)):
-            extras.update(_setup_extras(root, base, limits))
+            extras.update(_setup_extras(root, base, limits, bounds))
         else:
             limits.add("setup_comparison_skipped")
     if not pair:

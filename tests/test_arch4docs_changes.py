@@ -3487,6 +3487,33 @@ class OrdinaryMaintenance(Knowledge):
         self.write("modes.py", table % ', "short": Short')
         self.assertFalse(labels())
 
+    def test_setup_requirement_checks_each_bound_without_evaluating_code(self):
+        base = ("from setuptools import setup\n"
+                "setup(name='demo', python_requires='>=3.9', install_requires=['widget>=2.0.0'])\n"
+                "raise RuntimeError('static only')\n")
+        line = "Requires Python 3.9+ and Widget 2.0+.\n"
+        self.write("setup.py", base)
+        self.write("README.md", line + "\nPreviously Widget 2.0+.\n\n```\n" + line + "```\n")
+        self.write("docs/history.md", line)
+        self.commit()
+
+        def rows():
+            return [r for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_setup_requirement"]
+
+        changed = base.replace("3.9", "3.10").replace("2.0.0", "2.1.0,<3.0")
+        self.write("setup.py", changed)
+        self.assertEqual([(r["line"], r["edited_name"], r["required_range"]) for r in rows()],
+                         [(1, "Python", ">=3.10"), (1, "Widget", ">=2.1.0,<3.0")])
+        self.write("README.md", "Requires Python 3.10+ and Widget 2.1+.\n")
+        self.assertEqual([r["edited_name"] for r in rows()], ["Widget"])
+        self.write("README.md", "Requires Python 3.10+ and Widget >=2.1,<3.0.\n")
+        self.assertFalse(rows())
+        self.write("README.md", "Requires Widget 2.0+.\n")
+        self.write("setup.py", changed.replace("['widget>=2.1.0,<3.0']", "get_deps()"))
+        self.assertFalse(rows())
+        self.assertIn("manifest_dependencies_unavailable", self.view()["discovery_limits"])
+
     def test_static_setup_expansion_checks_real_restrictions_without_running_setup(self):
         source = ("import setuptools as st\nraise RuntimeError('must not run')\n"
                   "st.setup(name='lib', extras_require={'one': 'x', 'two': ['y']})\n")

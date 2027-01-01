@@ -171,7 +171,6 @@ class Replacements:
                         and re.match(r"[\w.-]+ [\w-]", prior) and prior.split()[0] == match[1].split(" ")[0]):
                     self.commands[prior] = pos
         self.pins = package_edits.collect(self.pairs, facts, limits, self.excluded)
-        self.pairs.clear()
 
     def package_pages(self, facts, public):
         return package_edits.locations(self.pins, facts, public, self.skipped)

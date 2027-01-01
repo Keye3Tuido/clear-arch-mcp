@@ -264,6 +264,12 @@ def _architecture(data: dict) -> list[str]:
                             marker += f" [compare parameter lines {', '.join(map(str, row['parameter_lines']))}]"
                     elif row["action"] == "review_removed_terms":
                         marker += f" [check {row['removed_count']} omitted list terms at Git base line {row['base_lines'][0]}]"
+                    elif row["action"] == "review_link_scope":
+                        marker += (f" [link now points one level deeper. Compare Git base line {row['base_line']}"
+                                   " with the scope of the surrounding text")
+                        if "definition_line" in row:
+                            marker += f" and definition at line {row['definition_line']}"
+                        marker += "]"
                     elif row["action"] == "review_removed_references":
                         if row.get("removed", {}).get("highlight"):
                             marker += " [included example lost its highlight selection]"

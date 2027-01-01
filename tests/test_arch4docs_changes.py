@@ -2662,6 +2662,57 @@ class OrdinaryMaintenance(Knowledge):
         self.write("guide.md", "\n\n".join(rows[:3] + [t.replace("`rain`", "") for t in rows[3:]]))
         self.assertNotIn("review_removed_terms", str(self.view().get("maintenance")))
 
+    def test_link_scope_tracks_unchanged_uses_across_line_endings_and_insertions(self):
+        original = ("# Links\n\n[All widgets][all]\n\n[Tabs][tabs]\n\n"
+                    "[all]: https://example.org/2.1/widgets.html\n"
+                    "[tabs]: https://example.org/2.1/widgets.html#tabs\n")
+        self.write("guide.md", original.replace("\n", "\r\n").encode())
+        self.commit()
+        new = "\n" + original.replace("2.1/widgets.html#tabs", "docs/5.3/widgets/tabs/").replace(
+            "2.1/widgets.html", "docs/5.3/widgets/alerts/")
+        self.write("guide.md", new.encode())
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            rows = docs["maintenance"]["items"]
+            row, = [r for r in rows if r["action"] == "review_link_scope"]
+            self.assertEqual((row["base_line"], row["line"], row["definition_line"]), (3, 4, 8))
+            self.assertNotIn("example.org", str(row))
+            self.assertTrue(any(r["action"] == "review_removed_references" for r in rows))
+        for text in (new.replace("widgets/alerts/", "widgets/"), new.replace("widgets/alerts/", "widgets/index.html"),
+                     new.replace("[all]\n", "[all]  \n"), new.replace("[All widgets]", "[Alerts]"),
+                     new + "\n[other]: https://example.org/docs/5.3/widgets/alerts/\n"):
+            self.write("guide.md", text.encode())
+            self.assertNotIn("review_link_scope", str(self.view().get("maintenance")))
+
+    def test_link_scope_inline_requires_a_single_replacement_and_plain_same_host_path(self):
+        url = "https://example.org/docs/v1/api/"
+        body = f"[API]({url})\n\nAnother [API]({url})\n"
+        self.write("guide.md", body)
+        self.commit()
+        child = "https://example.org/docs/v2/api/functions/"
+        self.write("guide.md", body.replace(url, child, 1))
+        row, = [r for r in self.view()["maintenance"]["items"] if r["action"] == "review_link_scope"]
+        self.assertEqual(row["line"], 1)
+        self.assertNotIn("definition_line", row)
+        for alternate in (child + "?token=private", child.replace("example.org", "other.org"),
+                          child.replace("functions/", ""), child + "#function", child + "../"):
+            self.write("guide.md", body.replace(url, alternate, 1))
+            self.assertNotIn("review_link_scope", str(self.view().get("maintenance")))
+        self.write("guide.md", body.replace(url, child, 1).replace("[API]", "[Functions]", 1))
+        self.assertNotIn("review_link_scope", str(self.view().get("maintenance")))
+
+    def test_link_scope_bounds_candidates_without_dropping_removal_review(self):
+        uses = "".join(f"[Section {i}][s{i}]\n\n" for i in range(17))
+        refs = "".join(f"[s{i}]: https://example.org/guide/{i}/\n" for i in range(17))
+        self.write("guide.md", uses + refs)
+        self.commit()
+        self.write("guide.md", uses + refs.replace("/\n", "/item/\n"))
+        first, second = self.view(), self.view(offset=12)
+        self.assertIn("link_scope_budget", first["discovery_limits"])
+        rows = first["maintenance"]["items"] + second["maintenance"]["items"]
+        matches = [r["definition_line"] for r in rows if r["action"] == "review_link_scope"]
+        self.assertEqual(len(set(matches)), 16)
+        self.assertTrue(any(r["action"] == "review_removed_references" for r in rows))
+
     def test_removed_references_report_base_positions_without_disclosing_destinations(self):
         original = ("# Guide\n\n[Details](https://example.org/guide?private=old-value)\n"
                     "![Map](assets/map.png)\n[Download](files/manual.zip)\n\nKeep this.\n")

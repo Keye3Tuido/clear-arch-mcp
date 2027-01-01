@@ -210,7 +210,8 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     try:
         patch = ports.vcs().run(root, "-c", "core.quotePath=false", "--literal-pathspecs", "diff",
                                 "--relative", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
-                                "--diff-filter=M", "--full-index", "--dst-prefix=b/", "-U0", base, "--", *sorted(pages))
+                                "--diff-filter=M", "--full-index", "--dst-prefix=b/", "--ignore-cr-at-eol",
+                                "-U0", base, "--", *sorted(pages))
     except (ports.VcsError, OSError):
         return incomplete()
     lines = set()
@@ -399,6 +400,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
                                                     navigation.current_manual, limits))
     replacements.bind(facts, reviews, limits)
     reviews.extend(reference_review.review(root, base, facts, references, hunks, limits, replacements))
+    replacements.pairs.clear()
     if removed_read:
         for path, oid in env_sources.items():
             candidates.setdefault(path, (oid, False))

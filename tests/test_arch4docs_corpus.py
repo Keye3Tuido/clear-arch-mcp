@@ -1087,6 +1087,28 @@ class HistoricalChanges(Documents):
         self._source_copy("execa", "e8bab97df3e054eff65ecf28d161d3952c6b25e3", "types/ipc.d.ts",
                           "docs/api.md", [(145, 57, "paragraph"), (314, 91, "paragraph")])
 
+    def test_framework_link_scope_distinguishes_overview_from_fragment_migration(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "django-rest-framework"
+        if not repo.is_dir():
+            self.skipTest("requires django-rest-framework under ARCH4DOCS_HISTORY")
+        rev, page = "a17a4472e193845bfcab5114b8f8e81a503e4eaa", "docs/topics/browsable-api.md"
+
+        def read(version):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + page])
+
+        def reviews():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [r for r in docs["maintenance"]["items"] if r["action"] == "review_link_scope"]
+
+        self.write(page, read(rev + "^").replace(b"\n", b"\r\n"))
+        self.commit()
+        corrected = read(rev)
+        self.write(page, corrected.replace(b"/components/\n", b"/components/alerts/\n"))
+        row, = reviews()
+        self.assertEqual((row["line"], row["definition_line"]), (147, 223))
+        self.write(page, corrected)
+        self.assertEqual(reviews(), [])
+
     def test_framework_asset_notices_separate_icons_from_bundles(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "django-rest-framework"
         if not repo.is_dir():

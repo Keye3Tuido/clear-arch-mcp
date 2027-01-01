@@ -113,6 +113,8 @@ INSTRUCTIONS = (
     "For review_option_range verify the type and listed values together against the implementation. "
     "For review_removed_terms compare base_lines with the rewritten paragraph. Preserve unrelated facts and "
     "conditions. Verify removals or moves before restoring omitted items. "
+    "For review_link_scope compare the surrounding claim with the child page and definition_line if present. "
+    "Verify that a link covering a whole topic still reaches an overview. A deeper path alone proves no error. "
     "For review_removed_references use base_lines in the Git base to verify intentional changes or moves. "
     "When additional_base_lines is present, inspect the full diff. Restore accidental losses without adding provenance links. "
     "For review_deprecation check compatibility, version, examples and contents in each applicable guide. "

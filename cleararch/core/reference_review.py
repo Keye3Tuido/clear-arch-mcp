@@ -1,4 +1,6 @@
 """Compare resources in an edited page with its Git base. Never return old destinations."""
+import re
+
 from cleararch.domain import documents
 
 from . import ports
@@ -138,6 +140,75 @@ def _unchanged_links(prior, current, hunks, lengths):
                 yield name, line
 
 
+def _route(raw):
+    """Compare plain documentation paths only. A fragment may already name a subtopic."""
+    if len(raw) > 1024:
+        return None
+    match = re.fullmatch(r"https?://([a-zA-Z0-9.-]+)/([\w./-]+)", raw)
+    if not match:
+        return None
+    parts = match[2].removesuffix("/").split("/")
+    if any(p in ("", ".", "..") for p in parts):
+        return None
+    if parts[0] == "docs":
+        parts.pop(0)
+    if parts and re.fullmatch(r"v?[0-9]+(?:\.[0-9]+){0,3}", parts[0]):
+        parts.pop(0)
+    if not parts:
+        return None
+    parts[-1] = parts[-1].removesuffix(".html")
+    if parts[-1] in ("", "index", "overview"):
+        return None
+    return match[1].lower(), parts
+
+
+def _scope_changes(name, old, links, hunks, length, replacements, limits):
+    """Pair one unchanged use per line, even if its reference definition moved."""
+    if len(hunks) > 128 or len(old) > 8192 or len(links) > 512:
+        limits.add("link_scope_budget")
+        return
+    uses, definitions = {}, {}
+    for f in links:
+        d = f["detail"]
+        if d["role"] == "destination":
+            definitions.setdefault(d["raw"], []).append(f["line"])
+        else:
+            uses.setdefault(f["line"], []).append(d)
+    seen = set()
+    for f in old:
+        d, at = f["detail"], f["line"]
+        if (f["kind"] != "doc.link" or d["role"] != "navigation"
+                or d["syntax"] not in ("reference", "inline") or not d["raw"].startswith(("http://", "https://"))):
+            continue
+        line = _position(at, hunks, length)
+        if (len(uses.get(line, ())) != 1
+                or any(a <= line <= b for a, b in replacements.excluded.get(name, ()))):
+            continue
+        current, = uses[line]
+        raw = current["raw"]
+        if (current["role"] != "navigation" or current["syntax"] != d["syntax"]
+                or raw == d["raw"] or raw in seen):
+            continue
+        row = dict(file=name, line=line, action="review_link_scope", base_line=at, status="candidate")
+        if d["syntax"] == "reference":
+            if (any(start <= at < start + count for start, count, _, _ in hunks)
+                    or len(definitions.get(raw, ())) != 1):
+                continue
+            row["definition_line"] = definitions[raw][0]
+        else:
+            pair = replacements.pairs.get((name, line))
+            if (not pair or pair[2] != at or pair[0].count(d["raw"]) != 1
+                    or pair[0].replace(d["raw"], raw) != pair[1]):
+                continue
+        before, after = _route(d["raw"]), _route(raw)
+        if before and after and before[0] == after[0] and before[1] == after[1][:-1]:
+            if len(seen) >= 16:
+                limits.add("link_scope_budget")
+                return
+            seen.add(raw)
+            yield row
+
+
 def review(root, base, facts, names, hunks, limits, replacements):
     # Deleting a heading can break a link whose own line never changed.
     removed = replacements.anchor_pages
@@ -225,6 +296,8 @@ def review(root, base, facts, names, hunks, limits, replacements):
     for name in sorted(names):
         before = _references(prior[name])
         after = _references(current[name])
+        if any(k[0] == "external" for k in before):
+            yield from _scope_changes(name, prior[name], current[name], hunks[name], lengths[name], replacements, limits)
         missing = before.keys() - after.keys()
         if not missing:
             continue

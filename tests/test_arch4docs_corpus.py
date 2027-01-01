@@ -1104,6 +1104,58 @@ class HistoricalChanges(Documents):
         self.assertFalse(self._yargs_methods("1341519c0a3755072325e1b70f8fbaedd54c4d5b",
                                             ["lib/validation.ts", "test/validation.mjs"]))
 
+    def test_respx_method_signature_distinguishes_old_omissions(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "respx"
+        if not repo.is_dir():
+            self.skipTest("requires respx under ARCH4DOCS_HISTORY")
+        rev = "e97b67756095843691951ce31fde540ce53ffaa6"
+        src, page = "respx/models.py", "docs/api.md"
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        def rows():
+            work = service.context(self.root)["architecture"]["documents"].get("maintenance", {})
+            return [r for r in work.get("items", []) if r["action"] == "review_method_signature"]
+
+        for path in (src, page):
+            self.write(path, read(rev + "^", path))
+        self.commit()
+        self.write(src, read(rev, src))
+        row, = rows()
+        self.assertEqual((row["line"], row["target_line"], row["peer_lines"]), (136, 271, [275]))
+        self.assertEqual((row["missing_keys"], row["prior_omissions"]), (["cookies"], ["content_type", "http_version"]))
+        current = read(rev, page)
+        self.write(page, current)
+        row, = rows()
+        self.assertEqual((row["missing_keys"], row["prior_omissions"]), ([], ["http_version"]))
+        self.write(page, current.replace(b"content_type=None*", b"content_type=None, http_version=None*"))
+        self.assertFalse(rows())
+
+    def test_framework_method_signature_checks_edited_heading(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "django-rest-framework"
+        if not repo.is_dir():
+            self.skipTest("requires django-rest-framework under ARCH4DOCS_HISTORY")
+        rev = "bb7dcef19bceae1dd43c19d5a9d9dddc75868c83"
+        src, page = "rest_framework/schemas/openapi.py", "docs/api-guide/schemas.md"
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        def rows():
+            work = service.context(self.root)["architecture"]["documents"].get("maintenance", {})
+            return [r for r in work.get("items", []) if r["action"] == "review_method_signature"]
+
+        for path in (src, page):
+            self.write(path, read(rev + "^", path))
+        self.commit()
+        current = read(rev, page)
+        self.write(page, current.replace(b"request=None, public=False)", b"request=None)"))
+        row, = rows()
+        self.assertEqual((row["line"], row["target_line"], row["absent_parameters"]), (168, 67, ["public"]))
+        self.write(page, current)
+        self.assertFalse(rows())
+
     def test_respx_setup_requirement_keeps_missing_upper_bound(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "respx"
         if not repo.is_dir():

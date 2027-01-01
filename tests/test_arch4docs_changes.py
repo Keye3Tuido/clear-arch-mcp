@@ -2037,6 +2037,54 @@ class OrdinaryMaintenance(Knowledge):
                     if r["action"] == "review_default"]
             self.assertEqual(len(rows), int(text == updated))
 
+    def test_method_signature_distinguishes_new_and_prior_omissions_and_rebinds(self):
+        base = "class Canvas:\n    def draw(self, left, top, width, height=0):\n        pass\n"
+        page = "# Canvas\n\n## .draw()\n\n`canvas.draw(left, top, width)`\n"
+        self.write("canvas.py", base)
+        self.write("docs/api.md", page)
+        self.commit()
+        self.write("canvas.py", base.replace("width,", "width, scale=1,"))
+
+        def rows():
+            return [r for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_method_signature"]
+
+        row, = rows()
+        self.assertEqual((row["line"], row["missing_keys"], row["prior_omissions"]), (5, ["scale"], ["height"]))
+        for invalid in (page.replace("Canvas", "Floor"), page.replace("left, top", "top, left"),
+                        page.replace("canvas.draw", "floor.draw"), page.replace("`", "```\n"),
+                        page.replace("`canvas", "## Nested\n\n`canvas"), page + page):
+            self.write("docs/api.md", invalid)
+            self.assertFalse(rows())
+        self.write("docs/api.md", page.replace("width)", "width, scale=1)"))
+        row, = rows()
+        self.assertEqual((row["missing_keys"], row["prior_omissions"]), ([], ["height"]))
+        self.write("docs/api.md", page.replace("width)", "width, scale=1, height=0)"))
+        self.assertFalse(rows())
+        self.write("docs/api.md", page)
+        self.write("canvas.py", base.replace("height=0", "other=0"))
+        self.assertFalse(rows())
+
+    def test_method_signature_manual_edit_skips_ambiguous_owner_and_examples(self):
+        code = "class Store:\n    def read(self, key, mode=None):\n        pass\n"
+        page = "# Store\n\n## read(self, key)\n"
+        self.write("store.py", code)
+        self.write("README.md", page)
+        self.commit()
+        self.write("README.md", page.replace("key)", "key=None)"))
+
+        def rows():
+            return [r for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_method_signature"]
+
+        row, = rows()
+        self.assertEqual(row["absent_parameters"], ["mode"])
+        self.write("second.py", code)
+        self.assertFalse(rows())
+        self.write("second.py", "pass\n")
+        self.write("README.md", "# Examples\n\n## Store\n\n### read(self, key=None)\n")
+        self.assertFalse(rows())
+
     def test_script_method_repeated_calls_need_unique_section_and_production_tag(self):
         title = '# Options\n\n## <a name="colors"></a>.colors(key, values)\n'
         self.write("docs/api.md", title)

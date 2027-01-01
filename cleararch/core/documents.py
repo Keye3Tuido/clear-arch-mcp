@@ -8,7 +8,7 @@ from cleararch.domain.model import Violation
 
 from . import (additions, asset_notices, behavior, call_examples, deprecations, doc_relations, document_edits, navigation,
                error_contracts, input_policy, member_lists, option_lists, option_scope, ports, project_metadata, public_options, reference_review,
-               return_contracts, script_methods, site_navigation, source_copies, table_variants)
+               python_methods, return_contracts, script_methods, site_navigation, source_copies, table_variants)
 from .graph import Dep, Graph
 
 
@@ -222,6 +222,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     notices, contracts, forwarded = [], [], {}
     errors = {}
     variants = {}
+    python_files = {}
     copies = source_copies.Copies(limits) if changes.changed_sources and code else None
     property_rows = []
     members = []
@@ -330,6 +331,8 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
                 return_contracts.grouped_condition(grouped, page, number, row[1:], limits)
                 return_contracts.function_options(contracts, page, number, row[1:], limits)
                 if page.endswith(".py"):
+                    python_methods.observe(python_files, page, old_id, row[1:],
+                                           previous[1:] if single and previous.startswith("-") else "")
                     if (len(row) <= 513 and row[1:].lstrip().startswith("if ") and ".get(" in row
                             and " == " in row and "." in row.partition(" == ")[2]
                             and row.endswith(":") and number + 1 < first + size
@@ -415,11 +418,16 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
         for path, oid in env_sources.items():
             candidates.setdefault(path, (oid, False))
     additions.include_references(candidates, removed_api, facts, navigation.public_manual, limits)
+    python_methods.include(python_files, candidates, facts, navigation.current_manual, limits)
     if not lines:
         return set()
     # Keep exact added lines separate from unit starts inferred for semantic ranking.
     if public_pages:
         changes.manual_edits = {(p, n) for p, n in lines if p in public_pages}
+    if changes.manual_edits:
+        reviews.extend(python_methods.edited_headings(
+            facts, manuals, lines, graph.symbols, navigation.current_manual,
+            lambda p: p not in code and navigation.code_paths([p]), read_signature, files, limits))
     for f in facts:
         if f["kind"] != "doc.unit" or f["file"] not in pages:
             continue

@@ -11,7 +11,7 @@ from cleararch.domain import doc_outline, doc_plan
 
 from . import additions, behavior, call_examples, config_growth, example_context, public_options, return_contracts, withdrawn
 from .ports import files, storage
-from . import field_context, guard_ranges, input_policy, table_variants
+from . import field_context, guard_ranges, input_policy, python_methods, table_variants
 
 _SOURCE_SUFFIXES = frozenset("""
     .py .pyi .js .jsx .mjs .cjs .ts .tsx .c .h .cc .cpp .hpp .m .mm
@@ -429,7 +429,8 @@ def _setup_requirements(text, bounds):
 def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth, extras, module, changes,
                     replacements, recipes, published=(), edited=(), bounds=None):
     """Read verified public examples and paragraphs under one shared budget."""
-    neighbors, groups, configs, sentences, removed_env, flags, declarations = growth
+    neighbors, groups, configs, sentences, removed_env, flags, declarations, methods = growth
+    signatures = python_methods.locations(facts, methods, current_manual)
     api_rows = {}
     if declarations and "declaration_unverified" not in limits:
         api_rows = withdrawn.link_rows(facts, declarations, public_manual)
@@ -495,7 +496,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
     option_docs = {p for p, _ in locations}
     for (page, at), info in locations.items():
         yield page, at, info, "public_option"
-    if not (lists or bounds or mirrors or inputs or ranges or mode or exports or properties or counts or options or constructors or hints or paths or runtime or removed or eligible or prose or module
+    if not (signatures or lists or bounds or mirrors or inputs or ranges or mode or exports or properties or counts or options or constructors or hints or paths or runtime or removed or eligible or prose or module
             or search or restrictions or removed_env or copies or contracts or requirements or api_rows or recipes or packages):
         return
     heading_links = defaultdict(list)
@@ -576,7 +577,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             if (subject in hints or subject in predicates) and not _private(Path(name)):
                 yield name, line, subject if subject in hints else "is_" + subject, "option_behavior"
         if f["kind"] == "doc.file":
-            if name in related_fields or name in tables or name in mirrors or name in published and name in inputs:
+            if name in signatures or name in related_fields or name in tables or name in mirrors or name in published and name in inputs:
                 files_by_name[name] = d["hash"]
             if ((name.lower() in entries or search or contracts or requirements or restrictions or patterns or module or eligible or name in prose
                  or name in linked or commands or name in api_rows or recipes or constructors or options or name in ranges or name in inputs
@@ -624,7 +625,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                 for match in _CALL.finditer(term):
                     if "call" in hints.get(match[1], ()) and not _private(Path(name)):
                         yield name, line, match[1], "call"
-    if not any((list_units, examples, paragraphs, units, linked, api_rows, recipe_blocks, python_blocks, heading_links,
+    if not any((signatures, list_units, examples, paragraphs, units, linked, api_rows, recipe_blocks, python_blocks, heading_links,
                 packages, counts, properties, exports, mode, ranges, inputs, mirrors, tables)):
         return
     budget, remaining = 1024 * 1024, 64
@@ -644,7 +645,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
     copy_pages, copy_bytes = 8, 262144
     for name in sorted(files_by_name, key=priority):
         digest = files_by_name[name]
-        if not (name in list_units or name in related_fields or name in tables or name in python_blocks or name in recipe_blocks
+        if not (name in signatures or name in list_units or name in related_fields or name in tables or name in python_blocks or name in recipe_blocks
                 or name in examples or name in paragraphs or name in units
                 or name in linked or name in api_rows or name in heading_links or name in packages or name in counts
                 or name in properties or name in exports or name in mode_pages or name in ranges or name in inputs or name in mirrors):
@@ -656,7 +657,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
         skip_copy = extra and (not copy_pages or copy_bytes <= 0)
         if skip_copy:
             limits.add("source_copy_budget")
-            if name not in tables and name not in related_fields and name not in list_units:
+            if name not in tables and name not in related_fields and name not in list_units and name not in signatures:
                 continue
             extra = False
         remaining -= 1
@@ -669,6 +670,8 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             limits.add("example_unverified")
             continue
         lines = raw.decode("utf-8-sig").splitlines()
+        if name in signatures:
+            yield from python_methods.evidence(name, lines, signatures[name])
         if name in list_units:
             yield from lists.evidence(name, lines, list_units[name], _prose, limits)
         if name in related_fields:

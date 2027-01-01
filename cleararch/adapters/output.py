@@ -94,6 +94,8 @@ def _architecture(data: dict) -> list[str]:
             lines.append(prefix + f"Arch4Docs: {n.get('file', 0)} documents, {n.get('definition', 0)} definitions, "
                          f"{n.get('link', 0)} references, {n.get('candidate', 0)} comparison candidates.")
             if limits := docs.get("discovery_limits"):
+                if "signature_budget" in limits or "signature_unverified" in limits:
+                    lines.append("Partial signature comparison. Check other changed method declarations.")
                 if "method_budget" in limits:
                     lines.append("Partial script API comparison. Check remaining entry points and methods.")
                 if "member_list_budget" in limits or "member_list_unverified" in limits:
@@ -356,6 +358,14 @@ def _architecture(data: dict) -> list[str]:
                         marker += (f" [check assumptions against {row['edited_name']} and {row['related_name']}"
                                    f" at {row['definition']}:{row['definition_line']}"
                                    f" and source lines {row['target_line']}, {row['related_line']}]")
+                    elif row["action"] == "review_method_signature":
+                        marker += f" [check {row['edited_name']}"
+                        for key, label in (("missing_keys", "new"), ("absent_parameters", "absent from heading"),
+                                           ("prior_omissions", "previously omitted"),
+                                           ("peer_lines", "compare parameter declarations at")):
+                            if row.get(key):
+                                marker += f", {label}: {', '.join(map(str, row[key]))}"
+                        marker += "]"
                     elif row["action"] == "review_list_expansion":
                         marker += f" [compare scope after list expansion, shared values: {row['shared_values']}]"
                     elif row["action"] == "review_table_variant":

@@ -4,7 +4,7 @@ import hashlib
 from pathlib import Path
 import re
 
-from . import config_growth, option_scope, ports, withdrawn
+from . import config_growth, option_scope, ports, python_methods, withdrawn
 
 
 # One bounded result. Never retain source text or parsed trees between requests.
@@ -79,7 +79,7 @@ def environment_read(source):
 
 
 def _empty():
-    return {}, [], (), (), (), (), (), (), ()
+    return {}, [], (), (), (), (), (), (), (), ()
 
 
 def compare(root, base, candidates, limits, loaded=None):
@@ -87,7 +87,7 @@ def compare(root, base, candidates, limits, loaded=None):
     global _LAST
     neighbors, groups, configs = {}, [], set()
     before, surviving = {}, set()
-    scopes, declarations, commands = [], [], []
+    scopes, declarations, commands, methods = [], [], [], []
     prior_env, current_env, flags = set(), set(), set()
     if not candidates:
         return _empty()
@@ -142,6 +142,10 @@ def compare(root, base, candidates, limits, loaded=None):
                 continue
             flags.update((cmd, key[1]) for key, cmd in new_flags.items() if cmd and key not in old_flags)
             scopes.extend(option_scope.added(path, old, new))
+            for method in python_methods.additions(path, old, new):
+                if len(methods) > 16:
+                    break
+                methods.append(method)
             for command in option_scope.command_additions(path, old, new):
                 if len(commands) > 16:
                     break
@@ -201,7 +205,11 @@ def compare(root, base, candidates, limits, loaded=None):
         limits.add("command_option_budget")
         commands.clear()
         cacheable = False
-    result = (tuple(sorted(configs)), changes, removed_env, tuple(sorted(flags)), tuple(declarations), tuple(scopes),
+    if len(methods) > 16:
+        limits.add("signature_budget")
+        methods.clear()
+        cacheable = False
+    result = (tuple(sorted(configs)), changes, removed_env, tuple(sorted(flags)), tuple(declarations), tuple(methods), tuple(scopes),
               tuple(commands))
     if cacheable:
         # Publish one immutable snapshot. Concurrent queries can only evict it.

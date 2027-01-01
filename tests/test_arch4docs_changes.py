@@ -2948,6 +2948,47 @@ class OrdinaryMaintenance(Knowledge):
         self.write("guide.md", "Match system color settings.\n")
         self.assertEqual(self.view()["maintenance"]["items"][0]["match"], "behavior")
 
+    def _setup_rows(self):
+        return [r for r in self.view().get("maintenance", {}).get("items", [])
+                if r["action"] == "review_test_setup"]
+
+    def test_setup_requires_new_manifest_and_changed_fixture_and_unique_guide(self):
+        guide = "# Development\n\n## Testing\n\n```python\ndocker compose up\n```\n"
+        self.write("docs/contributing.md", guide)
+        self.write("tests/conftest.py", "version = 1\n")
+        self.commit()
+        self.write("compose.yaml", "services: {private_service: {}}\n")
+        self.assertFalse(self._setup_rows())
+        self.write("tests/conftest.py", "version = 2\n")
+        row, = self._setup_rows()
+        self.assertEqual((row["file"], row["line"], row["target"]), ("docs/contributing.md", 3, "compose.yaml"))
+        _, text = reports.context(self.root, ())
+        self.assertIn("compare tests/conftest.py", text)
+        self.assertNotIn("private_service", text + str(row))
+        other = self.write("testing.md", "# Tests\n")
+        self.assertFalse(self._setup_rows())
+        other.unlink()
+        self.write("docs/contributing.md", guide.replace("python", "sh"))
+        self.assertFalse(self._setup_rows())
+        self.commit()
+        self.write("docs/contributing.md", guide)
+        self.write("compose.yaml", "services: {}\n")
+        self.write("tests/conftest.py", "version = 3\n")
+        self.assertFalse(self._setup_rows())
+
+    def test_setup_removed_manifest_excludes_history_and_other_paths(self):
+        self.write("CONTRIBUTING.md", "# Testing\n\n```sh\npip install -r requirements.txt\n"
+                   "pip install -r docs/requirements.txt\n```\n\n## Changelog\n\n```sh\npip install -r requirements.txt\n```\n")
+        manifest = self.write("requirements.txt", "pytest\n")
+        self.write("src/main.py", "version = 1\n")
+        self.commit()
+        manifest.unlink()
+        self.assertFalse(self._setup_rows())
+        self.write("pyproject.toml", "[project]\n")
+        self.assertEqual([(r["line"], r["setup_change"]) for r in self._setup_rows()], [(4, "removed_requirements")])
+        self.write("requirements.txt", "pytest>=8\n")
+        self.assertFalse(self._setup_rows())
+
     def test_input_precedence_requires_title_and_adjacent_assertions(self):
         page = "# Output\n\nUse `LOG_MODE` to set the default.\n\nPass `--format=json` or `--quiet`.\n"
         path = "test/log-mode.test.js"

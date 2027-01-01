@@ -1218,6 +1218,42 @@ class HistoricalChanges(Documents):
         self.assertEqual([(s, h) for _, status, s, h in includes(src) if status == "resolved"],
                          [(s, h) for _, _, s, h in missing])
 
+    def _setup_replay(self, name, rev, pages, modified, added, deleted, expected):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / name
+        if not repo.is_dir():
+            self.skipTest(f"requires {name} under ARCH4DOCS_HISTORY")
+
+        def restore(version, paths):
+            for path in paths:
+                self.write(path, subprocess.check_output(["git", "-C", repo, "show", version + ":" + path]))
+
+        def locations(report):
+            docs = report["architecture"]["documents"]
+            return sorted((r["file"], r["line"]) for r in docs.get("maintenance", {}).get("items", [])
+                          if r["action"] == "review_test_setup")
+
+        restore(rev + "^", pages + modified + deleted)
+        self.commit()
+        restore(rev, modified + added)
+        for path in deleted:
+            (self.root / path).unlink()
+        for report in (service.context(self.root), self.check(scope="changed")):
+            self.assertEqual(locations(report), expected)
+        restore(rev, pages)
+        self.assertFalse(locations(service.context(self.root)))
+
+    def test_sqlmodel_test_setup(self):
+        self._setup_replay("sqlmodel", "8da92357f55f1295c4e39072263106f5122ee34d",
+                           ["docs/contributing.md"], ["tests/conftest.py"], ["compose.yml"], [],
+                           [("docs/contributing.md", 5)])
+
+    def test_drf_test_setup(self):
+        pages = ["docs/community/contributing.md", "docs/community/project-management.md"]
+        self._setup_replay("django-rest-framework", "edba7ad774bf25c39a4e238053f459c718ec2ee3",
+                           pages, ["pyproject.toml", "tox.ini"], [],
+                           ["requirements.txt", "requirements/requirements-testing.txt"],
+                           [(pages[0], 79), (pages[1], 86)])
+
     def test_chalk_input_precedence_points_to_explicit_flags(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "chalk"
         if not repo.is_dir():

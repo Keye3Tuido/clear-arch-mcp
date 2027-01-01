@@ -134,6 +134,8 @@ INSTRUCTIONS = (
     "Check whether each option is accepted, excluded or only used under specific conditions. "
     "For included examples verify mapped_selection against the current source. For overlap inspect the edited "
     "excerpt and highlights before choosing new lines. "
+    "For review_test_setup check the local test prerequisites and contributor instructions. Verify the "
+    "specific services or installation groups. Do not copy credentials or assume every service is needed. "
     "For review_runtime_example check related_lines and compare any counterpart. Preserve historical facts, "
     "links and unique content. A higher minimum alone does not justify deleting a variant or rewriting logs. "
     "For review_input_precedence inspect the test at target_line and assertion_lines. Check related_lines for "

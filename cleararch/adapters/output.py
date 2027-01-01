@@ -94,6 +94,8 @@ def _architecture(data: dict) -> list[str]:
             lines.append(prefix + f"Arch4Docs: {n.get('file', 0)} documents, {n.get('definition', 0)} definitions, "
                          f"{n.get('link', 0)} references, {n.get('candidate', 0)} comparison candidates.")
             if limits := docs.get("discovery_limits"):
+                if "test_setup_unverified" in limits:
+                    lines.append("Test setup comparison incomplete. Check contributor guides.")
                 if "runtime_example_budget" in limits:
                     lines.append("Partial Python example coverage. Check remaining versions and examples.")
                 if "signature_budget" in limits or "signature_unverified" in limits:
@@ -337,6 +339,13 @@ def _architecture(data: dict) -> list[str]:
                     elif row["action"] == "review_hook_exception":
                         marker += (f" [verify whether {row['excluded_type']} skips {row['edited_name']}"
                                    f" in {row['test_file']}:{row['negative_line']}]")
+                    elif row["action"] == "review_test_setup":
+                        if row["setup_change"] == "new_services":
+                            marker += f" [compare {row['test_file']} and local services before updating test instructions]"
+                        elif row["setup_change"] == "removed_requirements":
+                            marker += " [check installation command against removed requirements.txt]"
+                        else:
+                            marker += " [verify where the test dependencies are maintained]"
                     elif row["action"] == "review_runtime_example":
                         marker += (f" [Python floor {row['previous_floor']} to {row['current_floor']}, "
                                    f"check {row['example_kind'].replace('_', ' ')}")

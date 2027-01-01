@@ -9,7 +9,7 @@ from cleararch.domain.model import Violation
 from . import (additions, asset_notices, behavior, call_examples, deprecations, doc_relations, document_edits, navigation,
                error_contracts, input_policy, member_lists, option_lists, option_scope, ports, project_metadata, public_options, reference_review,
                python_methods, return_contracts, script_methods, site_navigation, source_copies, table_variants,
-               test_operations)
+               test_operations, test_setup)
 from .graph import Dep, Graph
 
 
@@ -530,6 +530,7 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         reviews, limits = [], set()
         if ordinary and cross_file:
             changes.changed_sources = dirty
+            reviews.extend(test_setup.reviews(root, doc_base, dirty, facts, navigation.current_manual, limits))
             reviews.extend(asset_notices.reviews(root, facts, dirty, doc_base, navigation.current_manual, limits))
             reviews.extend(navigation.policy_reviews(facts, dirty & graph.files, limits))
             reviews.extend(call_examples.series_reviews(facts, dirty & graph.files, navigation.current_manual, limits))

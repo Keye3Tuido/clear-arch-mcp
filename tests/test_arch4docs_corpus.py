@@ -1054,6 +1054,31 @@ class HistoricalChanges(Documents):
             restore(rev, name)
         self.assertFalse(hits())
 
+    def test_fastify_guard_range_tracks_status_exceptions(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "fastify"
+        if not repo.is_dir():
+            self.skipTest("requires fastify under ARCH4DOCS_HISTORY")
+        rev = "378a3a8af98e4e21cc8e7e33de3c7bffcef17e3e"
+        page, source = "docs/Reference/Validation-and-Serialization.md", "lib/schemas.js"
+
+        def restore(version, path):
+            self.write(path, subprocess.check_output(["git", "-C", repo, "show", version + ":" + path]))
+
+        def hits():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [r for r in docs.get("maintenance", {}).get("items", []) if r["action"] == "review_guard_range"]
+
+        for path in (source, page):
+            restore(rev + "^", path)
+        self.commit()
+        restore(rev, source)
+        row, = hits()
+        self.assertEqual((row["file"], row["line"], row["target_line"]), (page, 844, 280))
+        self.assertEqual((row["interval"], row["excluded"], row["prerequisite"]), ("2xx", [204, 205], "failClosed"))
+        self.assertNotIn("500", str(row))
+        restore(rev, page)
+        self.assertFalse(hits())
+
     def _error_catalog(self, project, rev, page, sources, expected):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / project
         if not repo.is_dir():

@@ -307,6 +307,10 @@ def _architecture(data: dict) -> list[str]:
                     elif row["action"] == "review_git_revision":
                         marker += (" [check abbreviated Git revision for uniqueness and reachability;"
                                    " use a verified full commit ID for an exact pin]")
+                    elif row["action"] == "review_guard_range":
+                        flag = f" when {row['prerequisite']}" if row["prerequisite"] else ""
+                        marker += (f" [check {row['edited_name']} in {row['interval']} except {row['excluded']}"
+                                   f"{flag} throws {row['exception']}. Verify surrounding conditions and fallback]")
                     elif row["action"] == "review_behavior_limit":
                         marker += f" [verify {row['signal']} through line {row['evidence_line']} against public usage]"
                     elif row["action"] == "review_function_options":

@@ -749,6 +749,47 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_guard_range_preserves_open_endpoints_and_exclusions(self):
+        page = "docs/limits.md"
+        self.write(page, "# Quotas\n\n`quota` has a special range `(10, 40]`.\n")
+        self.write("docs/other.md", "`duration` has a range `(10, 40]`.\n")
+        self.write("worker.ts", "function check(quota) {\n}\n")
+        self.commit()
+        self.write("worker.ts", "function check(quota) {\n"
+                   "  if (strict && quota > 10 && quota <= 40 && quota !== 14 && quota !== 20) {\n"
+                   "    throw new QuotaError(quota);\n  }\n}\n")
+
+        def hits():
+            return [r for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_guard_range"]
+
+        row, = hits()
+        self.assertEqual((row["file"], row["line"], row["target_line"], row["evidence_line"]), (page, 3, 2, 3))
+        self.assertEqual((row["interval"], row["excluded"], row["prerequisite"], row["exception"]),
+                         ("(10, 40]", [14, 20], "strict", "QuotaError"))
+        partial = "# Quotas\n\nIn strict mode `quota` in `(10, 40]` raises `QuotaError` except `14`"
+        self.write(page, partial + ".\n")
+        self.assertTrue(hits())
+        self.write(page, partial.replace("except", "including") + " and `20`.\n")
+        self.assertTrue(hits())
+        self.write(page, partial + " and `20`.\n")
+        self.assertFalse(hits())
+
+    def test_guard_range_rejects_mixed_objects_disjunctions_and_wrong_effects(self):
+        self.write("README.md", "Status codes use `3xx`.\n")
+        self.write("app.js", "function run(statusCode) {\n}\n")
+        self.commit()
+        condition = "statusCode >= 300 && statusCode < 400 && statusCode !== 302"
+        cases = [(condition.replace("&&", "||", 1), "statusCode"),
+                 (condition.replace("< 400", "< 401"), "statusCode"),
+                 (condition.replace("302", "404"), "statusCode"),
+                 (condition.replace("statusCode <", "other <"), "statusCode"),
+                 (condition, "other")]
+        blocks = [f"  if ({expr}) {{\n    throw new Redirect({arg})\n  }}\n" for expr, arg in cases]
+        self.write("app.js", "function run(statusCode) {\n" + "".join(blocks) + "}\n")
+        self.assertFalse([r for r in self.view().get("maintenance", {}).get("items", [])
+                          if r["action"] == "review_guard_range"])
+
     def test_export_contract_keeps_uncovered_conditions_after_adding_a_heading(self):
         peers = "export function load(): void;\nexport function save(): void;\n"
         body = "## load()\n\n## save()\n"

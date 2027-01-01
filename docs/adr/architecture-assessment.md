@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 1 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 3 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 复用当前差异和文档图进行有界扫描 Reason: 最多32个名称、1024项相关事实及4条复核项。不追加源码读取。Fastify历史筛查已有错误码提示从12条缩至1条。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 区分错误表、目录遗漏、异常小节与已有条目 Reason: 新增异常有声明和使用证据，已有条目要求新的判断条件，补入表格后若缺目录仍会单独提示。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 错误目录匹配集中在核心层独立模块 Reason: 变更入口提供已有差异，文档图提供已解析的标题、表格和目录位置，输出层只展示复核内容。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 范围核对复用现有文档图和共享读取预算 Reason: 每次最多四个判断、128处引用和512段正文。两批回放仅一例新增提示，不扩大到普通数字搜索。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 将条件、例外和抛错作为一项复核证据 Reason: 条件必须共享变量，混合对象、析取条件和错误参数跳过。抛错不推出最终响应。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 范围提取和正文匹配由核心层同一模块负责 Reason: 沿用差异入口与手册读取预算，领域层只安排复核队列，展示层不解析条件。
 - **DEP-07** [evidence matches] (2027-01-01, agent): 异常使用与错误目录之间只提供复核位置 Reason: 必须核对声明和使用处或受判断条件约束的异常参数。不同包、多目录和搬移线索不自动绑定。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 仅在本轮复用已读取的签名字节，保持现有缓存失效条件 Reason: 新增读取结果按请求传递，不加入全局状态。保留现有单项缓存的根路径、对象和内容摘要校验。Typer额外读取61806字节。

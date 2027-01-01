@@ -2,6 +2,8 @@
 from collections import Counter
 import re
 
+from . import guard_ranges
+
 
 _WORD = re.compile(r"--[a-zA-Z][\w-]{1,50}|[a-zA-Z]{3,48}|[\u3400-\u9fff]+")
 _STOP = frozenset("""
@@ -459,6 +461,7 @@ class Changes:
     def __init__(self):
         self.sources = []
         self.boundaries = []
+        self.guards = []
         self.revision_guards = set()
         self.modes = []
         self.old_modes = set()
@@ -510,6 +513,11 @@ class Changes:
         if rows and len(self.revision_guards) < 2 and (guard := _revision_guard(rows)):
             self.revision_guards.add(guard)
         if len(rows) >= 2:
+            for item in guard_ranges.extract(rows):
+                if len(self.guards) == 4:
+                    self.limited = True
+                    break
+                self.guards.append(item)
             for item in _boundaries(rows):
                 if len(self.boundaries) == 3:
                     self.limited = True

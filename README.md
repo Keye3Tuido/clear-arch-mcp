@@ -165,7 +165,13 @@ python -m unittest discover -s tests -t .
 | [Evidoc 6cf98b9](https://github.com/handong66/Evidoc/blob/6cf98b9899f02f0a83631d0cd4cfade2b2eade33/packages/core/src/detectors.ts) | 用仓库事实核对文档中的路径。源码改动后，按完整路径定位引用它的说明。 | [MIT](https://github.com/handong66/Evidoc/blob/6cf98b9899f02f0a83631d0cd4cfade2b2eade33/LICENSE) |
 | [Driftlock 7b26589](https://github.com/KairosSignal/driftlock-agent-docs/blob/7b26589164e0cdc487f9208e5cf47da9da6a63c3/driftlock_next/impact.py) | 区分影响证据与检查覆盖范围。示例扫描达到上限时，明确提示还有内容未经核验。 | [MIT](https://github.com/KairosSignal/driftlock-agent-docs/blob/7b26589164e0cdc487f9208e5cf47da9da6a63c3/LICENSE) |
 
+可在本仓库核对这些设计的实现。DocLang 的分层校验思路对应[插件结果校验](cleararch/infra/plugins.py)。Evidoc 的路径核对和 Driftlock 的覆盖范围提示分别对应[手册定位](cleararch/core/navigation.py)中的 `source_path` 和 `example_budget`。前者给出复核位置，后者说明扫描尚未覆盖全部候选，不能把空结果视为全部通过。
+
 ### Arch4Docs 的测试语料
+
+为估计带例外的范围判断出现的频率，还筛查了下文已列出版本和许可的 Fastify `cacaf30e`、Got `416781963`、Execa `6f856d5` 和 Ky `1feef4d` 的 JavaScript、TypeScript 变更。筛查范围和结果见[带例外的范围复核](docs/arch4docs.md#带例外的范围复核)。
+
+[带例外的范围复核](docs/arch4docs.md#带例外的范围复核) 使用 The Fastify team 的 [Fastify 378a3a8a](https://github.com/fastify/fastify/commit/378a3a8af98e4e21cc8e7e33de3c7bffcef17e3e) 及其父版本（[MIT](https://github.com/fastify/fastify/blob/378a3a8af98e4e21cc8e7e33de3c7bffcef17e3e/LICENSE)）。将 `ARCH4DOCS_HISTORY` 指向包含 `fastify` 克隆的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges -k guard_range`。测试从本地 Git 读取判断逻辑和序列化手册，分别核对更新前后的复核提示。仓库只保存测试步骤和预期结果，不包含上游源码或手册副本。
 
 [错误目录复核](docs/arch4docs.md#错误目录复核) 使用 Fastify [82328145](https://github.com/fastify/fastify/commit/823281459d16e34e69bea3c72d013348b0a3c979)、[378a3a8a](https://github.com/fastify/fastify/commit/378a3a8af98e4e21cc8e7e33de3c7bffcef17e3e) 和 [41d413b3](https://github.com/fastify/fastify/commit/41d413b31366ba4c14c2362694ddc245f4aab615)（[MIT](https://github.com/fastify/fastify/blob/41d413b31366ba4c14c2362694ddc245f4aab615/LICENSE)）、Got [d6fb3bd](https://github.com/sindresorhus/got/commit/d6fb3bda78137b03a57d4ab85be144b9f54f9944) 和 [6a6d2a9](https://github.com/sindresorhus/got/commit/6a6d2a93d9557c94ef3bd013c16462f97faca6a4)（[MIT](https://github.com/sindresorhus/got/blob/6a6d2a93d9557c94ef3bd013c16462f97faca6a4/license)）及 Ky [e75f7fc](https://github.com/sindresorhus/ky/commit/e75f7fc0e82e5c0687ae32f537bbe54fcb8c3a44)（[MIT](https://github.com/sindresorhus/ky/blob/e75f7fc0e82e5c0687ae32f537bbe54fcb8c3a44/license)）与各自父版本。将 `ARCH4DOCS_HISTORY` 指向含 `fastify`、`got` 和 `ky` 克隆的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges -k error_catalog` 可复测其中四例。测试只读本地 Git 中的声明、使用处与手册，不执行或分发上游内容。
 

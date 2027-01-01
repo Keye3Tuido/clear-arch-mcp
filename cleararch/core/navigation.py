@@ -11,7 +11,7 @@ from cleararch.domain import doc_outline, doc_plan
 
 from . import additions, behavior, call_examples, config_growth, example_context, public_options, return_contracts, withdrawn
 from .ports import files, storage
-from . import guard_ranges
+from . import guard_ranges, input_policy
 
 _SOURCE_SUFFIXES = frozenset("""
     .py .pyi .js .jsx .mjs .cjs .ts .tsx .c .h .cc .cpp .hpp .m .mm
@@ -405,7 +405,7 @@ def _recipe_examples(lines, start, end, recipes):
 
 
 def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth, extras, module, changes,
-                    replacements, recipes):
+                    replacements, recipes, published=(), edited=()):
     """Read verified public examples and paragraphs under one shared budget."""
     neighbors, groups, configs, sentences, removed_env, flags, declarations = growth
     api_rows = {}
@@ -446,6 +446,10 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
     counts = behavior.count_locations(facts, sources, current_manual, limits)
     guards = [g for g in changes.guards if g["target"] in sources]
     ranges = guard_ranges.locations(guards, facts, current_manual, limits)
+    inputs = input_policy.locations(facts, {k: v for k, v in changes.inputs.items()
+                                           if v and v["target"] in sources},
+                                    lambda p: current_manual(p) or p in published and not _test_material(p), limits,
+                                    changes.input_assertions)
     mode = behavior.mode_locations(changes.modes, facts, current_manual, limits)
     mode_units = mode.get("spans", {})
     mode_pages = {p for p, _ in mode_units}
@@ -458,7 +462,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
     option_docs = {p for p, _ in locations}
     for (page, at), info in locations.items():
         yield page, at, info, "public_option"
-    if not (ranges or mode or exports or properties or counts or options or constructors or hints or paths or runtime or removed or eligible or prose or module
+    if not (inputs or ranges or mode or exports or properties or counts or options or constructors or hints or paths or runtime or removed or eligible or prose or module
             or search or restrictions or removed_env or copies or contracts or requirements or api_rows or recipes or packages):
         return
     heading_links = defaultdict(list)
@@ -528,8 +532,10 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             if (subject in hints or subject in predicates) and not _private(Path(name)):
                 yield name, line, subject if subject in hints else "is_" + subject, "option_behavior"
         if f["kind"] == "doc.file":
+            if name in published and name in inputs:
+                files_by_name[name] = d["hash"]
             if ((search or contracts or requirements or restrictions or patterns or module or eligible or name in prose
-                 or name in linked or commands or name in api_rows or recipes or constructors or options or name in ranges
+                 or name in linked or commands or name in api_rows or recipes or constructors or options or name in ranges or name in inputs
                  or targets or name in packages or name in counts or name in properties or name in exports or name in mode_pages)
                     and not _private(Path(name))):
                 files_by_name[name] = d["hash"]
@@ -575,7 +581,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                     if "call" in hints.get(match[1], ()) and not _private(Path(name)):
                         yield name, line, match[1], "call"
     if not any((examples, paragraphs, units, linked, api_rows, recipe_blocks, python_blocks, heading_links,
-                packages, counts, properties, exports, mode, ranges)):
+                packages, counts, properties, exports, mode, ranges, inputs)):
         return
     budget, remaining = 1024 * 1024, 64
     # Existing example checks have first use of the shared read budget.
@@ -590,7 +596,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
         digest = files_by_name[name]
         if not (name in python_blocks or name in recipe_blocks or name in examples or name in paragraphs or name in units
                 or name in linked or name in api_rows or name in heading_links or name in packages or name in counts
-                or name in properties or name in exports or name in mode_pages or name in ranges):
+                or name in properties or name in exports or name in mode_pages or name in ranges or name in inputs):
             continue
         if budget <= 0 or not remaining:
             limits.add("example_budget")
@@ -602,6 +608,10 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             limits.add("example_unverified")
             continue
         lines = raw.decode("utf-8-sig").splitlines()
+        if name in inputs:
+            yield from input_policy.evidence(name, lines, inputs[name], _prose, edited, limits)
+            if name in published:
+                continue
         if name in ranges:
             yield from guard_ranges.evidence(name, lines, ranges[name], guards, limits)
         if name in mode_pages:

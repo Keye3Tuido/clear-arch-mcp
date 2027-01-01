@@ -99,6 +99,7 @@ INSTRUCTIONS = (
     "For constructor_arity verify the example against the signature and the intended behavior of the forwarded option. "
     "For build_command compare the whole command block with the changed Make target and dependencies. "
     "Check related developer and documentation workflows separately. Do not assume the same runner for end users. "
+    "For review_input_condition compare both versions of the read, enclosing checks, overrides and fallback. "
     "For review_guard_range verify prerequisites, exclusions, caller handling and fallback. "
     "A throw alone cannot establish an HTTP response. "
     "For review_behavior_limit inspect the source through evidence_line and nearby tests. Verify user-visible "

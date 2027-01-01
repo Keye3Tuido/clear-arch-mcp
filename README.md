@@ -169,6 +169,8 @@ python -m unittest discover -s tests -t .
 
 ### Arch4Docs 的测试语料
 
+[输入采用条件复核](docs/arch4docs.md#输入采用条件复核) 使用 Frost Ming 的 PDM [6a4fc0d](https://github.com/pdm-project/pdm/commit/6a4fc0d47233d659a324cd1135c7d58288ed9fd8)、[da5977b](https://github.com/pdm-project/pdm/commit/da5977b94c3145816d60b9fa674af3bf38ec7140)、[512b6a5](https://github.com/pdm-project/pdm/commit/512b6a570260310dd960db8afaaa2300d5852272) 及各自父版本（[MIT](https://github.com/pdm-project/pdm/blob/da5977b94c3145816d60b9fa674af3bf38ec7140/LICENSE)）。将 `ARCH4DOCS_HISTORY` 指向含 `pdm` 克隆的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges -k input_condition` 可复测 `da5977b` 的读取条件、测试断言、手册定位和修订后的提示消退。跨仓筛查所用的 11 个版本与许可均列于下文。只读取本地 Git 内容，不执行上游代码，不分发其源码、测试或手册。
+
 为估计带例外的范围判断出现的频率，还筛查了下文已列出版本和许可的 Fastify `cacaf30e`、Got `416781963`、Execa `6f856d5` 和 Ky `1feef4d` 的 JavaScript、TypeScript 变更。筛查范围和结果见[带例外的范围复核](docs/arch4docs.md#带例外的范围复核)。
 
 [带例外的范围复核](docs/arch4docs.md#带例外的范围复核) 使用 The Fastify team 的 [Fastify 378a3a8a](https://github.com/fastify/fastify/commit/378a3a8af98e4e21cc8e7e33de3c7bffcef17e3e) 及其父版本（[MIT](https://github.com/fastify/fastify/blob/378a3a8af98e4e21cc8e7e33de3c7bffcef17e3e/LICENSE)）。将 `ARCH4DOCS_HISTORY` 指向包含 `fastify` 克隆的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges -k guard_range`。测试从本地 Git 读取判断逻辑和序列化手册，分别核对更新前后的复核提示。仓库只保存测试步骤和预期结果，不包含上游源码或手册副本。

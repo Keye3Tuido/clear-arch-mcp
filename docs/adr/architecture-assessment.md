@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 3 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 4 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 范围核对复用现有文档图和共享读取预算 Reason: 每次最多四个判断、128处引用和512段正文。两批回放仅一例新增提示，不扩大到普通数字搜索。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 将条件、例外和抛错作为一项复核证据 Reason: 条件必须共享变量，混合对象、析取条件和错误参数跳过。抛错不推出最终响应。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 范围提取和正文匹配由核心层同一模块负责 Reason: 沿用差异入口与手册读取预算，领域层只安排复核队列，展示层不解析条件。
-- **DEP-07** [evidence matches] (2027-01-01, agent): 异常使用与错误目录之间只提供复核位置 Reason: 必须核对声明和使用处或受判断条件约束的异常参数。不同包、多目录和搬移线索不自动绑定。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 限定输入、断言与范围复核成本 Reason: 最多16个输入、32个断言字段及96处引用。PDM两次回放额外测试差异均小于9 KiB，Markdown摘要不变。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 区分输入读取与采用条件，定位断言和原始提及位置 Reason: 比较同一输入的旧新判断，排除异根同名或变量重命名。仅站点明确发布的配置手册可参与额外匹配。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 输入配对使用独立核心模块，复用文档索引与读取通道 Reason: 变更入口提供差异，手册定位复用导航的读取预算，输出层仅解释证据。
+- **DEP-07** [evidence matches] (2027-01-01, agent): 输入采用条件只提供复核候选 Reason: 手册提到输入且有使用条件才能入选，测试字段只在同页补充位置，不增加架构依赖。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 仅在本轮复用已读取的签名字节，保持现有缓存失效条件 Reason: 新增读取结果按请求传递，不加入全局状态。保留现有单项缓存的根路径、对象和内容摘要校验。Typer额外读取61806字节。

@@ -749,6 +749,55 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def input_reviews(self):
+        return [r for r in self.view().get("maintenance", {}).get("items", [])
+                if r["action"] == "review_input_condition"]
+
+    def test_input_condition_env_change_keeps_the_name_and_hides_values(self):
+        self.write("docs/index.md", "# Guide\n")
+        self.write("docs/secrets/settings.md", "Use `REPORT_MODE` if enabled.\n")
+        self.write("docs/settings.md", "Use `REPORT_MODE` if enabled.\n")
+        self.write("mkdocs.yml", "nav:\n  - index.md\n  - other.md\n  - config.md\n  - secrets/settings.md\n")
+        self.write("docs/config.md", "启用时读取 `REPORT_MODE`。\n\n默认使用 `REPORT_MODE`。\n")
+        self.write("docs/other.md", "Use `REPORT_MODE_EXTRA`.\n\n`REPORT_MODE` is uppercase.\n")
+        self.write("app.py", 'def mode():\n    return os.getenv("REPORT_MODE")\n')
+        self.commit()
+        self.write("app.py", 'def mode():\n    value = os.getenv("REPORT_MODE")\n'
+                   '    if enabled(value):\n        return value\n    return "local-setting"\n')
+        row, = self.input_reviews()
+        self.assertEqual((row["file"], row["line"], row["input_kind"], row["condition_change"]),
+                         ("docs/config.md", 1, "environment", "added"))
+        self.assertNotIn("local-setting", str(row))
+        self.write("docs/config.md", "启用时读取 `REPORT_MODE`。\n\n默认使用 `REPORT_MODE`，可以覆盖。\n")
+        self.assertTrue(self.input_reviews())
+        self.write("docs/config.md", "仅当输入有效时读取 `REPORT_MODE`。\n")
+        self.assertFalse(self.input_reviews())
+
+    def test_input_condition_file_removal_and_ambiguous_overrides(self):
+        self.write("docs/guide.md", "Read `.report-mode` when starting.\n\n"
+                   "If `APP_SKIP_SAVED_MODE` is set, ignore it.\n\nUnless `APP_LOAD_SAVED_MODE` is set.\n")
+        self.write("docs/write.md", "The tool does not write `.report-mode` when installing.\n")
+        self.write("app.py", 'def mode():\n    mode = (root / ".report-mode").read_text()\n'
+                   '    if is_allowed(mode):\n        return mode\n')
+        self.write("tests/test_app.py", "def test_mode():\n    pass\n")
+        self.commit()
+        self.write("app.py", 'def mode():\n    return root.joinpath(".report-mode").read_text()\n')
+        self.write("tests/test_app.py", "def test_mode():\n    assert report.saved_mode is None\n")
+        row, = self.input_reviews()
+        self.assertEqual((row["file"], row["line"], row["condition_change"]), ("docs/guide.md", 1, "removed"))
+        self.assertNotIn("test_file", row)
+
+    def test_input_condition_skips_rename_different_root_and_other_variable(self):
+        self.write("README.md", "Read `.runtime-mode` when starting.\n")
+        base = ('def mode():\n    result = (root / ".runtime-mode").read_text()\n'
+                '    if valid(result):\n        return result\n')
+        self.write("app.py", base)
+        self.commit()
+        for new in [base.replace("result", "value"), base.replace("root", "other").replace("valid", "trusted"),
+                    base.replace("valid(result)", "valid(other)")]:
+            self.write("app.py", new)
+            self.assertFalse(self.input_reviews())
+
     def test_guard_range_preserves_open_endpoints_and_exclusions(self):
         page = "docs/limits.md"
         self.write(page, "# Quotas\n\n`quota` has a special range `(10, 40]`.\n")

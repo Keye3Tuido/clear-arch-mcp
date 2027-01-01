@@ -7,7 +7,7 @@ from cleararch.domain import doc_comparison, doc_plan, documents, knowledge
 from cleararch.domain.model import Violation
 
 from . import (additions, behavior, call_examples, deprecations, doc_relations, document_edits, navigation,
-               error_contracts, option_lists, option_scope, ports, project_metadata, public_options, reference_review,
+               error_contracts, input_policy, option_lists, option_scope, ports, project_metadata, public_options, reference_review,
                return_contracts, site_navigation)
 from .graph import Dep, Graph
 
@@ -276,6 +276,8 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
             if single and previous.casefold().rstrip() == "-## latest changes" and row.startswith("+## "):
                 changes.replaced_headings.add((page, first))
         elif in_hunk and page in code and row.startswith(("+", "-")):
+            if row.startswith("-") and page.endswith(".py") and len(changes.previous_rows) <= 128:
+                changes.previous_rows.append(row[1:] if len(row) <= 513 else "")
             error_contracts.observe(errors, page, number, row, limits, previous)
             if "true" in row and "=>" in row and page.endswith((".js", ".ts", ".mjs", ".cjs")):
                 changes.mode_change(page, number, row)
@@ -330,6 +332,10 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
                 navigation.return_change(previous[1:], row[1:], returns)
         previous = row
     changes.flush()
+    if any(changes.inputs.values()) and changes.changed_sources:
+        changed_tests = sorted(navigation.test_paths(scope))
+        changes.input_assertions = input_policy.asserted_fields(
+            project_metadata.test_additions(root, base, changed_tests, limits, "behavior"), limits)
     _test_reviews(root, base, tests, uses, facts, defaults, test_fields, reviews, limits)
     reviews.extend(behavior.revision_reviews(changes.revision_guards, facts, navigation.current_manual, limits))
     reviews.extend(error_contracts.reviews(errors, facts, lines, navigation.current_manual, limits))
@@ -480,25 +486,27 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
                   if ordinary and "package.json" in dirty else None)
         recipes = project_metadata.recipe_changes(root, doc_base, dirty, limits) if ordinary else {}
         *growth, scopes, commands = additions.compare(root, doc_base, candidates, limits, changes.signature_sources)
-        evidence = navigation.option_evidence(root, facts, hints, returns, limits, paths_changed, metadata, growth,
-                                              extras, module, changes, replacements if cross_file else None, recipes)
         mentions = navigation.edited_mentions(facts, edited) if edited else set()
         leads = navigation.proposition_leads(facts, scope, edited) if ordinary else ()
         site, listed, unlisted = None, {}, ()
+        published = set()
         if ordinary and dirty:
             if commands:
                 reviews.extend(option_scope.command_reviews(
                     commands, graph, facts, lambda p: ports.storage().source(root, Path(p), 65536),
                     navigation.current_manual, limits))
-            indexes = navigation.option_indexes(facts) if scopes else set()
+            indexes = navigation.option_indexes(facts) if scopes or changes.inputs else set()
             site, listed, unlisted = site_for(dirty, limits, reviews, indexes,
                                                paths_changed & graph.files if cross_file and "mkdocs.yml" in dirty else ())
+            published = {p for p in indexes if listed.get(p)}
             if scopes:
-                published = {p for p in indexes if listed.get(p)}
                 reviews.extend(option_scope.review(scopes, facts, navigation.test_paths(dirty & graph.files),
                                                    lambda p: ports.storage().source(root, Path(p), 131072),
                                                    lambda p: navigation.public_manual(p) or p in published,
                                                    limits))
+        evidence = navigation.option_evidence(root, facts, hints, returns, limits, paths_changed, metadata, growth,
+                                              extras, module, changes, replacements if cross_file else None, recipes,
+                                              published, edited)
         highlights = call_examples.highlight_checks(
             facts, dirty, edited, navigation.current_manual,
             lambda p, size: ports.storage().source(root, Path(p), size) if navigation.code_paths([p]) else b"",

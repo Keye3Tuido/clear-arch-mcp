@@ -2,7 +2,7 @@
 from collections import Counter
 import re
 
-from . import guard_ranges
+from . import guard_ranges, input_policy
 
 
 _WORD = re.compile(r"--[a-zA-Z][\w-]{1,50}|[a-zA-Z]{3,48}|[\u3400-\u9fff]+")
@@ -462,6 +462,9 @@ class Changes:
         self.sources = []
         self.boundaries = []
         self.guards = []
+        self.inputs = {}
+        self.input_assertions = {}
+        self.previous_rows = []
         self.revision_guards = set()
         self.modes = []
         self.old_modes = set()
@@ -509,6 +512,18 @@ class Changes:
 
     def flush(self):
         rows, self.hunk = self.hunk, []
+        before, self.previous_rows = self.previous_rows, []
+        if before and (len(before) > 128 or len(rows) >= 128):
+            if any(".read_" in s or "os.getenv(" in s or "os.environ.get(" in s for s in before):
+                self.limited = True
+        elif before:
+            for name, evidence in input_policy.compare(before, rows):
+                if name in self.inputs:
+                    self.inputs[name] = None
+                elif len(self.inputs) < 16:
+                    self.inputs[name] = evidence
+                else:
+                    self.limited = True
         self.old_modes.clear()
         if rows and len(self.revision_guards) < 2 and (guard := _revision_guard(rows)):
             self.revision_guards.add(guard)

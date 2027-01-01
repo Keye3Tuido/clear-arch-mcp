@@ -127,7 +127,7 @@ def _architecture(data: dict) -> list[str]:
                     lines.append("Partial comparison of public options. Check other base classes, exports and examples.")
                 if any(v.startswith("constructor_") for v in limits):
                     lines.append("Partial constructor comparison. Check remaining signatures and examples.")
-                if "behavior_budget" in limits:
+                if "behavior_budget" in limits or "behavior_tests_unverified" in limits:
                     lines.append("Partial comparison of behavior limits, comments and manual paragraphs. Check remaining scope.")
                 if "highlight_budget" in limits or "highlight_unverified" in limits:
                     lines.append("Some included examples could not be checked. Verify their highlighted lines.")
@@ -307,6 +307,11 @@ def _architecture(data: dict) -> list[str]:
                     elif row["action"] == "review_git_revision":
                         marker += (" [check abbreviated Git revision for uniqueness and reachability;"
                                    " use a verified full commit ID for an exact pin]")
+                    elif row["action"] == "review_input_condition":
+                        marker += (f" [{row['input_kind']} {row['edited_name']}: condition {row['condition_change']}"
+                                   f" through line {row['evidence_line']}. Verify when the value is used or ignored]")
+                        if "test_line" in row:
+                            marker += f" [possible override, compare {row['test_file']}:{row['test_line']}]"
                     elif row["action"] == "review_guard_range":
                         flag = f" when {row['prerequisite']}" if row["prerequisite"] else ""
                         marker += (f" [check {row['edited_name']} in {row['interval']} except {row['excluded']}"

@@ -375,11 +375,11 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
     inline_seen = set()
     pages = _PageMatches()
     for name, line, option, origin in evidence:
-        if origin == "guard_range":
+        if origin in ("guard_range", "input_condition"):
             seen.add((name, line, origin, option["target"], option["target_line"]))
             priority += 1
             if len(buckets["direct"]) < offset + _PAGE:
-                buckets["direct"].append(dict(file=name, line=line, action="review_guard_range",
+                buckets["direct"].append(dict(file=name, line=line, action="review_" + origin,
                                               status="candidate", **option))
             continue
         if origin == "option_requirement":

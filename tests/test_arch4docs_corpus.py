@@ -1054,6 +1054,32 @@ class HistoricalChanges(Documents):
             restore(rev, name)
         self.assertFalse(hits())
 
+    def test_pdm_input_condition_tracks_usage_and_override(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "pdm"
+        if not repo.is_dir():
+            self.skipTest("requires pdm under ARCH4DOCS_HISTORY")
+        rev = "da5977b94c3145816d60b9fa674af3bf38ec7140"
+        pages = ["docs/usage/project.md", "docs/usage/venv.md", "docs/usage/workspace.md"]
+        sources = ["src/pdm/project/core.py", "tests/test_project.py"]
+
+        def restore(version, paths):
+            for path in paths:
+                self.write(path, subprocess.check_output(["git", "-C", repo, "show", version + ":" + path]))
+
+        def hits():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [r for r in docs.get("maintenance", {}).get("items", []) if r["action"] == "review_input_condition"]
+
+        restore(rev + "^", pages + sources)
+        self.commit()
+        restore(rev, sources)
+        first, second = sorted(hits(), key=lambda r: r["file"])
+        self.assertEqual((first["file"], first["line"], first["evidence_line"]), (pages[0], 24, 303))
+        self.assertEqual((second["file"], second["line"], second["related_lines"]), (pages[1], 58, [10]))
+        self.assertEqual((second["test_file"], second["test_line"]), (sources[1], 425))
+        restore(rev, pages)
+        self.assertFalse(hits())
+
     def test_fastify_guard_range_tracks_status_exceptions(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "fastify"
         if not repo.is_dir():

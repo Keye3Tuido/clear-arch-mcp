@@ -1121,6 +1121,41 @@ class HistoricalChanges(Documents):
         self._field_comments("conf", "83e267178fb6d19e6447eb3ac3ed0ce5ea1258a0",
                              "source/types.ts", "readme.md", [(108, "schema", [54])])
 
+    def _member_list(self, name, rev, source, page, at, expected):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / name
+        if not repo.is_dir():
+            self.skipTest(f"requires {name} under ARCH4DOCS_HISTORY")
+
+        def restore(version, path):
+            self.write(path, subprocess.check_output(["git", "-C", repo, "show", version + ":" + path]))
+
+        def rows():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [r for r in docs.get("maintenance", {}).get("items", [])[:10]
+                    if r["action"] == "review_option_list" and r["file"] == page]
+
+        for path in (source, page):
+            restore(rev + "^", path)
+        self.commit()
+        restore(rev, source)
+        row, = rows()
+        self.assertEqual((row["line"], row["missing_keys"]), (at, expected))
+        self.assertGreaterEqual(len(row["peer_lines"]), 2)
+        restore(rev, page)
+        self.assertEqual(rows(), [])
+
+    def test_member_list_pino_time_functions(self):
+        self._member_list("pino", "feef9ac768756c9fa5f512e23a78143affa8fa8c",
+                          "pino.d.ts", "docs/api.md", 1414, ["isoTimeNano"])
+
+    def test_member_list_pino_browser(self):
+        self._member_list("pino", "ebe4ac2fef804c02f1d6e69bc0494fcdecd7cebf",
+                          "pino.d.ts", "docs/browser.md", 10, ["reportCaller"])
+
+    def test_member_list_retry_ignores_removed_example(self):
+        self._member_list("p-retry", "6a898279685699ed3934a402c84d7d5e44ccff4e", "index.d.ts", "readme.md",
+                          47, ["retries", "factor", "minTimeout", "maxTimeout", "randomize", "maxRetryTime", "unref"])
+
     def test_field_context_pino_assumption_survives_api_only_edit(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "pino"
         if not repo.is_dir():

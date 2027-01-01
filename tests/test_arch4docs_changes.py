@@ -2876,6 +2876,58 @@ class OrdinaryMaintenance(Knowledge):
         row, = self.view("file2.md")["maintenance"]["items"]
         self.assertEqual((row["file"], row["base_lines"]), ("file2.md", [1]))
 
+    def test_member_lists_use_direct_siblings_and_skip_moves_and_examples(self):
+        manual = "# Renderer\n\n## options\n\n### width\n\n### height\n"
+        source = ("export interface Options {\n  width: number;\n  height: number;\n"
+                  "  panel: {\n    hidden: string;\n  };\n  old: boolean;\n}\n"
+                  "/**\n * Usage\n  pixels: 10\n * End\n */\nexport function draw(): void;\n")
+        self.write("index.d.ts", source)
+        self.write("readme.md", manual)
+        self.commit()
+
+        def rows():
+            return [r for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_option_list"]
+
+        for inserted in ("  /** @private */\n  pixels: number;\n",
+                         "  /**\n  pixels: 80\n  */\n",
+                         "  /** @internal */\n  pixels: number;\n"):
+            self.write("index.d.ts", source.replace("  panel:", inserted + "  panel:"))
+            self.assertEqual(rows(), [])
+        self.write("index.d.ts", source.replace("  old: boolean;\n", "").replace("  width:", "  old: boolean;\n  width:"))
+        self.assertEqual(rows(), [])
+        changed = source.replace("  pixels: 10\n", "").replace("  panel:", "  readonly pixels?: number;\n  panel:")
+        self.write("index.d.ts", changed)
+        row, = rows()
+        self.assertEqual((row["missing_keys"], row["peer_lines"], row["target_line"]), (["pixels"], [5, 7], 4))
+        self.write("readme.md", manual.replace("height", "hidden"))
+        self.assertEqual(rows(), [])
+        self.write("readme.md", manual)
+        self.write("docs/other.md", manual)
+        self.assertEqual(rows(), [])
+        self.write("docs/other.md", "# Other\n")
+        self.write("readme.md", manual + "\n### pixels(value)\n")
+        self.assertEqual(rows(), [])
+        many = "".join(f"  option{i}: number;\n" for i in range(65))
+        self.write("index.d.ts", changed.replace("  panel:", many + "  panel:"))
+        data, summary = reports.context(self.root, ())
+        self.assertIn("member_list_budget", data["architecture"]["documents"]["discovery_limits"])
+        self.assertIn("Partial member comparison", summary)
+
+    def test_member_lists_require_qualified_definitions_under_the_owner(self):
+        source = "export const colors: {\n  blue: string;\n  green: string;\n};\n"
+        manual = "# `paint.colors` (Object)\n\n- `paint.colors.blue`: Sky\n- `paint.colors.green`: Leaf\n"
+        self.write("colors.d.ts", source)
+        self.write("docs/api.md", manual)
+        self.commit()
+        self.write("colors.d.ts", source.replace("};", "  red: string;\n};"))
+        row, = [r for r in self.view()["maintenance"]["items"] if r["action"] == "review_option_list"]
+        self.assertEqual((row["line"], row["missing_keys"], row["status"]), (1, ["red"], "candidate"))
+        for doc in (manual.replace("paint.colors.blue", "other.colors.blue"),
+                    manual + "- `paint.colors.red`: Rose\n", "```\n" + manual + "```\n"):
+            self.write("docs/api.md", doc)
+            self.assertNotIn("review_option_list", str(self.view().get("maintenance")))
+
     def test_defaults_additions_follow_the_owner_and_existing_documented_keys(self):
         yaml = "width: 3\nheight: 2\n"
         path = "themes/paper/defaults.yml"

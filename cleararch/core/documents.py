@@ -7,7 +7,7 @@ from cleararch.domain import doc_comparison, doc_plan, documents, knowledge
 from cleararch.domain.model import Violation
 
 from . import (additions, asset_notices, behavior, call_examples, deprecations, doc_relations, document_edits, navigation,
-               error_contracts, input_policy, option_lists, option_scope, ports, project_metadata, public_options, reference_review,
+               error_contracts, input_policy, member_lists, option_lists, option_scope, ports, project_metadata, public_options, reference_review,
                return_contracts, site_navigation, source_copies, table_variants)
 from .graph import Dep, Graph
 
@@ -221,6 +221,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     variants = {}
     copies = source_copies.Copies(limits) if changes.changed_sources and code else None
     property_rows = []
+    members = []
     grouped = []
     forms = []
     exports = {}
@@ -292,6 +293,8 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
             if row.startswith("-") and page.endswith(".py") and len(changes.previous_rows) <= 128:
                 changes.previous_rows.append(row[1:] if len(row) <= 513 else "")
             error_contracts.observe(errors, page, number, row, limits, previous)
+            if page.endswith(".d.ts"):
+                member_lists.observe(members, page, number, row, limits, deletion=not size)
             if "true" in row and "=>" in row and page.endswith((".js", ".ts", ".mjs", ".cjs")):
                 changes.mode_change(page, number, row)
             if row[1:8] == "export " and page.endswith(".d.ts"):
@@ -398,6 +401,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     reviews.extend(call_examples.form_reviews(forms, facts, navigation.current_manual, read_signature, files, limits))
     reviews.extend(return_contracts.grouped_reviews(grouped, facts, read_contract, files,
                                                     navigation.current_manual, limits))
+    reviews.extend(member_lists.reviews(members, facts, read_contract, files, navigation.current_manual, limits))
     replacements.bind(facts, reviews, limits)
     reviews.extend(reference_review.review(root, base, facts, references, hunks, limits, replacements))
     replacements.pairs.clear()

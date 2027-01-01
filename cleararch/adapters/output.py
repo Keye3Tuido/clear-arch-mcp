@@ -94,6 +94,8 @@ def _architecture(data: dict) -> list[str]:
             lines.append(prefix + f"Arch4Docs: {n.get('file', 0)} documents, {n.get('definition', 0)} definitions, "
                          f"{n.get('link', 0)} references, {n.get('candidate', 0)} comparison candidates.")
             if limits := docs.get("discovery_limits"):
+                if "member_list_budget" in limits or "member_list_unverified" in limits:
+                    lines.append("Partial member comparison. Check remaining public declarations and manual lists.")
                 if "embedded_diff_budget" in limits:
                     lines.append("Large change. Partial source diff, with extra signature checks. Verify embedded examples.")
                 if "call_form_budget" in limits or "call_form_unverified" in limits:
@@ -383,7 +385,8 @@ def _architecture(data: dict) -> list[str]:
                         cases = ", ".join(f"{c['file']}:{c['line']}" for c in row["test_cases"])
                         marker += f" [verify {row['edited_name']} across cases at {cases}]"
                     elif row["action"] == "review_option_list":
-                        marker += f" [check defaults for {', '.join(row['missing_keys'])}]"
+                        subject = f"members of {row['edited_name']}" if row.get("edited_name") else "defaults"
+                        marker += f" [check {subject} for {', '.join(row['missing_keys'])}]"
                         for field in ("peer_lines", "asset_lines", "example_lines"):
                             if field in row:
                                 marker += f" [{field}: {', '.join(map(str, row[field]))}]"

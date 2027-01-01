@@ -304,9 +304,10 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
             row = {"file": name, "line": line, "action": action}
             if include:
                 row["match"] = "include"
-                if data.get("highlight"):
-                    row["highlight"] = data["highlight"]
-                    row.update((highlights or {}).get((name, line), {}))
+                for part in ("selected_lines", "highlight"):
+                    if data.get(part):
+                        row[part] = data[part]
+                row.update((highlights or {}).get((name, line), {}))
             if existing:
                 row["base_missing_file"] = True
             if old_label:

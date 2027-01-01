@@ -15,9 +15,11 @@ import claims
 import markup
 
 _INERT = {"metadata", "comment", "literal", "opaque"}
+_SPAN = r"[1-9]\d{0,6}(?::[1-9]\d{0,6})?"
+_RANGES = _SPAN + r"(?:," + _SPAN + r"){0,31}"
 _INCLUDE = re.compile(
-    r" {0,3}\{\*[ \t]+((?:[\w-][\w.-]*/)*[\w-][\w.-]*\.\w{1,12})"
-    r"(?:[ \t]+hl\[([1-9]\d{0,6}(?::[1-9]\d{0,6})?(?:,[1-9]\d{0,6}(?::[1-9]\d{0,6})?){0,31})\])?"
+    r" {0,3}\{\*[ \t]+(?:\./)?((?:[\w-][\w.-]*/)*[\w-][\w.-]*\.\w{1,12})"
+    rf"(?:[ \t]+ln\[(0|{_RANGES})\])?(?:[ \t]+hl\[({_RANGES})\])?"
     r"[ \t]+\*\}[ \t]*")
 _OPTION_SUBJECT = re.compile(
     r"(?:(?:note|warning|注意|警告)[:：]\s*)?(?:this (?:option|setting|parameter)\b|[此该本](?:选项|设置|参数))", re.I)
@@ -368,7 +370,9 @@ def _facts(path, digest, content):
                 if len(lines[n]) <= 768 and (match := _INCLUDE.fullmatch(lines[n])):
                     include = {"role": "embed", "syntax": "include", "raw": match[1], "column": match.start(1) + 1}
                     if match[2]:
-                        include["highlight"] = match[2]
+                        include["selected_lines"] = match[2]
+                    if match[3]:
+                        include["highlight"] = match[3]
                     yield {"file": path, "line": n + 1, "kind": "doc.link", "detail": include}
         if kind in _INERT:
             continue

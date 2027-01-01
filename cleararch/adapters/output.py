@@ -262,6 +262,8 @@ def _architecture(data: dict) -> list[str]:
                         marker += " [compare this numbered example with the series on this page before including it]"
                     elif row.get("match") == "include":
                         marker += " [included example]"
+                        if "selected_lines" in row:
+                            marker += f" [ln[{row['selected_lines']}]]"
                         if "highlight" in row:
                             marker += f" [highlight {row['highlight']}]"
                         if "example_lines" in row:
@@ -277,6 +279,8 @@ def _architecture(data: dict) -> list[str]:
                             marker += f" and definition at line {row['definition_line']}"
                         marker += "]"
                     elif row["action"] == "review_removed_references":
+                        if row.get("removed", {}).get("selected_lines"):
+                            marker += " [included example lost its source line selection]"
                         if row.get("removed", {}).get("highlight"):
                             marker += " [included example lost its highlight selection]"
                         marker += f" [compare Git base lines {', '.join(map(str, row['base_lines']))}]"

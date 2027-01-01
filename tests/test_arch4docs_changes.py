@@ -1298,6 +1298,23 @@ class OrdinaryMaintenance(Knowledge):
         self.assertIn("behavior_budget", docs["discovery_limits"])
         self.assertNotIn("review_policy_scope", str(docs))
 
+    def test_include_root_prefix_and_line_selection(self):
+        sample = "{* ./examples/run.py ln[1,3:4] hl[3] *}\n"
+        self.write("docs/a.md", sample + "\n{* ./../escape.py ln[2] *}\n\n{* ./examples/run.py ln[0:1] *}\n")
+        self.write("examples/run.py", "a=1\nb=2\nc=3\nd=4\n")
+        self.commit()
+        self.write("examples/run.py", "a=1\nb=2\nc=3\n")
+        docs = self.view()
+        row, = [r for r in docs["maintenance"]["items"] if r.get("match") == "include"]
+        self.assertEqual((row["selected_lines"], row["highlight"], row["example_lines"]), ("1,3:4", "3", 3))
+        self.write("docs/a.md", sample.replace(" ln[1,3:4]", ""))
+        lost, = [r for r in self.view()["maintenance"]["items"] if r["action"] == "review_removed_references"]
+        self.assertEqual(lost["removed"], {"selected_lines": 1})
+        self.write("docs/a.md", "{* ./examples/run.py ln[0] *}\n")
+        row, = [r for r in self.view()["maintenance"]["items"] if r.get("match") == "include"]
+        self.assertEqual(row["selected_lines"], "0")
+        self.assertNotIn("example_lines", row)
+
     def test_include_uses_root_and_checks_changed_parameter_highlights(self):
         path = "src/demo01.py"
         page = "docs/intro.md"

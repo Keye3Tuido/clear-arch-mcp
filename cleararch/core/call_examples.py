@@ -258,7 +258,7 @@ def highlight_checks(facts, dirty, edited, public, read, limits):
     for f in facts:
         d = f["detail"]
         if (f["kind"] != "doc.link" or d.get("syntax") != "include" or d.get("status") != "resolved"
-                or not d.get("highlight")):
+                or not (d.get("highlight") or d.get("selected_lines") not in (None, "0"))):
             continue
         key, path = (f["file"], f["line"]), d["target"]
         if (path not in dirty and key not in edited) or not public(path) or not public(f["file"]):
@@ -283,16 +283,20 @@ def highlight_checks(facts, dirty, edited, public, read, limits):
         if cache[path] is None:
             continue
         length, sites = cache[path]
-        selector = d["highlight"]
-        if not isinstance(selector, str) or len(selector) > 512 or not re.fullmatch(
-                r"[1-9]\d{0,6}(?::[1-9]\d{0,6})?(?:,[1-9]\d{0,6}(?::[1-9]\d{0,6})?){0,31}", selector):
-            limits.add("highlight_unverified")
-            continue
-        ranges = [tuple(map(int, span.split(":"))) for span in selector.split(",")]
-        if any(not 1 <= span[0] <= span[-1] <= length for span in ranges):
-            checks[key] = {"example_lines": length}
-        elif len(ranges) == 1 and len(ranges[0]) == 1 and (params := sites.get(ranges[0][0])):
-            checks[key] = {"parameter_lines": params}
+        for part in ("selected_lines", "highlight"):
+            selector = d.get(part)
+            if not selector or (part == "selected_lines" and selector == "0"):
+                continue
+            if not isinstance(selector, str) or len(selector) > 512 or not re.fullmatch(
+                    r"[1-9]\d{0,6}(?::[1-9]\d{0,6})?(?:,[1-9]\d{0,6}(?::[1-9]\d{0,6})?){0,31}", selector):
+                limits.add("highlight_unverified")
+                break
+            ranges = [tuple(map(int, span.split(":"))) for span in selector.split(",")]
+            if any(not 1 <= span[0] <= span[-1] <= length for span in ranges):
+                checks[key] = {"example_lines": length}
+                break
+            if part == "highlight" and len(ranges) == 1 and len(ranges[0]) == 1 and (params := sites.get(ranges[0][0])):
+                checks[key] = {"parameter_lines": params}
     return checks
 
 

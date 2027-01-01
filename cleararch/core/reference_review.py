@@ -77,6 +77,8 @@ def _references(facts):
             refs.setdefault(key, f["line"])
             if f["detail"].get("syntax") == "include" and f["detail"].get("highlight"):
                 refs.setdefault(("highlight", key[1], ""), f["line"])
+            if f["detail"].get("syntax") == "include" and f["detail"].get("selected_lines"):
+                refs.setdefault(("selected_lines", key[1], ""), f["line"])
     return refs
 
 

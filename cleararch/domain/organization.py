@@ -337,7 +337,7 @@ def _verify_repair(before, after, changes):
             if f["kind"] == "doc.link":
                 key = d.get("target"), d["raw"]
                 replace = original and d["status"] == "missing-file" and key in mapped
-                yield n, d["role"], d["syntax"], d.get("highlight"), mapped[key] if replace else key, (
+                yield n, d["role"], d["syntax"], d.get("highlight"), d.get("selected_lines"), mapped[key] if replace else key, (
                     "resolved" if replace else d["status"])
 
     if list(structure(before, True)) != list(structure(after, False)):
@@ -369,7 +369,8 @@ def verify(before, after, changes):
             if f["kind"] == "doc.unit" and d["type"] in _PRESERVE | {"heading"}:
                 protected.append((d["type"], d["content"], d["section"]))
             if f["kind"] == "doc.link":
-                dest = tuple(d.get(k) for k in ("raw", "role", "syntax", "target", "fragment", "status", "highlight"))
+                dest = tuple(d.get(k) for k in ("raw", "role", "syntax", "target", "fragment", "status",
+                                                "highlight", "selected_lines"))
                 if d["role"] == "navigation" and d["status"] == "resolved":
                     navigation[dest] += 1
                 else:

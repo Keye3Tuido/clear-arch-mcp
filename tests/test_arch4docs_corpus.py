@@ -1104,6 +1104,35 @@ class HistoricalChanges(Documents):
         self.assertFalse(self._yargs_methods("1341519c0a3755072325e1b70f8fbaedd54c4d5b",
                                             ["lib/validation.ts", "test/validation.mjs"]))
 
+    def test_sqlmodel_include_renamed_source_keeps_selections(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "sqlmodel"
+        if not repo.is_dir():
+            self.skipTest("requires sqlmodel under ARCH4DOCS_HISTORY")
+        rev = "92af0749e4a83e1efe47bbb30d4c0b815db501fb"
+        page = "docs/advanced/datetime.md"
+        src = "docs_src/advanced/datetime/tutorial001.py"
+        prior = src.replace(".py", "_py311.py")
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        def includes(path):
+            return [(f["line"], d["status"], d["selected_lines"], d["highlight"])
+                    for f in self.graph()[0].facts if f["kind"] == "doc.link"
+                    and (d := f["detail"]).get("target") == path]
+
+        self.write(page, read(rev + "^", page))
+        self.write(prior, read(rev + "^", prior))
+        self.commit()
+        (self.root / prior).unlink()
+        self.write(src, read(rev, src))
+        missing = includes(prior)
+        self.assertEqual([(n, status) for n, status, *_ in missing],
+                         [(n, "missing-file") for n in (24, 42, 50)])
+        self.write(page, read(rev, page))
+        self.assertEqual([(s, h) for _, status, s, h in includes(src) if status == "resolved"],
+                         [(s, h) for _, _, s, h in missing])
+
     def test_conf_operation_pair_in_large_test_change(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "conf"
         if not repo.is_dir():

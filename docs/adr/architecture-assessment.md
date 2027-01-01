@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 2 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 4 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 6 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 通过位置和方法名称定位两个测试 Reason: 调用者可直接查阅手册及两个测试位置，并确认不同预期是否涉及公开行为。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 操作对照按一次测试差异流处理 Reason: 只保留当前及相邻用例，按测试文件限制为首对，不向其他判断传递大批量的局部结果。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 保留共享测试差异和独立的操作比较 Reason: 元数据模块核对基线和读取余量，操作比较模块只匹配主题与相邻用例，展示复用维护清单。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 区分源文件选段与高亮 Reason: 以 selected_lines 和 highlight 分别传递两者，外部调用方能独立发现选段移除和恢复位置。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 单次读取分别核对选行和高亮边界 Reason: 不解释站点渲染行为，特殊零选择器按原样传递，普通区间复用原有文件行数与读取上限。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 示例选行沿用原有引用与高亮流程 Reason: 解析器负责语法，核心共享有界源码读取，组织校验同时保全选行与高亮。
 - **DEP-07** [evidence matches] (2027-01-01, agent): 只传递公开操作名和测试位置 Reason: 测试正文、断言与输入停留在本地，适配器不接触语法分析对象。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 沿用单项声明缓存，新增内容使用元组与不可变集合 Reason: 缓存按根目录、基线对象和当前内容摘要核对。手册位置和语法树只在当前查询内使用，共享缓存仍为原有风险。

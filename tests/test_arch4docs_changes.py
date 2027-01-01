@@ -3300,6 +3300,58 @@ class OrdinaryMaintenance(Knowledge):
         self.assertNotIn("discovery_limits", self.view("guide.md"))
         self.assertNotIn("discovery_limits", self.view(query="hidden_arg"))
 
+    def test_page_matches_keep_late_manuals_and_stable_offsets(self):
+        self.write("src/api.py", "pass\n")
+        self.write("a.md", "\n\n".join("See `src/api.py`." for _ in range(25)))
+        for i in range(15):
+            self.write(f"guide{i:02d}.md", "Compare `src/api.py`.\n")
+        self.write("secrets.md", "See `src/api.py`.\n")
+        self.commit()
+        self.write("src/api.py", "print(1)\n")
+        data, text = reports.context(self.root, ())
+        work = data["architecture"]["documents"]["maintenance"]
+        self.assertNotIn("other matches on this page", text)
+        self.assertEqual(work["items"][0]["related_lines"], [3, 5, 7])
+        self.assertIn("references changed source path: src/api.py", text)
+        self.assertEqual((work["total"], work["priority_total"]), (40, 40))
+        rows = work["items"][:]
+        self.assertEqual(len({r["file"] for r in rows[:6]}), 6)
+        self.assertEqual([r["line"] for r in rows[6:]], [3, 5, 7, 9, 11, 13])
+        for offset in (12, 24, 36):
+            rows.extend(self.view(offset=offset)["maintenance"]["items"])
+        self.assertEqual(len(rows), 40)
+        self.assertEqual({(r["file"], r["line"]) for r in rows},
+                         {("a.md", i * 2 + 1) for i in range(25)} | {(f"guide{i:02d}.md", 1) for i in range(15)})
+        for offset in (1, 11, 19, 29):
+            self.assertEqual(self.view(offset=offset)["maintenance"]["items"], rows[offset:offset + 12])
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_page_matches_keep_heading_and_other_evidence_on_the_same_page(self):
+        self.write("src/api.py", "pass\n")
+        self.write("a.md", "See `src/api.py`.\n\n" + "\n\n".join("## `flag_%d`" % i for i in range(17)))
+        self.write("b.md", "See `flag_1`.\n")
+        self.write("z.md", "See `src/api.py`.\n")
+        self.commit()
+        self.write("src/api.py", "".join(f"print(opts.flag_{i})\n" for i in range(17)))
+        work = self.view()["maintenance"]
+        first, second = work["items"][:2]
+        self.assertEqual((first["file"], first["match"], first["related_lines"]), ("a.md", "heading", [5, 7, 9]))
+        self.assertEqual((second["file"], second["match"]), ("z.md", "source_path"))
+        rows = work["items"] + self.view(offset=12)["maintenance"]["items"]
+        self.assertEqual(rows[2]["file"], "a.md")
+        self.assertEqual(len(rows), 20)
+        self.assertEqual(len({(r["file"], r["line"]) for r in rows}), 20)
+
+    def test_page_matches_preview_only_lines_outside_the_rendered_window(self):
+        self.write("src/api.py", "pass\n")
+        self.write("a.md", "\n\n".join("See `src/api.py`." for _ in range(15)))
+        self.write("b.md", "See `src/api.py`.\n\nEdit `src/api.py`.\n")
+        self.commit()
+        self.write("src/api.py", "print(1)\n")
+        _, text = reports.context(self.root, ())
+        self.assertIn("other matches on this page: 3]", text)
+        self.assertEqual(text.count("other matches on this page"), 1)
+
     def test_explicit_source_paths_prefer_the_changed_file_over_neighbors(self):
         for name in ("src/api.py", "src/base.py", "tools/api.py", "settings.py"):
             self.write(name, "pass\n")

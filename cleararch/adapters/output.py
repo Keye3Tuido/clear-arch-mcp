@@ -211,6 +211,7 @@ def _architecture(data: dict) -> list[str]:
                         lines.append(f"Other references: {work['total'] - first}. "
                                      f"See maintenance.items or request arch_context with doc_offset={first}.")
                         rows = rows[:first]
+                visible = {(r["file"], r["line"]) for r in rows}
                 for row in rows:
                     target = " -> " + row["target"] if row.get("target") else ""
                     if target and row.get("target_line"):
@@ -381,10 +382,15 @@ def _architecture(data: dict) -> list[str]:
                         marker += f" [previous runtime requirement: {row['edited_name']}]"
                     elif row.get("match") == "option_behavior":
                         marker += f" [possible reference to section option: {row['edited_name']}]"
+                    elif row.get("match") == "source_path":
+                        marker += f" [references changed source path: {row['edited_name']}]"
                     elif row.get("edited_name"):
                         marker += f" [name match only: {row['edited_name']}]"
                     if "same_literal" in row:
                         marker += " [same literal]" if row["same_literal"] else " [different literals]"
+                    other = [str(n) for n in row.get("related_lines", ()) if (row["file"], n) not in visible]
+                    if other:
+                        marker += f" [other matches on this page: {', '.join(other)}]"
                     lines.append(f"{row['action']} {row['file']}:{row['line']}{target}{marker}")
             if plan := docs.get("plan"):
                 lines.append(f"Review {plan['total']} items across {plan['selected_files']} selected documents. "

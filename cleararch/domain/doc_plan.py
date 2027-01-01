@@ -159,6 +159,51 @@ def release_notes(facts, sources, dirty, edited, public, limits, versions=(), re
     return result
 
 
+class _PageMatches:
+    """Keep a bounded first pass across manuals without changing the evidence count."""
+
+    _SLOTS = _PAGE // 2
+
+    def __init__(self):
+        self.first = {"heading": {}, "option": {}}
+        self.count = 0
+
+    def observe(self, group, name, line, row):
+        self.count += 1
+        if group == "option" and row["match"] != "source_path":
+            return
+        pages = self.first[group]
+        if name not in pages and len(pages) < self._SLOTS:
+            pages[name] = row, []
+        if name in pages:
+            first, other = pages[name]
+            if len(other) < 3 and line != first["line"] and line not in other:
+                other.append(line)
+
+    def order(self, buckets):
+        if self.count <= _PAGE:
+            return
+        # Reserve half of the window for the original order. A spelling hit alone
+        # should never displace a heading or an explicit path on another page.
+        selected = {}
+        for group in ("heading", "option"):
+            for name, (row, other) in self.first[group].items():
+                if name not in selected and len(selected) < self._SLOTS:
+                    selected[name] = row
+                if name in selected:
+                    lead = selected[name]
+                    lines = lead.get("related_lines", [])
+                    for at in (row["line"], *other):
+                        if at != lead["line"] and at not in lines and len(lines) < 3:
+                            lines.append(at)
+                    if lines:
+                        lead["related_lines"] = lines
+        # Original tails remain in stable order at every offset, including non-page boundaries.
+        for group in ("heading", "option"):
+            buckets[group] = [r for r in buckets[group] if selected.get(r["file"]) is not r]
+        buckets["heading"][:0] = selected.values()
+
+
 def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edited=(), mentions=(),
                 evidence=(), resources=(), gaps=(), unlisted=(), options=(), reviews=(), lost_anchors=None,
                 base_missing=(), base_missing_anchors=(), incoming_anchors=(), base_unresolved=(),
@@ -170,7 +215,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
         return None
     buckets = {k: [] for k in ("edited_risk", "remaining_copy", "review_navigation", "repair_reference", "recheck_relation",
                                "resolve_conflict", "disambiguate", "highlight", "include", "module_format", "direct", "review_resource",
-                               "revised_contract", "review_addition", "related_name", "heading", "option", "behavior", "constraint",
+                               "revised_contract", "review_addition", "related_name", "specific", "heading", "option", "behavior", "constraint",
                                "compare", "sync", "possible_use", "review_proposition", "other_mentions",
                                "edited_names", "archive", "base_missing")}
     include_pages = set()
@@ -326,6 +371,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                 bucket.append(row)
     # Keep every example address. Repeated inline mentions in one file can follow the first.
     inline_seen = set()
+    pages = _PageMatches()
     for name, line, option, origin in evidence:
         if origin == "option_requirement":
             target, at, member = option
@@ -421,20 +467,27 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
             group = origin
         if not addition and name not in focus and is_archive(name):
             group = "archive"
+        if group == "heading" and origin not in ("heading", "predicate"):
+            group = "specific"
         priority += group not in ("other_mentions", "edited_names", "archive")
         bucket = buckets[group]
-        if len(bucket) < offset + _PAGE:
+        retain = len(bucket) < offset + _PAGE
+        if retain or group in pages.first:
             row = {"file": name, "line": line, "action": action, "edited_name": option, "match": origin}
+            if group in pages.first:
+                pages.observe(group, name, line, row)
             if group == "edited_names":
                 row["edited_name_only"] = True
             if group == "archive":
                 row["archive"] = True
-            bucket.append(row)
+            if retain:
+                bucket.append(row)
     if seen:
+        pages.order(buckets)
         rows = [r for group in buckets.values() for r in group]
         result = {"total": len(seen), "items": rows[offset:offset + _PAGE]}
         cues = ("edited_risk", "remaining_copy", "review_navigation", "highlight", "include", "module_format", "direct", "review_resource", "review_addition",
-                "related_name", "heading", "option", "behavior", "revised_contract")
+                "related_name", "specific", "heading", "option", "behavior", "revised_contract")
         if deferred:
             result["base_missing_total"] = deferred
         if deferred_labels:

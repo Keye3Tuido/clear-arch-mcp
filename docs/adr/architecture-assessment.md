@@ -22,7 +22,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | DEP-10 | auto | pass | no framework base classes or annotations inside |
 | DEP-11 | semantic | review | 0 type or platform switches found in inner layers |
 | CMP-01 | semantic | review | 22 files with many types or methods in scope |
-| CMP-02 | measure | warn | 146 of 191 frequently co-changing file pairs cross component boundaries (9 direct, 22 indirect, 1... |
+| CMP-02 | measure | warn | 147 of 192 frequently co-changing file pairs cross component boundaries (9 direct, 23 indirect, 1... |
 | CMP-03 | measure | info | no interface has 8 or more methods |
 | CMP-04 | measure | info | release metadata: CHANGELOG.md, pyproject.toml |
 | CMP-05 | measure | info | 13 components; changes often span components: consider grouping by change (CCP) |
@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 5 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 1 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -67,12 +67,12 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 - **DEP-03** `{"inner_abstractions":28,"inner_abstractions_implemented_outside":0,"outward_dependencies":0}`
 - **DEP-06** `{"cross_component_dependencies_from_inner_layers":29,"on_concrete_only":0}`
-- **CMP-02** `{"co_changing_pairs":191,"cross_pairs_with_direct_dependency":9,"cross_pairs_with_indirect_dependency":22,"cross_pairs_without_path":115,"pairs_across_components":146,"pairs_within_components":45,"window_days":90}`
+- **CMP-02** `{"co_changing_pairs":192,"cross_pairs_with_direct_dependency":9,"cross_pairs_with_indirect_dependency":23,"cross_pairs_without_path":115,"pairs_across_components":147,"pairs_within_components":45,"window_days":90}`
 - **CMP-03** `{"interfaces":30,"max_methods":7,"wide_interfaces":0}`
 - **CMP-04** `{"change_log":true,"found":["CHANGELOG.md","pyproject.toml"],"version_file":true}`
 - **CMP-05** See full assessment for detailed metrics.
 - **MET-02** See full assessment for detailed metrics.
-- **MET-04** `{"mean":0.239,"outliers":["cleararch-domain"],"variance":0.007}`
+- **MET-04** `{"mean":0.242,"outliers":["cleararch-domain"],"variance":0.008}`
 - **MET-07** `{"changes":[{"component":"cleararch-integrations","current":0.296,"delta":0.138,"previous":0.158,"rule":"MET-07","since":"v1.0.0"}],"compared_to":"v1.0.0","saved":["v1.0.0"],"saved_total":1}`
 - **STR-01** `{"component_names":["adapters","bin","cleararch","core","data","docs","domain","infra","integrations","plugins","scripts","templates"],"technical":["core"],"technical_ratio":0.08}`
 - **STR-02** `{"components":13,"components_with_public_entry":[]}`
@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 成对测试措辞仅作为补充线索 Reason: 438次生产和测试同时变化的样本中仅6次通过宽松筛选，3次完整回放出现对照。标题不证明实际行为，也不作为文档缺失结论。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 限制额外差异读取和候选数量 Reason: 第九批十二例仅两例各追加一次测试差异，分别5695与12364字节。超出四个测试文件跳过并标记限制。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 共用测试差异读取，分离条件识别、排序和呈现 Reason: 复用发布片段的 Git 差异解析，行为模块仅消费位置与新增行，MCP 要求回到实现核实。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 将页面代表与其余匹配分开排列，避免同名词占据全部位置 Reason: 只优先展示标题与显式路径，保留完整分页。不限匹配类型的方案新增10个其他文件，因此未采用。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 用有界的页面匹配集合保持各偏移量的排序一致 Reason: 150组随机输入和专项翻页测试均保留全部原始位置。第九批覆盖从20页到22页，增加3个上游未改动文件，行命中保持9条。新增具体类使领域架构距...
+- **CMP-01** [evidence matches] (2027-01-01, agent): 领域层选择不同页面的代表位置，文本适配器仅省去已显示的行号 Reason: 不读取额外文件，不建立新依赖，保留独立记录与原优先级边界。每类只保存六个页面与各三个附加行号。
 - **DEP-07** [evidence matches] (2027-01-01, agent): 让测试条件对照提供位置证据，不生成依赖 Reason: 复用现有变更扫描和手册标题，未引入外部包，跨包冲突和歧义跳过。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 沿用单项声明快照，继承关系和手册每次重新核对 Reason: 仅缓存不可变名称、行号和同组选项，不保存 AST 或正文。超限跳过缓存。修改子类排除条件后提示可消退，既有全局缓存仍有并发命中率风险。

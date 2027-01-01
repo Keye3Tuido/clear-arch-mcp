@@ -1011,6 +1011,45 @@ class HistoricalChanges(Documents):
         self.write("docs/errors.md", read(rev, "docs/errors.md"))
         self.assertFalse(hits())
 
+    def test_got_deprecated_member_locates_migration_pages_and_readme(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "got"
+        if not repo.is_dir():
+            self.skipTest("requires got under ARCH4DOCS_HISTORY")
+        rev = "99a3e12647ea49bdfea5d066143258096c12166b"
+        src, manual = "source/core/options.ts", "documentation/2-options.md"
+        guides = {"documentation/migration-guides/axios.md": 27, "documentation/migration-guides/request.md": 49,
+                  "documentation/tips.md": 211, "readme.md": 132}
+
+        def restore(version, path):
+            self.write(path, subprocess.check_output(["git", "-C", repo, "show", version + ":" + path]))
+
+        def incoming():
+            rows = service.context(self.root)["architecture"]["documents"]["maintenance"]["items"]
+            return {r["file"]: r["line"] for r in rows[:10] if r.get("signal") == "incoming"
+                    and r["definition"] == manual and r["definition_line"] == 1092 and r["target"] == src}
+
+        pagination = "documentation/4-pagination.md"
+
+        def conditions():
+            rows = service.context(self.root)["architecture"]["documents"]["maintenance"]["items"]
+            return [r["line"] for r in rows[:10] if r["file"] == pagination and r.get("match") == "property_prose"]
+
+        for path in (src, manual, pagination, *guides):
+            restore(rev + "^", path)
+        self.commit()
+        restore(rev, src)
+        self.assertEqual(incoming(), guides)
+        self.assertEqual(conditions(), [162])
+        restore(rev, manual)
+        restore(rev, "documentation/tips.md")
+        del guides["documentation/tips.md"]
+        self.assertEqual(incoming(), guides)
+        for path in guides:
+            restore(rev, path)
+        restore(rev, pagination)
+        self.assertFalse(incoming())
+        self.assertFalse(conditions())
+
     def test_typer_release_notes_keep_the_pending_heading(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "typer"
         if not repo.is_dir():

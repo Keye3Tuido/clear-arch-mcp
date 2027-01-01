@@ -251,6 +251,9 @@ def _architecture(data: dict) -> list[str]:
                     elif row["action"] == "review_deprecation":
                         status = "marker removed" if row["signal"] == "marker_removed" else "deprecation"
                         marker += f" [verify {status} for {row['edited_name']}"
+                        if row["signal"] == "incoming":
+                            marker += (f", links to {row['definition']}:{row['definition_line']}. "
+                                       "Check migration advice and preserve intentional legacy references")
                         if row.get("alias_of"):
                             marker += f", alias of {row['alias_of']}"
                         if row.get("since"):

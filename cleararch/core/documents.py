@@ -294,6 +294,8 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
         property_rows, facts, read_contract, files, navigation.current_manual, limits, reviews)
     changes.export_locations = return_contracts.export_locations(
         exports, facts, read_contract, files, navigation.current_manual, limits)
+    reviews.extend(deprecations.linked_reviews(notices, facts, navigation.current_manual,
+                                                read_contract, files, limits, return_contracts.deprecated_member))
     replacements.bind(facts, reviews, limits)
     reviews.extend(reference_review.review(root, base, facts, references, hunks, limits, replacements))
     if removed_read:

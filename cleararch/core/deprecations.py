@@ -8,6 +8,7 @@ _EXPORT = re.compile(rf"export\s*\{{\s*({_ID})\s+as\s+({_ID})\s*\}};?")
 _LABEL = re.compile(r"deprecated(?: old name)?\.?", re.I)
 _TAG = re.compile(r"/\*\*\s*@deprecated(?:\s+since\s+(v?\d{1,4}(?:\.\d{1,4}){0,2}))?\s*\*/")
 _METHOD = re.compile(rf"\s*(?:public\s+)?({_ID})\s*(?:<[^<>]{{1,120}}>)?\s*\(")
+_NOTICE = re.compile(r"\s*(?:\*\s+)?(?:@deprecated(?=\s|$)|__deprecated__:|\*\*deprecated\*\*:)", re.I)
 _PAST = {"withdrawn deprecations", "previously deprecated", "已撤销的弃用声明", "已撤回的弃用声明"}
 _GUIDE = {"deprecated", "deprecations", "deprecated features", "deprecated api", "弃用", "已弃用", "不再推荐使用的功能"}
 
@@ -30,6 +31,8 @@ def observe(rows, path, line, added, removed, limits):
         if "@deprecated" in removed:
             return
         event = ("tag", tag[1])
+    elif _NOTICE.match(added) and not _NOTICE.match(removed):
+        event = ("member", added)
     elif _LABEL.fullmatch(comment.strip()):
         event = ("alias", None)
     elif not comment and body.strip() == before.strip() and _LABEL.fullmatch(old_comment.strip()):
@@ -39,13 +42,14 @@ def observe(rows, path, line, added, removed, limits):
     if len(rows) >= 32:
         limits.add("deprecation_budget")
         return
-    if event[0] == "tag":
+    if event[0] in ("tag", "member"):
         rows.append((path, line, event, None))
     elif (pair := _alias(body.strip())) and pair[0] != pair[1]:
         rows.append((path, line, event, pair))
 
 
 def review(rows, facts, public, read, hints, limits):
+    rows = [row for row in rows if row[2][0] != "member"]
     if not rows:
         return
     guides, past = {}, {}
@@ -113,3 +117,64 @@ def review(rows, facts, public, read, hints, limits):
             if since:
                 result["since"] = since
             yield result
+
+
+def linked_reviews(rows, facts, public, read, files, limits, bind):
+    """Follow resolved incoming links even after the option page itself has changed."""
+    members, ambiguous = {}, set()
+    for path, line, (kind, text), _pair in rows:
+        if kind != "member":
+            continue
+        if path not in files:
+            if len(files) >= 4:
+                limits.add("deprecation_budget")
+                continue
+            files[path] = read(path).decode("utf-8-sig", "replace").splitlines()
+        name = bind(files[path], line, text)
+        if not name:
+            if not files[path] or line >= len(files[path]):
+                limits.add("deprecation_unverified")
+            continue
+        if name in members:
+            ambiguous.add(name)
+        members[name] = path, line
+    if not members:
+        return
+    headings = {}
+    for f in facts:
+        d, page = f["detail"], f["file"]
+        if f["kind"] != "doc.unit" or d["type"] != "heading" or d.get("section_role") in ("history", "example"):
+            continue
+        name = d["title"].strip("`")
+        if name not in members or not public(page):
+            continue
+        path, _ = members[name]
+        if page.startswith(("packages/", "libs/", "apps/")) and not path.startswith(
+                "/".join(page.split("/")[:2]) + "/"):
+            continue
+        if name in headings:
+            ambiguous.add(name)
+        headings[name] = page, f["line"]
+    targets = {dest: name for name, dest in headings.items() if name not in ambiguous}
+    if not targets:
+        return
+    seen = set()
+    for f in facts:
+        d, page = f["detail"], f["file"]
+        if f["kind"] != "doc.link" or d.get("status") != "resolved" or not d.get("fragment"):
+            continue
+        dest = d["target"], d.get("target_line")
+        if dest not in targets or page == dest[0] or not public(page):
+            continue
+        name = targets[dest]
+        path, line = members[name]
+        for key in (dest, (page, f["line"])):
+            if (key, name) in seen:
+                continue
+            if len(seen) >= 32:
+                limits.add("deprecation_budget")
+                return
+            seen.add((key, name))
+            yield dict(file=key[0], line=key[1], action="review_deprecation", edited_name=name,
+                       target=path, target_line=line, signal="member" if key == dest else "incoming",
+                       definition=dest[0], definition_line=dest[1])

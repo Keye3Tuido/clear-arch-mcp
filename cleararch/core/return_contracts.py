@@ -5,6 +5,7 @@ import re
 _NOTE = re.compile(r"\s*(?:\*\s*)?(?:Note|Warning|Caution|Important|注意|警告|重要)\s*[:：]\s*(.+)", re.I)
 _ALERT = re.compile(r"\[!(?:NOTE|WARNING|CAUTION|IMPORTANT)\]", re.I)
 _PROPERTY = re.compile(r"\s*(?:(?:public|readonly|static)\s+){0,3}([a-zA-Z]\w{1,63})\??\s*:")
+_MEMBER = re.compile(r"\s*(?:public\s+)?(?:(?:get|set|readonly)\s+)?([a-zA-Z_]\w{1,79})\s*(?:\??:|\()")
 _TAG = re.compile(r"\s*(?:\*\s*)?@returns?\s+(.{1,480})")
 _DECL = re.compile(r"\s*(?:(?:public|static|export|default|async|function)\s+){0,5}"
                    r"([a-zA-Z]\w{1,63})\s*(?:<[^;{}()]{1,180}>)?\s*\(")
@@ -117,12 +118,20 @@ def _member(lines, line, after, kind):
                                  lines[i + 1][:512])
                 return (match[1], i + 2) if match else None
             pattern = _DECL if kind == "return_contract" else _PROPERTY
+            if kind == "deprecation":
+                pattern = _MEMBER
             match = pattern.match(lines[i + 1][:512])
             if match and match[1] not in {"if", "for", "while", "switch", "catch", "constructor"}:
                 return match[1], i + 2
             return
         if any(s in lines[i] for s in ("/*", "*/", "@private", "@internal")):
             return
+
+
+def deprecated_member(lines, line, text):
+    if "*/" not in text:
+        if member := _member(lines, line, text, "deprecation"):
+            return member[0]
 
 
 def _sentences(text):
@@ -134,9 +143,11 @@ def _sentences(text):
 
 
 def property_change(rows, path, line, before, after, limits, size):
-    if (not path.endswith(".d.ts") or path.endswith((".test-d.ts", ".spec-d.ts"))
+    if (not path.endswith(".ts") or path.endswith((".test-d.ts", ".spec-d.ts"))
             or max(len(before), len(after)) > 1024
             or after.lstrip(" *\t").startswith(("@", "/", "```", "~~~")) or _NOTE.fullmatch(after)):
+        return
+    if not path.endswith(".d.ts") and (before or not _CONDITION.search(after) or not _CODE.search(after)):
         return
     intro = not before and size > 1 and after.rstrip().endswith((":", "："))
     if not intro and len(after.strip(" *\t")) < (8 if after.rstrip().endswith(("。", "？", "！")) else 24):
@@ -351,7 +362,7 @@ def property_evidence(page, lines, locations, edits, limits):
 
 
 def _prefix(page):
-    prefix = "" if page.startswith(("docs/", "doc/")) else page.rpartition("/")[0]
+    prefix = "" if page.startswith(("docs/", "doc/", "documentation/")) else page.rpartition("/")[0]
     return prefix.split("/docs/")[0].removesuffix("/docs")
 
 

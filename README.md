@@ -167,6 +167,8 @@ python -m unittest discover -s tests -t .
 
 ### Arch4Docs 的测试语料
 
+[弃用与跨页迁移复测](docs/arch4docs.md#弃用与跨页迁移复测) 使用 Got [99a3e1264](https://github.com/sindresorhus/got/commit/99a3e12647ea49bdfea5d066143258096c12166b) 和父版本的选项声明、分页说明、迁移指南、使用技巧与 README（[MIT](https://github.com/sindresorhus/got/blob/99a3e12647ea49bdfea5d066143258096c12166b/license)）。测试从本地 Git 读取，不执行或分发上游程序与手册。将 `ARCH4DOCS_HISTORY` 指向包含 `got` 仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_got_deprecated_member_locates_migration_pages_and_readme`。
+
 [发布记录复测](docs/arch4docs.md#发布记录复测) 使用 Typer [6619856e6](https://github.com/fastapi/typer/commit/6619856e659eca3b44d241e2e14ac86c6c0dc1db) 和 [df43d4621](https://github.com/fastapi/typer/commit/df43d462110b7ae60c85fa1f9012e3ff14b498a2) 及各自父版本的版本声明和发布记录（[MIT](https://github.com/fastapi/typer/blob/df43d462110b7ae60c85fa1f9012e3ff14b498a2/LICENSE)）。测试仅从本地 Git 读取这两个文件，不执行上游程序，仓库不附带原件。将 `ARCH4DOCS_HISTORY` 指向包含 `typer` 仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_typer_release_notes_keep_the_pending_heading`。
 
 [内嵌示例与高亮复测](docs/arch4docs.md#内嵌示例与高亮复测) 使用 Typer [897c47011](https://github.com/fastapi/typer/commit/897c470114d1e2d599994d732d66267489b3db30) 和 [9038e2637](https://github.com/fastapi/typer/commit/9038e26370daf38cb29ac4ec4ccc6acc469390af) 与各自父版本的数值、帮助教程及示例（[MIT](https://github.com/fastapi/typer/blob/9038e26370daf38cb29ac4ec4ccc6acc469390af/LICENSE)）。仅从本地 Git 读取并解析，不执行或分发上游代码及手册。将 `ARCH4DOCS_HISTORY` 指向包含 `typer` 仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_typer_include_highlights_and_numbered_siblings`。

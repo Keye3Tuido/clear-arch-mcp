@@ -1562,6 +1562,42 @@ class OrdinaryMaintenance(Knowledge):
         self.write("guide.md", "# Option\n\n" + bad)
         self.assertIn("review_option_range", str(self.view()))
 
+    def test_deprecated_member_tracks_resolved_incoming_links_across_partial_edits(self):
+        path = "packages/red/src/client.ts"
+        original = "class Client {\n  /**\n   * Legacy format.\n   */\n  get oldMode() { return true; }\n}\n"
+        self.write(path, original)
+        manual = "packages/red/docs/options.md"
+        body = "# Settings\n\n## `oldMode`\n\nUse on old clients.\n\n## modern\n"
+        self.write(manual, body)
+        self.write("packages/blue/docs/options.md", body)
+        link = "[Legacy mode](options.md#oldmode)\n"
+        for name in ("migration", "quickstart", "secrets", "history"):
+            self.write(f"packages/red/docs/{name}.md", link)
+        self.write("packages/red/docs/other.md", "[Other](options.md#modern)\n")
+        self.commit()
+
+        def hits():
+            return {(r["file"], r["line"]) for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_deprecation"}
+
+        for line in ("* Not deprecated.", "* ```\n   * @deprecated\n   * ```", "* Deprecated later",
+                     "* @private\n   * @deprecated", "* @deprecated\n   * @internal"):
+            self.write(path, original.replace("*/", line + "\n   */"))
+            self.assertFalse(hits())
+        for notice in ("* @deprecated Use modern.", "**Deprecated**: Use modern.", "__Deprecated__: Use modern."):
+            self.write(path, original.replace("*/", notice + "\n   */"))
+            self.assertEqual(hits(), {(manual, 3), ("packages/red/docs/migration.md", 1),
+                                      ("packages/red/docs/quickstart.md", 1)})
+        self.assertIn("Check migration advice", reports.context(self.root, ())[1])
+        self.write("packages/red/docs/quickstart.md", link.replace("#oldmode", "#modern"))
+        self.write(manual, body.replace("Use on", "Deprecated. Use on"))
+        self.assertEqual(hits(), {(manual, 3), ("packages/red/docs/migration.md", 1)})
+        self.write("packages/red/docs/second.md", body)
+        self.assertFalse(hits())
+        self.write("packages/red/docs/second.md", "# Different\n")
+        self.write("packages/red/docs/migration.md", link.replace("#oldmode", "#modern"))
+        self.assertFalse(hits())
+
     def test_deprecated_alias_locates_missing_guide_entries_without_inventing_a_version(self):
         source = "class Store {\n  constructor() {\n    this.oldKey = [];\n  }\n}\n"
         self.write("lib/store.js", source)

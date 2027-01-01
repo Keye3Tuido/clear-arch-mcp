@@ -2531,6 +2531,35 @@ class OrdinaryMaintenance(Knowledge):
         self.write(index, links + "- [新增](new.md)\n")
         self.assertFalse(gaps())
 
+    def test_tutorial_page_requires_two_peers_new_literal_and_unique_source(self):
+        cfg = 'nav:\n  - "":\n      - a.md\n      - b.md\n      - stale.md\n'
+        self.write("mkdocs.yml", cfg)
+        for topic in ("a", "b"):
+            self.write(f"samples/{topic}/first.py", "print(1)\n")
+            self.write(f"docs/{topic}.md", "# Topic\n\n{* samples/" + topic + "/first.py *}\n")
+        self.commit()
+        for topic in ("next", "stale", "secret", "generated"):
+            self.write(f"samples/{topic}/first.py", "print(2)\n")
+
+        def hints(config):
+            self.write("mkdocs.yml", config)
+            return [r["candidate_page"] for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_tutorial_page"]
+
+        new = cfg + "      - next.md\n"
+        self.assertEqual(hints(new), ["docs/next.md"])
+        for choice in ("secret.md", "generated.md", "https://example.org/next.md", "../next.md"):
+            self.assertFalse(hints(cfg + "      - " + choice + "\n"))
+        self.assertFalse(hints(new + "      - Alias: next.md\n"))
+        self.assertFalse(hints(new + "plugins:\n  - gen-files:\n"))
+        self.assertFalse(hints(new.replace("      - b.md\n", "")))
+        self.write("samples/next/second.py", "print(3)\n")
+        for topic in ("a", "b"):
+            self.write(f"samples/{topic}/second.py", "print(2)\n")
+            self.write(f"docs/{topic}.md", (self.root / f"docs/{topic}.md").read_text()
+                       + "\n{* samples/" + topic + "/second.py *}\n")
+        self.assertFalse(hints(new))
+
     def test_external_navigation_reviews_retained_pages_only_for_a_unique_switch(self):
         config = ("nav:\n  - Start: index.md\n  - Guide: guide.md\n  - Updates: release-notes.md\n"
                   "  - Keys: secrets.md\n  - FAQ: faq.md\n")

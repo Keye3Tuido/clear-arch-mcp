@@ -387,11 +387,12 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
     result = knowledge.describe(facts, focus, query, context=lookup is not None, deps=graph.deps, offset=offset,
                                 matched=points)
 
-    def site_for(dirty, limits, reviews=None, option_pages=()):
+    def site_for(dirty, limits, reviews=None, option_pages=(), examples=()):
         public = (f["file"] for f in facts if f["kind"] == "doc.file"
                   and navigation.public_manual(f["file"]))
         return site_navigation.inspect(root, public, dirty, doc_base, limits, facts,
-                                       reviews=reviews, visible=navigation.public_document, option_pages=option_pages)
+                                       reviews=reviews, visible=navigation.public_document, option_pages=option_pages,
+                                       examples=examples)
 
     if groups and points and (not paths or from_code):
         limits = set()
@@ -457,7 +458,8 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
                     commands, graph, facts, lambda p: ports.storage().source(root, Path(p), 65536),
                     navigation.current_manual, limits))
             indexes = navigation.option_indexes(facts) if scopes else set()
-            site, listed, unlisted = site_for(dirty, limits, reviews, indexes)
+            site, listed, unlisted = site_for(dirty, limits, reviews, indexes,
+                                               paths_changed & graph.files if cross_file and "mkdocs.yml" in dirty else ())
             if scopes:
                 published = {p for p in indexes if listed.get(p)}
                 reviews.extend(option_scope.review(scopes, facts, navigation.test_paths(dirty & graph.files),

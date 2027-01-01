@@ -98,14 +98,10 @@ def _indexes(facts, pages, entries, folder, index):
     return result
 
 
-def _externalized(root, base, folder, labels, entries, pages, limits):
-    """Compare only uniquely labelled entries. Never fetch a destination."""
-    external = {key: pair[1] for key, pair in labels.items()
-                if pair and re.fullmatch(r"https?://[^/\s?#]+(?:[/?#][^\s]*)?", pair[0], re.I)}
-    if not external or not base or base.startswith("-"):
+def _previous(root, base, limits):
+    if not base or base.startswith("-"):
         return
     run = ports.vcs().run
-    prior = {}
     try:
         listing = run(root, "--literal-pathspecs", "ls-tree", "-lz", base, "--", "mkdocs.yml")
         if not listing:
@@ -114,8 +110,21 @@ def _externalized(root, base, folder, labels, entries, pages, limits):
         if mode not in ("100644", "100755") or kind != "blob" or int(size) > 32768:
             limits.add("site_navigation_unverified")
             return
-        old = _parse(run(root, "cat-file", "blob", oid).encode(), prior)
+        return run(root, "cat-file", "blob", oid).encode()
     except (ports.VcsError, OSError, ValueError, RecursionError):
+        limits.add("site_navigation_unverified")
+
+
+def _externalized(root, base, folder, labels, entries, pages, limits):
+    """Compare only uniquely labelled entries. Never fetch a destination."""
+    external = {key: pair[1] for key, pair in labels.items()
+                if pair and re.fullmatch(r"https?://[^/\s?#]+(?:[/?#][^\s]*)?", pair[0], re.I)}
+    if not external or not (raw := _previous(root, base, limits)):
+        return
+    prior = {}
+    try:
+        old = _parse(raw, prior)
+    except (ValueError, RecursionError):
         limits.add("site_navigation_unverified")
         return
     if not old or old[0] != folder:
@@ -144,12 +153,87 @@ def _externalized(root, base, folder, labels, entries, pages, limits):
                "target": "mkdocs.yml", "target_line": line, "touches_edit": True}
 
 
-def inspect(root, pages, dirty, base, limits, facts, *, reviews=None, visible=None, option_pages=()):
+def _literal_pages(raw):
+    """Read only literal list rows. Inheritance and plugins can still change publication."""
+    lines = raw.decode("utf-8-sig", errors="replace").splitlines()
+    if (len(lines) > 512 or lines.count("nav:") != 1
+            or re.search(rb"(?im)^(?: *(?:- +)?(?:gen-files|generated-pages|awesome-pages|literate-nav)\b|"
+                         rb"(?:not_in_nav|draft_docs|exclude_docs):)", raw)):
+        return {}
+    rows = {}
+    start = lines.index("nav:") + 1
+    for n, row in enumerate(lines[start:], start + 1):
+        if not row.strip() or row.lstrip().startswith("#"):
+            continue
+        if not row.startswith((" ", "- ")):
+            break
+        if match := re.fullmatch(r""" *- (?:[^:#]+: +)?['"]?(?:\./)?((?:[\w-]+/)*[\w-]+\.md)['"]? *(?:#.*)?""", row):
+            path = match[1]
+            rows[path] = n if path not in rows and row.strip() in ("- " + path, "- ./" + path) else None
+    return rows
+
+
+def _tutorials(root, base, raw, examples, facts, visible, limits):
+    """Infer the page prefix from two published peers sharing an example layout."""
+    rows = _literal_pages(raw)
+    if not rows:
+        return
+    if len(examples) > 128:
+        limits.add("site_navigation_unverified")
+        return
+    candidates = {}
+    for name in examples:
+        source = Path(name)
+        if source.parent.name and visible(name) and source.parent.name.lower() != "generated":
+            candidates.setdefault(source.parent.name.replace("_", "-") + ".md", []).append(source)
+    matches = [(p, n) for p, n in rows.items() if n and Path(p).name in candidates and visible(p)]
+    if not matches:
+        return
+    if len(matches) > 16:
+        limits.add("site_navigation_unverified")
+        return
+    previous = _previous(root, base, limits)
+    if not previous or not (prior := _literal_pages(previous)):
+        return
+    peers = {}
+    for f in facts:
+        d = f["detail"]
+        if f["kind"] != "doc.link" or d.get("syntax") != "include" or d.get("status") != "resolved":
+            continue
+        page, src = Path(f["file"]), Path(d["target"])
+        if page.stem != src.parent.name.replace("_", "-") or not visible(f["file"]) or not visible(d["target"]):
+            continue
+        peers.setdefault((src.parent.parent, src.name), set()).add(page)
+    inventory = {p.casefold() for p in ports.inventory(root)}
+    for path, line in matches:
+        if path in prior or "generated" in Path(path).parts:
+            continue
+        dest = Path(path)
+        choices = set()
+        for source in candidates[dest.name]:
+            owners = {}
+            for peer in peers.get((source.parent.parent, source.name), ()):
+                sibling = dest.with_name(peer.name).as_posix()
+                if peer.match(sibling) and rows.get(sibling) and prior.get(sibling):
+                    owners.setdefault(peer.parent, set()).add(peer.name)
+            for parent, names in owners.items():
+                if len(names) >= 2:
+                    choices.add(((parent / dest.name).as_posix(), source.as_posix()))
+        if len(choices) == 1:
+            page, example = choices.pop()
+            if visible(page) and page.casefold() not in inventory:
+                yield dict(file="mkdocs.yml", line=line, action="review_tutorial_page", target=example,
+                           candidate_page=page, touches_edit=True)
+
+
+def inspect(root, pages, dirty, base, limits, facts, *, reviews=None, visible=None, option_pages=(), examples=()):
     """Only use known public document paths. Never follow a path from YAML."""
     raw = ports.storage().source(root, Path("mkdocs.yml"), 32768)
     if not raw:
         return None, {}, []
     labels = {} if reviews is not None and "mkdocs.yml" in dirty else None
+    if labels is not None and visible and examples:
+        reviews.extend(_tutorials(root, base, raw, examples, facts, visible, limits))
     try:
         parsed = _parse(raw, labels)
     except (ValueError, RecursionError):

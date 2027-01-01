@@ -1054,6 +1054,35 @@ class HistoricalChanges(Documents):
             restore(rev, name)
         self.assertFalse(hits())
 
+    def test_typer_tutorial_page_from_nav_and_changed_example(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "typer"
+        if not repo.is_dir():
+            self.skipTest("requires typer under ARCH4DOCS_HISTORY")
+        rev = "3b240b5ab8e493e2b2b1af222ac37a4b09d10fb0"
+        page = "docs/tutorial/parameter-types/{}.md"
+        example = "docs_src/parameter_types/{}/tutorial001.py"
+
+        def restore(version, path):
+            self.write(path, subprocess.check_output(["git", "-C", repo, "show", version + ":" + path]))
+
+        def hints():
+            docs = service.context(self.root)["architecture"]["documents"]
+            self.assertIn("site_navigation_unverified", docs["discovery_limits"])
+            return [(r["file"], r["line"], r["candidate_page"], r["target"])
+                    for r in docs.get("maintenance", {}).get("items", [])[:10]
+                    if r["action"] == "review_tutorial_page"]
+
+        restore(rev + "^", "mkdocs.yml")
+        for name in ("number", "bool"):
+            for template in (page, example):
+                restore(rev + "^", template.format(name))
+        self.commit()
+        restore(rev, "mkdocs.yml")
+        restore(rev, example.format("string"))
+        self.assertEqual(hints(), [("mkdocs.yml", 119, page.format("string"), example.format("string"))])
+        restore(rev, page.format("string"))
+        self.assertFalse(hints())
+
     def test_typer_call_form_reaches_unembedded_option_example(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "typer"
         if not repo.is_dir():

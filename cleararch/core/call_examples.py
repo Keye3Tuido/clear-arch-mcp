@@ -21,6 +21,143 @@ def _parse(source):
         return None
 
 
+_ASSIGN = re.compile(r"\s*([a-zA-Z_]\w{0,63})\.([a-zA-Z_]\w{1,63})\s*=\s*function\s*\("
+                     r"(?:this:\s*([\w.]+))?(?:,?\s*([a-zA-Z_]\w{0,63})\?:\s*[\w.]+)?\)\s*\{")
+_RENAME = re.compile(r"\buse\s+`([a-zA-Z_]\w{0,63})`\s+instead of\s+`([a-zA-Z_]\w{0,63})`", re.I)
+_OWNER = re.compile(r"([a-zA-Z_]\w{0,63})\.([a-zA-Z_]\w{1,63})\(\)")
+_KEYWORD = re.compile(r"([a-zA-Z_]\w{0,63})\s*=(?!=)")
+
+
+def signature_change(rows, path, line, before, after, limits):
+    """Keep a paired source change or an explicit migration statement for later binding."""
+    if len(after) > 512:
+        return
+    if path.endswith((".ts", ".tsx")) and before and len(before) <= 512:
+        old, new = _ASSIGN.fullmatch(before), _ASSIGN.fullmatch(after)
+        if not (old and new and old.groups()[:3] == new.groups()[:3] and not old[4] and new[4]):
+            return
+        change = new[1], new[2], "", new[4]
+    elif path.endswith(".py") and (match := _RENAME.search(after)):
+        change = "", "", match[2], match[1]
+    else:
+        return
+    if len(rows) >= 16:
+        limits.add("call_form_budget")
+        return
+    rows.append((path, line, change))
+
+
+def _renamed(tree, line, old, new):
+    if tree:
+        for node in tree.body:
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or node.name.startswith("_"):
+                continue
+            names = {a.arg for a in node.args.args + node.args.kwonlyargs}
+            if not {old, new} <= names:
+                continue
+            for tag in node.decorator_list:
+                if (isinstance(tag, ast.Call) and isinstance(tag.func, ast.Name) and tag.func.id == "deprecated"
+                        and tag.args and isinstance(tag.args[0], ast.Constant) and isinstance(tag.args[0].value, str)
+                        and tag.args[0].lineno <= line <= tag.args[0].end_lineno
+                        and (match := _RENAME.search(tag.args[0].value)) and match.groups() == (new, old)):
+                    return node.name
+
+
+def form_reviews(rows, facts, public, read, files, limits):
+    if not rows:
+        return
+    forms, trees = {}, {}
+    for path, line, (owner, member, old, new) in rows:
+        if old:
+            if path not in files:
+                if len(files) >= 4:
+                    limits.add("call_form_budget")
+                    continue
+                files[path] = read(path).decode("utf-8-sig", "replace").splitlines()
+            if path not in trees:
+                trees[path] = _parse("\n".join(files[path]))
+                if not files[path] or trees[path] is None:
+                    limits.add("call_form_unverified")
+            member = _renamed(trees[path], line, old, new)
+            if not member:
+                continue
+        key = member, old
+        value = path, line, owner, new
+        if key in forms and forms[key] != value:
+            forms[key] = None
+        else:
+            forms[key] = value
+    if not any(forms.values()):
+        return
+    calls, seen, runtime = {}, set(), set()
+    members = {member for member, old in forms if old}
+    old_names = {old for _, old in forms if old}
+    keywords = old_names | {v[3] for v in forms.values() if v}
+    # Consider every receiver on a candidate line. A keyword next to two calls
+    # cannot be assigned to one of them from proximity alone.
+    if members:
+        for f in facts:
+            if f["kind"] == "doc.mention" and (key := _KEYWORD.match(f["detail"]["name"])) and key[1] in old_names:
+                if public(f["file"]):
+                    calls[f["file"], f["line"], ""] = set(), set()
+                    if len(calls) > 256:
+                        limits.add("call_form_budget")
+                        return
+    ignored, sections, previous = set(), {}, {}
+    for f in facts:
+        page, at, d = f["file"], f["line"], f["detail"]
+        if f["kind"] == "doc.unit" and d["type"] == "heading":
+            if d.get("section_role"):
+                ignored.add(page)
+            else:
+                ignored.discard(page)
+            previous[page] = sections.get(page)
+            sections[page] = d["section"], d["level"]
+        if page in ignored:
+            continue
+        if f["kind"] == "doc.unit" and d.get("call_forms"):
+            for receiver, member, arg, delta in d["call_forms"]:
+                if (member, "") in forms:
+                    if arg:
+                        runtime.add((page, receiver, member, arg, d["section"]))
+                        if d["type"] == "heading" and (prior := previous.get(page)) and prior[1] == d["level"]:
+                            runtime.add((page, receiver, member, arg, prior[0]))
+                    else:
+                        calls.setdefault((page, at + delta, d["section"]), (set(), {""}))[0].add((receiver, member))
+        if members and f["kind"] == "doc.mention" and (pair := calls.get((page, at, ""))):
+            if call := _OWNER.fullmatch(d["name"]):
+                pair[0].add(call.groups())
+            elif (key := _KEYWORD.match(d["name"])) and key[1] in keywords:
+                pair[1].add(key[1])
+        if len(calls) + len(runtime) > 256:
+            limits.add("call_form_budget")
+            return
+    for (page, at, section), (subjects, names) in calls.items():
+        if len(subjects) != 1 or not public(page):
+            continue
+        (receiver, member), = subjects
+        for old in sorted(names):
+            if not (change := forms.get((member, old))):
+                continue
+            path, line, owner, new = change
+            if old:
+                if receiver not in path.removesuffix(".py").split("/") or new in names:
+                    continue
+            elif (receiver and receiver != owner) or (page, receiver, member, new, section) in runtime:
+                continue
+            if page.startswith(("packages/", "libs/", "apps/")) and not path.startswith(
+                    "/".join(page.split("/")[:2]) + "/"):
+                continue
+            if (page, member, old) in seen:
+                continue
+            if len(seen) >= 8:
+                limits.add("call_form_budget")
+                return
+            seen.add((page, member, old))
+            yield dict(file=page, line=at, action="review_call_form", target=path, target_line=line,
+                       edited_name=member, previous_parameter=old, parameter=new, status="candidate")
+
+
 def series_reviews(facts, changed, public, limits):
     """A changed numbered sibling is a lead only. Require two distinct examples and a unique owner."""
     series = re.compile(r"(.+/[\w-]*[^\d/])\d{1,8}(\.\w{1,12})")

@@ -94,6 +94,10 @@ def _architecture(data: dict) -> list[str]:
             lines.append(prefix + f"Arch4Docs: {n.get('file', 0)} documents, {n.get('definition', 0)} definitions, "
                          f"{n.get('link', 0)} references, {n.get('candidate', 0)} comparison candidates.")
             if limits := docs.get("discovery_limits"):
+                if "embedded_diff_budget" in limits:
+                    lines.append("Large change. Partial source diff, with extra signature checks. Verify embedded examples.")
+                if "call_form_budget" in limits or "call_form_unverified" in limits:
+                    lines.append("Partial call comparison. Check other signatures and manuals.")
                 if any(v.startswith("condition_") for v in limits):
                     lines.append("Partial test comparison. Verify remaining conditions separately.")
                 if "private_source" in limits:
@@ -251,6 +255,13 @@ def _architecture(data: dict) -> list[str]:
                         marker += f" [compare Git base lines {', '.join(map(str, row['base_lines']))}]"
                         if extra := row.get("additional_base_lines"):
                             marker += f" [{extra} more lines in diff]"
+                    elif row["action"] == "review_call_form":
+                        if old := row["previous_parameter"]:
+                            marker += (f" [check {row['edited_name']} keyword {old} against {row['parameter']}. "
+                                       "Preserve compatibility notes]")
+                        else:
+                            marker += (f" [check {row['edited_name']} type argument vs optional runtime parameter "
+                                       f"{row['parameter']}. Keep both forms if supported]")
                     elif row["action"] == "review_test_conditions":
                         marker += (f" [compare {row['edited_name']} in {row['test_file']}:"
                                    f"{row['positive_line']} and {row['negative_line']}. "

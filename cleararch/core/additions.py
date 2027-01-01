@@ -82,7 +82,7 @@ def _empty():
     return {}, [], (), (), (), (), (), (), ()
 
 
-def compare(root, base, candidates, limits):
+def compare(root, base, candidates, limits, loaded=None):
     """Give declaration and registry changes first use of the source budget."""
     global _LAST
     neighbors, groups, configs = {}, [], set()
@@ -106,7 +106,11 @@ def compare(root, base, candidates, limits):
     remaining = 1024 * 1024
     sources = {}
     for path in sorted(candidates):
-        raw = ports.storage().source(root, Path(path), min(262144, remaining))
+        cap = min(262144, remaining)
+        if loaded and path in loaded:
+            raw = loaded[path] if len(loaded[path]) <= cap else b""
+        else:
+            raw = ports.storage().source(root, Path(path), cap)
         if not raw:
             limits.add("addition_unverified")
             continue

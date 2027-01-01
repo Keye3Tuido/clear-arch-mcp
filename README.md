@@ -167,6 +167,8 @@ python -m unittest discover -s tests -t .
 
 ### Arch4Docs 的测试语料
 
+[调用形式与参数迁移](docs/arch4docs.md#调用形式与参数迁移) 复用 Got [d6fb3bda7](https://github.com/sindresorhus/got/commit/d6fb3bda78137b03a57d4ab85be144b9f54f9944)（[MIT](https://github.com/sindresorhus/got/blob/d6fb3bda78137b03a57d4ab85be144b9f54f9944/license)）与 Typer [9038e2637](https://github.com/fastapi/typer/commit/9038e26370daf38cb29ac4ec4ccc6acc469390af)（[MIT](https://github.com/fastapi/typer/blob/9038e26370daf38cb29ac4ec4ccc6acc469390af/LICENSE)）及其父版本。将 `ARCH4DOCS_HISTORY` 指向含 `got` 和 `typer` 克隆的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges -k call_form`。只在本地比较声明与手册，不执行或分发上游文件。
+
 [普通匹配的跨页排序](docs/arch4docs.md#普通匹配的跨页排序) 复用下列第八、九批固定版本的 Execa、Poetry、Got 和 Typer 历史。对比默认清单前十项的目标页覆盖、其他文件数量和行号命中，并用 `python -m unittest tests.test_arch4docs_changes.OrdinaryMaintenance -k page_matches` 验证分页与摘要。
 
 [测试条件对照](docs/arch4docs.md#测试条件对照) 使用 Got [99a3e1264](https://github.com/sindresorhus/got/commit/99a3e12647ea49bdfea5d066143258096c12166b)、[d6fb3bda7](https://github.com/sindresorhus/got/commit/d6fb3bda78137b03a57d4ab85be144b9f54f9944)（[MIT](https://github.com/sindresorhus/got/blob/d6fb3bda78137b03a57d4ab85be144b9f54f9944/license)）和 Ky [6b675693](https://github.com/sindresorhus/ky/commit/6b6756935c2d62897c89eaeb79cc30bc8cf1f5da)（[MIT](https://github.com/sindresorhus/ky/blob/6b6756935c2d62897c89eaeb79cc30bc8cf1f5da/license)）与各自父版本。将 `ARCH4DOCS_HISTORY` 指向含 `got` 和 `ky` 克隆的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges -k condition_pair`。适用范围抽查复用本节已有的八个 MIT 仓库版本，各取 100 次非合并提交。仅从本地历史提取位置并比较，不执行或分发上游程序、测试和手册。

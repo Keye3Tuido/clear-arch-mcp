@@ -3300,6 +3300,76 @@ class OrdinaryMaintenance(Knowledge):
         self.assertNotIn("discovery_limits", self.view("guide.md"))
         self.assertNotIn("discovery_limits", self.view(query="hidden_arg"))
 
+    def test_call_form_generic_is_not_an_argument_or_a_required_migration(self):
+        path = "packages/one/api.ts"
+        before = "client.send = function (this: Client) {\n  return 1;\n};\n"
+        self.write(path, before)
+        body = "Use `.send<T>()` for the result.\n"
+        self.write("guide.md", body)
+        self.write("types.md", "> Use `client.send<T>()` for this.\n")
+        self.write("wrong.md", "Use `other.send<T>()`.\n")
+        self.write("archive.md", "# History\n\n" + body)
+        self.write("secrets.md", body)
+        self.write("packages/two/options.md", body)
+        self.write("example.md", "```md\n" + body + "```\n")
+        self.commit()
+
+        def hits():
+            return {r["file"] for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_call_form"}
+
+        self.write(path, before.replace("Client)", "Client, validator: Shape)"))
+        self.assertFalse(hits())
+        self.write(path, before.replace("Client)", "Client, validator?: Shape)"))
+        self.assertEqual(hits(), {"guide.md", "types.md"})
+        self.assertIn("optional runtime parameter validator", reports.context(self.root, ())[1])
+        self.write("guide.md", body + "Use `.send(validator)` to validate.\n")
+        self.assertEqual(hits(), {"types.md"})
+        self.write("types.md", "## `client.send<T>()`\n\n## `client.send(validator)`\n")
+        self.assertFalse(hits())
+
+    def test_call_form_renamed_keyword_needs_decorator_and_owner(self):
+        source = "def configure(*, legacy=None, label=None):\n    pass\n"
+        path = "widget/options.py"
+        self.write(path, source)
+        body = "Call `widget.configure()` with `legacy='private text'`.\n"
+        self.write("api.md", body)
+        self.write("other.md", body.replace("widget.", "other."))
+        self.write("separate.md", body.replace("with", "with\n\n"))
+        self.write("ambiguous.md", body.replace("with", "and `widget.connect()` with"))
+        self.write("both.md", body.replace("with", "with `label=None` or"))
+        self.commit()
+        message = "Use `label` instead of `legacy`."
+        self.write(path, "# " + message + "\n" + source)
+        self.assertNotIn("review_call_form", str(self.view()))
+        self.write(path, f'@deprecated("{message}")\n' + source)
+        rows = self.view()["maintenance"]["items"]
+        [item] = [r for r in rows if r["action"] == "review_call_form"]
+        self.assertEqual((item["file"], item["previous_parameter"], item["parameter"]), ("api.md", "legacy", "label"))
+        self.assertNotIn("private text", str(item))
+        self.write("api.md", body.replace("legacy=", "label="))
+        self.assertNotIn("review_call_form", str(self.view()))
+
+    def test_call_form_large_embedded_batch_only_adds_signature_evidence(self):
+        src = "widget/params.py"
+        definition = "def start(*, dry_run=None, preview=None):\n    pass\n"
+        self.write(src, definition)
+        for n in range(33):
+            self.write(f"examples/s{n}.py", "pass\n")
+        self.write("guide.md", "\n\n".join("{* examples/s%d.py *}" % n for n in range(33)))
+        self.write("api.md", "Use `widget.start()` with `dry_run=True`.\n")
+        self.write("other.md", "## `extra_field`\n")
+        self.commit()
+        for n in range(33):
+            self.write(f"examples/s{n}.py", "print(1)\n")
+        self.write(src, '@deprecated("Use `preview` instead of `dry_run`.")\n' + definition + "print(x.extra_field)\n")
+        docs = self.view()
+        self.assertIn("embedded_diff_budget", docs["discovery_limits"])
+        work = docs["maintenance"]
+        self.assertEqual(work["total"], 34)
+        self.assertEqual(work["items"][1]["action"], "review_call_form")
+        self.assertEqual(work["items"][1]["file"], "api.md")
+
     def test_page_matches_keep_late_manuals_and_stable_offsets(self):
         self.write("src/api.py", "pass\n")
         self.write("a.md", "\n\n".join("See `src/api.py`." for _ in range(25)))

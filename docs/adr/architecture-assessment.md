@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 1 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 5 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 将页面代表与其余匹配分开排列，避免同名词占据全部位置 Reason: 只优先展示标题与显式路径，保留完整分页。不限匹配类型的方案新增10个其他文件，因此未采用。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 用有界的页面匹配集合保持各偏移量的排序一致 Reason: 150组随机输入和专项翻页测试均保留全部原始位置。第九批覆盖从20页到22页，增加3个上游未改动文件，行命中保持9条。新增具体类使领域架构距...
-- **CMP-01** [evidence matches] (2027-01-01, agent): 领域层选择不同页面的代表位置，文本适配器仅省去已显示的行号 Reason: 不读取额外文件，不建立新依赖，保留独立记录与原优先级边界。每类只保存六个页面与各三个附加行号。
-- **DEP-07** [evidence matches] (2027-01-01, agent): 让测试条件对照提供位置证据，不生成依赖 Reason: 复用现有变更扫描和手册标题，未引入外部包，跨包冲突和歧义跳过。
-- **CLS-04** [evidence matches] (2027-01-01, agent): 沿用单项声明快照，继承关系和手册每次重新核对 Reason: 仅缓存不可变名称、行号和同组选项，不保存 AST 或正文。超限跳过缓存。修改子类排除条件后提示可消退，既有全局缓存仍有并发命中率风险。
+- **CLS-04** [evidence matches] (2027-01-01, agent): 仅在本轮复用已读取的签名字节，保持现有缓存失效条件 Reason: 新增读取结果按请求传递，不加入全局状态。保留现有单项缓存的根路径、对象和内容摘要校验。Typer额外读取61806字节。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 大批嵌入来源仅补充非嵌入文件的签名差异检查 Reason: Typer 额外扫描名称会从55项膨胀到99项。限制扫描后仅增加旧关键字一项，显式嵌入仍受检查。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 区分类型实参、运行时形参及弃用关键字 Reason: Got 三处泛型说明与 Typer 旧关键字可定位。补充两种形式或改掉旧关键字后线索消退。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 提取器只保留局部调用形态，核心按当前源码差异绑定 Reason: 已有语法树与文件预算用于核对声明。排序和摘要分别由领域和输出层负责。
+- **DEP-07** [evidence matches] (2027-01-01, agent): 调用形式变化产生复核候选，不建立跨语言硬依赖 Reason: 只在签名对或明确弃用声明与手册匹配时给出位置，保留旧形式的兼容价值。

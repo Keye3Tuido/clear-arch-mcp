@@ -194,8 +194,13 @@ def _scopes(lines, parts, refs):
     return {n: h.hexdigest()[:24] for n, h in local.items()}, ordinal, parsed, shapes
 
 
+_CALL_FORM = re.compile(r"(?<![`\\])`([a-zA-Z_]\w{0,63})?\.([a-zA-Z_]\w{1,63})"
+                        r"(?:<[a-zA-Z_]\w{0,63}>\(\)|\(([a-zA-Z_]\w{0,63})\))`(?!`)")
+
+
 def _facts(path, digest, content):
     lines = content.splitlines()
+    generic = {m[2] for m in _CALL_FORM.finditer(content) if not m[3]} if ">()" in content else set()
     yield {"file": path, "line": 1, "kind": "doc.file", "detail": {"hash": digest, "lines": len(lines)}}
     parts = list(blocks.parts(lines))
     refs, anchors, stack, counters = {}, set(), [], {}
@@ -303,6 +308,14 @@ def _facts(path, digest, content):
         if kind not in _INERT and kind != "destination":
             prose = _prose(body, kind, detail)
             visible, links, spans = (parsed[start] if start in parsed else markup.inline_facts(body, prose, refs))
+            # A type argument is not a runtime argument. Retain the callable and
+            # relative position only, including in quoted notes without mentions.
+            if (generic and kind in ("paragraph", "quote", "heading", "item", "warning") and "`" in body
+                    and len(body) <= 2048 and history_level is None and not (scopes and scopes[-1][0])):
+                calls = [[m[1] or "", m[2], m[3] or "", n] for n, text in enumerate(body.splitlines())
+                         for m in _CALL_FORM.finditer(text) if m[2] in generic]
+                if calls:
+                    unit["call_forms"] = calls[:8]
             if spans is None or spans:
                 unit["prose_spans"] = spans
             if spans is not None and kind in ("paragraph", "continuation", "warning"):

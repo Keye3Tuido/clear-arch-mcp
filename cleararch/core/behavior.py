@@ -427,6 +427,7 @@ class Changes:
         self.constructors = {}
         self.public_options = {}
         self.manual_edits = set()
+        self.signature_sources = {}
         self.version_edits = []
         self.replaced_headings = set()
         self.requirements = {}

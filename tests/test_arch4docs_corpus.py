@@ -1027,6 +1027,56 @@ class HistoricalChanges(Documents):
         self.assertEqual((row["file"], row["line"], row["edited_name"]), ("readme.md", 737, "throwHttpErrors"))
         self.assertEqual((row["target_line"], row["positive_line"], row["negative_line"]), (666, 110, 95))
 
+    def test_got_call_form_generic_and_validator_on_three_pages(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "got"
+        if not repo.is_dir():
+            self.skipTest("requires got under ARCH4DOCS_HISTORY")
+        rev = "d6fb3bda78137b03a57d4ab85be144b9f54f9944"
+        source = "source/as-promise/index.ts"
+        pages = {"documentation/1-promise.md": 29, "documentation/typescript.md": 60, "readme.md": 85}
+
+        def restore(version, path):
+            self.write(path, subprocess.check_output(["git", "-C", repo, "show", version + ":" + path]))
+
+        def hits():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return {r["file"]: r["line"] for r in docs.get("maintenance", {}).get("items", [])[:10]
+                    if r["action"] == "review_call_form" and r["parameter"] == "schema" and r["target_line"] == 320}
+
+        for name in (source, *pages):
+            restore(rev + "^", name)
+        self.commit()
+        restore(rev, source)
+        self.assertEqual(hits(), pages)
+        restore(rev, "readme.md")
+        self.assertEqual(hits(), {k: v for k, v in pages.items() if k != "readme.md"})
+        for name in pages:
+            restore(rev, name)
+        self.assertFalse(hits())
+
+    def test_typer_call_form_reaches_unembedded_option_example(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "typer"
+        if not repo.is_dir():
+            self.skipTest("requires typer under ARCH4DOCS_HISTORY")
+        rev = "9038e26370daf38cb29ac4ec4ccc6acc469390af"
+        src, page = "typer/params.py", "docs/tutorial/options/name.md"
+
+        def restore(version, path):
+            self.write(path, subprocess.check_output(["git", "-C", repo, "show", version + ":" + path]))
+
+        def hits():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [(r["file"], r["line"], r["target_line"]) for r in docs.get("maintenance", {}).get("items", [])[:10]
+                    if r["action"] == "review_call_form" and r["previous_parameter"] == "help"]
+
+        for path in (src, page):
+            restore(rev + "^", path)
+        self.commit()
+        restore(rev, src)
+        self.assertEqual(hits(), [(page, 180, 109)])
+        restore(rev, page)
+        self.assertFalse(hits())
+
     def test_got_condition_pairs_bind_changed_test_locations_to_options(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "got"
         if not repo.is_dir():

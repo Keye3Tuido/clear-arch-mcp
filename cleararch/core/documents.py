@@ -157,6 +157,17 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
                  if f["kind"] in ("doc.candidate", "doc.relation", "doc.mention")
                  and f["detail"].get("target") in scope)
     code = navigation.code_paths(scope)
+    signatures_only = set()
+    if len(pages | code) > 32:
+        embedded = {f["detail"].get("target") for f in facts if f["kind"] == "doc.link"
+                    and f["detail"].get("syntax") == "include" and f["detail"].get("status") == "resolved"}
+        # Large batches of embedded examples already have direct references.
+        # Keep spare diff capacity for signature changes, not speculative name hits.
+        extra = code - pages - embedded
+        if embedded & (code - pages) and extra and len(pages | extra) <= 32 and sum(map(len, pages | extra)) <= 4096:
+            signatures_only = extra
+            pages.update(extra)
+            limits.add("embedded_diff_budget")
     tests = navigation.script_tests(scope) if code else ()
     uses = {}
     # Optional discovery must not displace existing document endpoints in large edits.
@@ -174,6 +185,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     references, hunks = set(), {}
     notices, contracts, forwarded = [], [], {}
     property_rows = []
+    forms = []
     exports = {}
     page = None
     in_hunk = False
@@ -185,6 +197,9 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     for row in patch.split("\n"):
         if row.startswith("\\ "):  # Git's no-final-newline annotation is not a changed line.
             continue
+        if (in_hunk and page in code and row.startswith("+") and len(row) <= 513
+                and ("function" in row or "instead of" in row.lower())):
+            call_examples.signature_change(forms, page, number, previous[1:] if single else "", row[1:], limits)
         if row.startswith("diff --git "):
             changes.flush()
             page = None
@@ -206,6 +221,10 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
             if page in manuals:
                 old, _, deleted = row.split(" ", 3)[1][1:].partition(",")
                 hunks.setdefault(page, []).append((int(old), int(deleted or 1), first, size))
+            if page in signatures_only:
+                in_hunk = True
+                previous = row
+                continue
             if len(lines) + size > 8192:
                 hints.clear()
                 returns.clear()
@@ -215,6 +234,9 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
                 return incomplete()
             lines.update((page, n) for n in range(first, first + size))
             in_hunk = True
+        elif in_hunk and page in signatures_only:
+            if row.startswith("+"):
+                number += 1
         elif in_hunk and page in manuals:
             if row.startswith("-") and row[1:].lstrip(" >\t").startswith(("#", "---", "===", "<")):
                 replacements.anchor_pages.add(page)
@@ -304,6 +326,14 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
         exports, facts, read_contract, files, navigation.current_manual, limits)
     reviews.extend(deprecations.linked_reviews(notices, facts, navigation.current_manual,
                                                 read_contract, files, limits, return_contracts.deprecated_member))
+
+    def read_signature(path):
+        raw = read_contract(path)
+        if path in candidates:
+            changes.signature_sources[path] = raw
+        return raw
+
+    reviews.extend(call_examples.form_reviews(forms, facts, navigation.current_manual, read_signature, files, limits))
     replacements.bind(facts, reviews, limits)
     reviews.extend(reference_review.review(root, base, facts, references, hunks, limits, replacements))
     if removed_read:
@@ -415,7 +445,7 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         module = (project_metadata.package_changes(root, doc_base, limits, metadata[0])
                   if ordinary and "package.json" in dirty else None)
         recipes = project_metadata.recipe_changes(root, doc_base, dirty, limits) if ordinary else {}
-        *growth, scopes, commands = additions.compare(root, doc_base, candidates, limits)
+        *growth, scopes, commands = additions.compare(root, doc_base, candidates, limits, changes.signature_sources)
         evidence = navigation.option_evidence(root, facts, hints, returns, limits, paths_changed, metadata, growth,
                                               extras, module, changes, replacements if cross_file else None, recipes)
         mentions = navigation.edited_mentions(facts, edited) if edited else set()

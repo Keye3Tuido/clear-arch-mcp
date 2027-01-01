@@ -169,6 +169,8 @@ python -m unittest discover -s tests -t .
 
 ### Arch4Docs 的测试语料
 
+[段落改写中的名称保全](docs/arch4docs.md#段落改写中的名称保全) 使用 The Fastify team 的 [Fastify 81778e13](https://github.com/fastify/fastify/commit/81778e138fe564e8e847162614e443a65f5bffa2) 和父版本（[MIT](https://github.com/fastify/fastify/blob/81778e138fe564e8e847162614e443a65f5bffa2/LICENSE)）。将 `ARCH4DOCS_HISTORY` 指向包含 `fastify` 克隆的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges -k fastify_removed_terms`。另从下列第十、十二、十三批的六个固定版本及对应许可范围中筛查 581 次 Markdown 修改。仅在本地读取历史、构造遗漏并比较提示，未执行或分发上游程序与手册。
+
 [Python 方法签名复测](docs/arch4docs.md#python-方法签名复测) 使用 5 Monkeys Agency AB 的 RESPX [e97b677](https://github.com/lundberg/respx/commit/e97b67756095843691951ce31fde540ce53ffaa6)（[BSD-3-Clause](https://github.com/lundberg/respx/blob/e97b67756095843691951ce31fde540ce53ffaa6/LICENSE.md)）及 Encode OSS Ltd 的 Django REST framework [bb7dcef](https://github.com/encode/django-rest-framework/commit/bb7dcef19bceae1dd43c19d5a9d9dddc75868c83)（[BSD-3-Clause](https://github.com/encode/django-rest-framework/blob/bb7dcef19bceae1dd43c19d5a9d9dddc75868c83/LICENSE.md)）与各自父版本。将 `ARCH4DOCS_HISTORY` 指向包含 `respx` 和 `django-rest-framework` 仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges -k method_signature`。每仓仅从 Git 读取一份实现与一页手册，未执行或分发上游程序和资料。
 
 [列表扩充复测](docs/arch4docs.md#列表扩充复测)使用 Yargs [34d833a](https://github.com/yargs/yargs/commit/34d833aab18553aedee4b6cf5c1ad752eb8b8427) 及父版本（[MIT](https://github.com/yargs/yargs/blob/34d833aab18553aedee4b6cf5c1ad752eb8b8427/LICENSE)）。将 `ARCH4DOCS_HISTORY` 指向含 `yargs` 的本地目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges -k yargs_list_expansion`。该测试仅从 Git 读取 README 和 API 手册，核对局部修订、上游手册和补充入口说明三种状态，不执行上游代码或随包分发手册。

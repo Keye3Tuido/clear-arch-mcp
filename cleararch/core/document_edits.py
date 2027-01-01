@@ -10,15 +10,15 @@ _JOIN = re.compile(r"\s*(?:,?\s+(?:and|or)|[,、，和及与或])\s*", re.I)
 _TERM = re.compile(r"(?:--?)?[a-zA-Z_][\w.-]{1,63}(?:\(\))?")
 
 
-def _lost_peers(old, new, current):
+def _lost_peers(old, new, current, base):
     """Look for a dropped peer in a rewritten list, not a one-for-one rename."""
     if old.count("\x60") < 4 or any(c in old for c in ("[", "]", "<", ">", "://", "\\", "\x60\x60")):
-        return 0
+        return set()
     tokens = list(_CODE.finditer(old))
     previous = {m[1] for m in tokens if _TERM.fullmatch(m[1])}
     current = {name for name in current if _TERM.fullmatch(name)}
     if not previous & current or len(previous) == len(current):
-        return 0
+        return set()
     groups = []
     end = None
     for token in tokens:
@@ -31,7 +31,13 @@ def _lost_peers(old, new, current):
         end = token.end()
     missing = {term for group in groups if group & current for term in group - current}
     # A formatting-only edit can leave the same name as plain text.
-    return sum(not re.search(r"(?<![\w-])" + re.escape(term) + r"(?![\w-])", new) for term in missing)
+    return {(term.removesuffix("()"), base) for term in missing
+            if not _shortened(term, new)
+            and not re.search(r"(?<![\w-])" + re.escape(term) + r"(?![\w-])", new)}
+
+
+def _shortened(term, new):
+    return "." in term and re.search(r"\." + re.escape(term.rsplit(".", 1)[1].removesuffix("()")) + r"\b", new)
 
 
 def _before(old, new, start, end):
@@ -69,9 +75,65 @@ def _key(unit):
     return unit.get("content")
 
 
+_NAMED = re.compile(r"""([\w.]+)(\(|\[)(['"])([\w.-]{3,96})\3(\)|\])""")
+
+
+def _names(text):
+    for span in _CODE.finditer(text):
+        m = _NAMED.fullmatch(span[1])
+        if m and m[2] + m[5] in ("()", "[]"):
+            yield m[1], m[4], text.count("\n", 0, span.start())
+        elif re.fullmatch(r"[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)+(?:\(\))?", span[1]):
+            yield None, span[1].removesuffix("()"), text.count("\n", 0, span.start())
+
+
+class NamedEdits:
+    """Keep literal keys local to the diff. A moved key still exists in added text."""
+    def __init__(self):
+        self.groups = {}
+        self.added = []
+        self.keys = None
+
+    def observe(self, page, hunk, row, limits):
+        if not row.startswith(("+", "-")):
+            return
+        if row.startswith("+"):
+            self.added.append(row)
+        base, count, first, size = hunk
+        if not (0 < count <= 4 and 0 < size <= 4):
+            return
+        pos = page, first
+        if pos not in self.groups and len(self.groups) >= 128:
+            if row.startswith("-") and "\x60" in row and (len(row) > 513 or any(_names(row))):
+                limits.add("document_edit_budget")
+            return
+        _, before, after = self.groups.setdefault(pos, (base, [], []))
+        (before if row.startswith("-") else after).append(row[1:] if len(row) <= 513 else "")
+
+    def missing(self, pos, end):
+        base, before, after = self.groups[pos]
+        if end != pos[1] + len(after) - 1 or not all(s.strip() for s in before + after):
+            return set()
+        old, new = "\n".join(before), "\n".join(after)
+        if any(s in old for s in ("<", "![", "](", "\\", "\x60\x60")):
+            return set()
+        prior = list(_names(old))
+        if not prior:
+            return set()
+        if self.keys is None:
+            self.keys = {word.rstrip(".") for row in self.added for word in re.findall(r"[\w.-]+", row)}
+        retained = {(owner, key) for owner, key, _ in prior}
+        renamed = {owner for owner, key, _ in _names(new) if (owner, key) not in retained}
+        # A shorter receiver or a placeholder can still name the same member.
+        return {(key, base + offset) for owner, key, offset in prior
+                if owner not in renamed and key.rstrip(".") not in self.keys
+                and (owner or not _shortened(key, new))}
+
+
 class Replacements:
     def __init__(self):
         self.pairs = {}
+        self.named = NamedEdits()
         self.expansions = list_edits.Expansions()
         self.pins = {}
         self.units = {}
@@ -117,7 +179,7 @@ class Replacements:
         self.pairs[page, line] = old, new, base_line
 
     def bind(self, facts, reviews, limits, public):
-        if not self.pairs and not self.addresses:
+        if not self.pairs and not self.addresses and not self.named.groups:
             return
         # Use the current parser's classification. A diff alone cannot distinguish
         # visible text from a comment, an archived example or a literal block.
@@ -153,14 +215,23 @@ class Replacements:
             if (pos in self.pairs and d["type"] in ("paragraph", "item") and d["end"] == pos[1]
                     and public(pos[0]) and (pos[0], d["section"]) not in self.expansions.excluded):
                 self.expansions.observe(pos, *self.pairs[pos][:2], limits)
-            if pos not in self.pairs or d["type"] != "paragraph":
+            if d["type"] != "paragraph":
+                continue
+            lost = set()
+            if (pos in self.named.groups and not d.get("section_role") and public(pos[0])
+                    and (pos[0], d["section"]) not in self.expansions.excluded):
+                lost = self.named.missing(pos, d["end"])
+            current = mentions.get(pos, set())
+            if pos in self.pairs and d["end"] == pos[1] and not d.get("section_role") and current:
+                old, new, base = self.pairs[pos]
+                lost.update(_lost_peers(old, new, current, base))
+            if lost:
+                reviews.append(dict(file=pos[0], line=pos[1], action="review_removed_terms",
+                                    base_lines=sorted({line for _, line in lost}),
+                                    removed_count=len(lost), touches_edit=True))
+            if pos not in self.pairs:
                 continue
             old, new, base = self.pairs[pos]
-            current = mentions.get(pos, set())
-            if d["end"] == pos[1] and not d.get("section_role") and current:
-                if lost := _lost_peers(old, new, current):
-                    reviews.append(dict(file=pos[0], line=pos[1], action="review_removed_terms",
-                                        base_lines=[base], removed_count=lost, touches_edit=True))
             raw = old.encode("utf-8", "surrogateescape")
             if d["end"] == pos[1] and len(raw.strip()) >= 32 and "runtime" not in d:
                 self.units[hashlib.sha256(raw).hexdigest()[:24]] = pos

@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 4 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 2 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 6 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -72,7 +72,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 - **CMP-04** `{"change_log":true,"found":["CHANGELOG.md","pyproject.toml"],"version_file":true}`
 - **CMP-05** See full assessment for detailed metrics.
 - **MET-02** See full assessment for detailed metrics.
-- **MET-04** `{"mean":0.246,"outliers":["cleararch-domain"],"variance":0.007}`
+- **MET-04** `{"mean":0.247,"outliers":["cleararch-domain"],"variance":0.007}`
 - **MET-07** `{"changes":[{"component":"cleararch-integrations","current":0.296,"delta":0.138,"previous":0.158,"rule":"MET-07","since":"v1.0.0"}],"compared_to":"v1.0.0","saved":["v1.0.0"],"saved_total":1}`
 - **STR-01** `{"component_names":["adapters","bin","cleararch","core","data","docs","domain","infra","integrations","plugins","scripts","templates"],"technical":["core"],"technical_ratio":0.08}`
 - **STR-02** `{"components":13,"components_with_public_entry":[]}`
@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
+- **CLS-03** [evidence matches] (2027-01-01, agent): 用同一复核项报告同段缺项 Reason: 并列术语和具名调用按原行号及名称合并，调用者沿用已有行号和计数，不接收历史文字。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 由 NamedEdits 在单次检查内维护有界改写块 Reason: 仅收集并比较名称，复核位置由现有段落绑定流程汇总，避免同一段落重复提示。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 复用已有文档差异与段落分类 Reason: 文档协调器传入已有改写块，名称核对与简写排除留在文档编辑模块。
+- **DEP-07** [evidence matches] (2027-01-01, agent): 仅输出段落位置和缺项数 Reason: 旧字面量仅在当前 Git 差异比对期间使用，不新增输出字段或持久索引。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 沿用单项声明缓存，新增内容使用元组与不可变集合 Reason: 缓存按根目录、基线对象和当前内容摘要核对。手册位置和语法树只在当前查询内使用，共享缓存仍为原有风险。
-- **CLS-03** [evidence matches] (2027-01-01, agent): 按变更来源区分三类参数位置 Reason: 调用者可识别新增未列项、旧缺口和编辑后未列参数，避免将原有简写当成新增错误。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 扩展公开声明比较并新增签名证据 Reason: 沿用领域复核清单与分页，不改变硬依赖或评分条件。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 方法变更与手册签名由独立模块核对 Reason: 元数据比较器提供同版本的语法树，手册读取复用已有摘要检查，呈现层区分新增项和既有空缺。
-- **DEP-07** [evidence matches] (2027-01-01, agent): 方法签名只输出参数名和声明位置 Reason: 语法树和源码留在核心内部，不向领域层或输出层暴露解析对象与默认值。

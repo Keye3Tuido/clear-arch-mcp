@@ -282,6 +282,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
             if row.startswith("+"):
                 number += 1
         elif in_hunk and page in manuals:
+            replacements.named.observe(page, hunks[page][-1], row, limits)
             if row.startswith("-") and row[1:].lstrip(" >\t").startswith(("#", "---", "===", "<")):
                 replacements.anchor_pages.add(page)
             if reference_review.relevant(row):
@@ -414,6 +415,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     replacements.bind(facts, reviews, limits, navigation.current_manual)
     reviews.extend(reference_review.review(root, base, facts, references, hunks, limits, replacements))
     replacements.pairs.clear()
+    replacements.named = None
     if removed_read:
         for path, oid in env_sources.items():
             candidates.setdefault(path, (oid, False))

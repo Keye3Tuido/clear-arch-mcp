@@ -2877,6 +2877,39 @@ class OrdinaryMaintenance(Knowledge):
         self.write("guide.md", "Match system color settings.\n")
         self.assertEqual(self.view()["maintenance"]["items"][0]["match"], "behavior")
 
+    def test_removed_terms_named_keys_across_wrapped_lines(self):
+        before = "# Runtime\n\nRead the cache with\n`state['private.key']` and `state['default']`.\n"
+        after = "# Runtime\n\nRead the cache with `state['default']`.\n"
+        self.write("guide.md", before)
+        self.commit()
+        self.write("guide.md", after)
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            row, = [r for r in docs["maintenance"]["items"] if r["action"] == "review_removed_terms"]
+            self.assertEqual((row["line"], row["base_lines"], row["removed_count"]), (3, [4], 1))
+            self.assertNotIn("private.key", str(row))
+        for fixed in (after + "\nSee `private.key`.\n", before.replace("private.key", "new.key"),
+                      before.replace("with\n", "with ")):
+            self.write("guide.md", fixed)
+            self.assertNotIn("review_removed_terms", str(self.view().get("maintenance")))
+
+    def test_removed_terms_member_shorthand_and_partial_rewrite(self):
+        page = "Run `worker.sync()` or `worker.wait` to finish.\n"
+        self.write("guide.md", page)
+        self.commit()
+        for spelling in ("`.wait`", "`<job>.wait`", "`worker.join`", "worker.wait"):
+            self.write("guide.md", page.replace("`worker.wait`", spelling))
+            self.assertNotIn("review_removed_terms", str(self.view().get("maintenance")))
+        self.write("guide.md", page.replace(" or `worker.wait`", ""))
+        self.assertIn("review_removed_terms", str(self.view().get("maintenance")))
+
+    def test_removed_terms_named_keys_ignore_hidden_and_example(self):
+        text = "Read `fetch('store.name')` with care."
+        page = "# Demo\n\n<!-- " + text + " -->\n\n```\n" + text + "\n```\n\n## Examples\n\n" + text + "\n"
+        self.write("guide.md", page)
+        self.commit()
+        self.write("guide.md", page.replace("`fetch('store.name')`", "it"))
+        self.assertNotIn("review_removed_terms", str(self.view().get("maintenance")))
+
     def test_removed_terms_identify_a_partial_rewrite_without_exposing_old_names(self):
         before = ("# Transport\n\nThe worker uses `oldLoop` and `parserOne` implementations.\n\n"
                   "默认使用 `firstMode`、`secondMode`、`thirdMode` 和 `fallbackMode`。\n")

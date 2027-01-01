@@ -1104,6 +1104,30 @@ class HistoricalChanges(Documents):
         self.assertFalse(self._yargs_methods("1341519c0a3755072325e1b70f8fbaedd54c4d5b",
                                             ["lib/validation.ts", "test/validation.mjs"]))
 
+    def test_fastify_removed_terms_wrapped_symbol(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "fastify"
+        if not repo.is_dir():
+            self.skipTest("requires fastify under ARCH4DOCS_HISTORY")
+        rev = "81778e138fe564e8e847162614e443a65f5bffa2"
+        page = "docs/Reference/Request.md"
+
+        def read(version):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + page])
+
+        def rows():
+            work = service.context(self.root)["architecture"]["documents"].get("maintenance", {})
+            return [r for r in work.get("items", []) if r["action"] == "review_removed_terms"]
+
+        self.write(page, read(rev + "^"))
+        self.commit()
+        lines = read(rev).splitlines(keepends=True)
+        lines[173] = b"A routing marker may be added\n"
+        self.write(page, b"".join(lines))
+        row, = rows()
+        self.assertEqual((row["line"], row["base_lines"], row["removed_count"]), (174, [174], 1))
+        self.write(page, read(rev))
+        self.assertFalse(rows())
+
     def test_respx_method_signature_distinguishes_old_omissions(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "respx"
         if not repo.is_dir():

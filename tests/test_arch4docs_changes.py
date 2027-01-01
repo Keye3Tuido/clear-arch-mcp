@@ -1575,6 +1575,74 @@ class OrdinaryMaintenance(Knowledge):
         self.write("guide.md", "# Option\n\n" + bad)
         self.assertIn("review_option_range", str(self.view()))
 
+    def test_error_catalog_preserves_index_work_until_both_entries_exist(self):
+        def guide(names, links):
+            toc = "".join(f"- [{n}](#app_err_{n})\n" for n in links)
+            rows = "".join(f'| <a id="app_err_{n}">APP_ERR_{n.upper()}</a> | {n} |\n' for n in names)
+            return "# Codes\n\n" + toc + "\n| Code | Detail |\n| --- | --- |\n" + rows
+
+        names = ["read_path", "parse_type", "write_path"]
+        expanded = names + ["parse_number"]
+        self.write("docs/codes.md", guide(names, names))
+        self.write("lib/errors.js", "const codes = {\n}\n")
+        self.write("lib/parser.js", "function parse() {\n}\n")
+        self.commit()
+        self.write("lib/errors.js", "const codes = {\n APP_ERR_PARSE_NUMBER: createError('number'),\n}\n")
+
+        def hints():
+            return [r for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_error_catalog"]
+
+        self.assertFalse(hints())
+        self.write("lib/parser.js", "function parse() {\n throw new APP_ERR_PARSE_NUMBER()\n}\n")
+        row, = hints()
+        self.assertEqual((row["catalog_match"], row["line"], row["catalog_index_line"]), ("table", 10, 4))
+        self.assertEqual((row["target"], row["declaration_file"]), ("lib/parser.js", "lib/errors.js"))
+        self.write("docs/codes.md", guide(expanded, names))
+        row, = hints()
+        self.assertEqual((row["catalog_match"], row["line"]), ("index", 12))
+        self.write("docs/codes.md", guide(expanded, names) + "\nSee [code](#app_err_parse_number).\n")
+        self.assertEqual(hints()[0]["catalog_match"], "index")
+        self.write("docs/codes.md", guide(expanded, expanded))
+        self.assertFalse(hints())
+
+    def test_error_catalog_reused_code_needs_a_guard_on_the_reported_value(self):
+        self.write("docs/guide.md", "# Codes\n\n- [limit](#io_err_limit)\n\n"
+                   '| Name | Details |\n| --- | --- |\n| <a id="io_err_limit">IO_ERR_LIMIT</a> | too big |\n')
+        self.write("reader.js", "function read(size) {\n}\n")
+        self.commit()
+        for body, expected in (("throw new IO_ERR_LIMIT(size)", False),
+                               ("if (enabled) {\n throw new IO_ERR_LIMIT(size)\n}", False),
+                               ("if (size > 2) {\n log(new IO_ERR_LIMIT(size))\n}", False),
+                               ("if (size > 2) {\n throw new IO_ERR_LIMIT(size)\n}", True)):
+            self.write("reader.js", "function read(size) {\n" + body + "\n}\n")
+            rows = [r for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_error_catalog"]
+            self.assertEqual([r["condition_line"] for r in rows], [2] if expected else [])
+
+    def test_error_catalog_new_class_requires_unique_group_and_same_package(self):
+        body = "# Errors\n\n## ReadError\n\n## WriteError\n\n## RangeError\n"
+        self.write("packages/reader/guide.md", body)
+        self.write("packages/reader/api.py", "def load():\n    pass\n")
+        self.commit()
+        self.write("packages/reader/api.py",
+                   "class DecodeError(Exception):\n    pass\n\ndef load():\n    raise DecodeError()\n")
+
+        def hints():
+            return [r for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_error_catalog"]
+
+        self.write("packages/writer/guide.md", body)
+        self.write("packages/reader/secrets.md", body)
+        row, = hints()
+        self.assertEqual((row["file"], row["catalog_match"], row["target_line"]),
+                         ("packages/reader/guide.md", "section", 5))
+        self.write("packages/reader/other.md", body)
+        self.assertFalse(hints())
+        self.write("packages/reader/other.md", "# Other\n")
+        self.write("packages/reader/guide.md", body + "\n## DecodeError\n")
+        self.assertFalse(hints())
+
     def test_default_change_checks_signature_owner_and_keyword_only_parameter(self):
         src = "def fetch(url, *, retries: int = 3, active=False):\n    pass\n"
         guide = "# fetch\n\n## retries\n\n默认值：`3`\n\n## active\n\nDefault: `False`\n"

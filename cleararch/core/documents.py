@@ -7,8 +7,8 @@ from cleararch.domain import doc_comparison, doc_plan, documents, knowledge
 from cleararch.domain.model import Violation
 
 from . import (additions, behavior, call_examples, deprecations, doc_relations, document_edits, navigation,
-               option_lists, option_scope, ports, project_metadata, public_options, reference_review, return_contracts,
-               site_navigation)
+               error_contracts, option_lists, option_scope, ports, project_metadata, public_options, reference_review,
+               return_contracts, site_navigation)
 from .graph import Dep, Graph
 
 
@@ -210,6 +210,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     lines = set()
     references, hunks = set(), {}
     notices, contracts, forwarded = [], [], {}
+    errors = {}
     property_rows = []
     grouped = []
     forms = []
@@ -275,6 +276,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
             if single and previous.casefold().rstrip() == "-## latest changes" and row.startswith("+## "):
                 changes.replaced_headings.add((page, first))
         elif in_hunk and page in code and row.startswith(("+", "-")):
+            error_contracts.observe(errors, page, number, row, limits, previous)
             if "true" in row and "=>" in row and page.endswith((".js", ".ts", ".mjs", ".cjs")):
                 changes.mode_change(page, number, row)
             if row[1:8] == "export " and page.endswith(".d.ts"):
@@ -330,6 +332,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     changes.flush()
     _test_reviews(root, base, tests, uses, facts, defaults, test_fields, reviews, limits)
     reviews.extend(behavior.revision_reviews(changes.revision_guards, facts, navigation.current_manual, limits))
+    reviews.extend(error_contracts.reviews(errors, facts, lines, navigation.current_manual, limits))
     if changes.boundaries and any(f["kind"] == "doc.file" and navigation.current_manual(f["file"]) for f in facts):
         reviews.extend(changes.boundaries)
     reviews.extend(deprecations.review(notices, facts, navigation.public_manual,

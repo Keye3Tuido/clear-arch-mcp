@@ -1054,6 +1054,44 @@ class HistoricalChanges(Documents):
             restore(rev, name)
         self.assertFalse(hits())
 
+    def _error_catalog(self, project, rev, page, sources, expected):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / project
+        if not repo.is_dir():
+            self.skipTest(f"requires {project} under ARCH4DOCS_HISTORY")
+
+        def restore(version, path):
+            self.write(path, subprocess.check_output(["git", "-C", repo, "show", version + ":" + path]))
+
+        def hits():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [(r["file"], r["catalog_match"], r["line"], r.get("catalog_index_line"), r["target_line"])
+                    for r in docs.get("maintenance", {}).get("items", [])[:10]
+                    if r["action"] == "review_error_catalog"]
+
+        for path in (*sources, page):
+            restore(rev + "^", path)
+        self.commit()
+        for path in sources:
+            restore(rev, path)
+        self.assertEqual(hits(), [(page, *expected)] if expected else [])
+        restore(rev, page)
+        self.assertFalse(hits())
+
+    def test_fastify_error_catalog_new_row_and_index(self):
+        self._error_catalog("fastify", "823281459d16e34e69bea3c72d013348b0a3c979", "docs/Reference/Errors.md",
+                            ("lib/errors.js", "lib/schemas.js"), ("table", 440, 72, 20))
+
+    def test_fastify_error_catalog_existing_row_and_index(self):
+        self._error_catalog("fastify", "378a3a8af98e4e21cc8e7e33de3c7bffcef17e3e", "docs/Reference/Errors.md",
+                            ("lib/schemas.js",), ("existing", 436, 67, 281))
+
+    def test_got_error_catalog_new_class(self):
+        self._error_catalog("got", "d6fb3bda78137b03a57d4ab85be144b9f54f9944", "documentation/8-errors.md",
+                            ("source/core/errors.ts", "source/as-promise/index.ts"), ("section", 3, None, 52))
+
+    def test_ky_error_catalog_ignores_relocated_throws(self):
+        self._error_catalog("ky", "e75f7fc0e82e5c0687ae32f537bbe54fcb8c3a44", "readme.md", ("source/core/Ky.ts",), None)
+
     def test_poetry_default_change_marks_fallback_evidence_only(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "poetry"
         if not repo.is_dir():

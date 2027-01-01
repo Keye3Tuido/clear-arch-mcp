@@ -262,6 +262,18 @@ def _architecture(data: dict) -> list[str]:
                         else:
                             marker += (f" [check {row['edited_name']} type argument vs optional runtime parameter "
                                        f"{row['parameter']}. Keep both forms if supported]")
+                    elif row["action"] == "review_error_catalog":
+                        mode = row["catalog_match"]
+                        if mode == "existing":
+                            marker += (f" [check {row['edited_name']} against the condition at line "
+                                       f"{row['condition_line']} and verify the remedy]")
+                        elif mode == "index":
+                            marker += f" [check for a missing contents link to {row['edited_name']}]"
+                        else:
+                            marker += (f" [check whether {row['edited_name']} belongs in this {mode},"
+                                       f" declared at {row['declaration_file']}:{row['declaration_line']}]")
+                        if "catalog_index_line" in row:
+                            marker += f" [related contents entry at line {row['catalog_index_line']}]"
                     elif row["action"] == "review_default":
                         evidence = {"test_title": "test title only", "signature": "signature",
                                     "fallback": "lookup fallback only"}[row["default_source"]]

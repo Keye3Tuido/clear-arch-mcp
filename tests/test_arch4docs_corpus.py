@@ -1011,6 +1011,35 @@ class HistoricalChanges(Documents):
         self.write("docs/errors.md", read(rev, "docs/errors.md"))
         self.assertFalse(hits())
 
+    def test_typer_release_notes_keep_the_pending_heading(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "typer"
+        if not repo.is_dir():
+            self.skipTest("requires typer under ARCH4DOCS_HISTORY")
+        src, page = "typer/__init__.py", "docs/release-notes.md"
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        def notes():
+            return service.context(self.root)["architecture"]["documents"].get("release_notes", [])
+
+        for rev in ("6619856e659eca3b44d241e2e14ac86c6c0dc1db", "df43d462110b7ae60c85fa1f9012e3ff14b498a2"):
+            body = read(rev + "^", page)
+            self.write(page, body)
+            self.write(src, read(rev + "^", src))
+            self.commit()
+            self.write(src, read(rev, src))
+            updated = read(rev, page)
+            heading = updated.splitlines()[4]
+            [note] = notes()
+            self.assertEqual((note["line"], note["end"]), (3, 8))
+            self.assertEqual(note["rollover"]["version"], heading.split()[1].decode())
+            self.assertFalse(note["rollover"]["restore"])
+            self.write(page, body.replace(body.splitlines()[2], heading, 1))
+            self.assertTrue(notes()[0]["rollover"]["restore"])
+            self.write(page, updated)
+            self.assertEqual(notes(), [])
+
     def test_typer_include_highlights_and_numbered_siblings(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "typer"
         if not repo.is_dir():

@@ -85,20 +85,60 @@ def _pending_sections(facts, public):
     return locations
 
 
-def release_notes(facts, sources, dirty, edited, public, limits):
+def _rollover(facts, public, versions, replaced):
+    """Infer a rolling heading only beside the previous release, never from its wording alone."""
+    if len(versions) != 1:
+        return {}, {}
+    source, old, new = versions[0]
+    pages, headings = {}, defaultdict(list)
+    for f in facts:
+        page, d = f["file"], f["detail"]
+        if f["kind"] == "doc.file" and (owner := _release_owner(page)) and public(page):
+            pages[page] = owner
+        elif page in pages and f["kind"] == "doc.unit" and d["type"] == "heading" and d["level"] <= 2:
+            title = d["title"].strip().casefold()
+            group = headings[page]
+            if d.get("section_role") == "example" or (d["level"] == 1 and group):
+                del pages[page]
+            elif d["level"] == 2:
+                label = title.split(" (", 1)[0].removeprefix("v")
+                if len(group) < 2:
+                    group.append((f["line"], title, label))
+                elif label in (old, new) or title == "latest changes" or _pending_title(title):
+                    del pages[page]
+    locations, hints = defaultdict(list), {}
+    for page, owner in pages.items():
+        if len(headings[page]) != 2:
+            continue
+        (start, title, label), (end, _, prior) = headings[page]
+        restore = label == new and (page, start) in replaced
+        if prior == old and (restore or title == "latest changes"):
+            locations[owner].append((page, start, end - 1))
+            hints[page] = dict(source=source, version=new, previous=old, restore=restore)
+    return locations, hints
+
+
+def release_notes(facts, sources, dirty, edited, public, limits, versions=(), replaced=()):
     """Find an optional current section, separate from the queue of affected references."""
     locations = _pending_sections(facts, public)
-    if not locations:
+    extra, hints = _rollover(facts, public, versions, replaced)
+    if not locations and not extra:
         return []
     chosen = set()
     for source in sources:
+        def matching(owner):
+            rows = locations.get(owner, ())
+            if extra and source == versions[0][0]:
+                return [*rows, *extra.get(owner, ())]
+            return rows
+
         parts = source.split("/")
         # A package-specific section takes precedence over its repository's shared changelog.
         for depth in range(len(parts) - 1, -1, -1):
             folder = "/".join(parts[:depth])
             package = depth + 1 if parts[depth] in {"src", "packages", "libs"} else depth
             name = parts[package].casefold().replace("_", "-") if package < len(parts) - 1 else ""
-            candidates = locations.get((folder, name)) or locations.get((folder, ""))
+            candidates = matching((folder, name)) or matching((folder, ""))
             if candidates:
                 if len(candidates) == 1:
                     chosen.add(candidates[0])
@@ -108,6 +148,8 @@ def release_notes(facts, sources, dirty, edited, public, limits):
     result = []
     for page, start, end in sorted(chosen)[:4]:
         row = dict(file=page, line=start, end=end)
+        if page in hints:
+            row["rollover"] = hints[page]
         if page in dirty:
             row["file_changed"] = True
             at = min((n for p, n in edited if p == page and start <= n <= end), default=None)

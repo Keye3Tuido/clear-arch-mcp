@@ -881,6 +881,32 @@ class OrdinaryMaintenance(Knowledge):
         self.assertIn("fragment_budget", docs["discovery_limits"])
         self.assertNotIn("tests", docs["release_fragments"])
 
+    def test_release_notes_require_matching_version_history_and_package(self):
+        src, page = "packages/a/__init__.py", "packages/a/docs/release-notes.md"
+        body = "# Releases\n\n## Latest Changes\n\n### Fixes\n\n- Keep\n\n## 1.2.0 (May)\n"
+        self.write(src, "__version__ = '1.2.0'\n")
+        self.write("packages/b/__init__.py", "__version__ = '1.2.0'\n")
+        self.write(page, body)
+        self.write("packages/b/changes.md", body)
+        self.write("private/history.md", body)
+        self.commit()
+        self.write(src, "__version__ = '1.2.0'\n# housekeeping\n")
+        self.assertNotIn("release_notes", self.view())
+        self.write(src, "__version__ = '1.3.0'\n")
+        data, text = reports.context(self.root, ())
+        compact, summary = reports.for_mcp(reports.context, data, text, compact=True)
+        self.assertIn("Keep '## Latest Changes'", summary)
+        self.assertEqual(compact["architecture"]["documents"]["release_notes"], [
+            dict(file=page, line=3, end=8, rollover=dict(source=src, previous="1.2.0", version="1.3.0", restore=False))])
+        for invalid in (body.replace("1.2.0", "1.1.0"), body + "\n## 1.3.0\n",
+                        body.replace("### Fixes", "## 1.3.0"), body + "\n## Latest Changes\n"):
+            self.write(page, invalid)
+            self.assertNotIn("release_notes", self.view())
+        self.write(page, body.replace("Latest Changes", "1.3.0"))
+        self.assertIn("Restore '## Latest Changes'", reports.context(self.root, ())[1])
+        self.write("packages/b/__init__.py", "__version__ = '1.4.0'\n")
+        self.assertNotIn("release_notes", self.view())
+
     def test_release_notes_point_to_the_pending_section_without_requiring_edits(self):
         path = "CHANGELOG.md"
         body = "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- Prior change\n\n## 1.0\n\n- Old entry\n"

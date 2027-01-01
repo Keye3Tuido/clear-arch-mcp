@@ -354,6 +354,8 @@ class Changes:
         self.constructors = {}
         self.public_options = {}
         self.manual_edits = set()
+        self.version_edits = []
+        self.replaced_headings = set()
         self.requirements = {}
         self.hunk = []
         self.has_comment = False

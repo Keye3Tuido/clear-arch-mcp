@@ -146,6 +146,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     manuals = {name for name in public_pages if not doc_plan.is_archive(name)}
 
     def incomplete():
+        changes.version_edits.clear()
         if manuals:
             limits.add("reference_unverified")
             limits.add("document_edit_budget")
@@ -219,6 +220,9 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
                 references.add(page)
             if row.startswith("+") and previous.startswith("-") and single:
                 replacements.add(page, first, previous[1:], row[1:], limits, hunks[page][-1][0])
+        elif in_hunk and page in public_pages:
+            if single and previous.casefold().rstrip() == "-## latest changes" and row.startswith("+## "):
+                changes.replaced_headings.add((page, first))
         elif in_hunk and page in code and row.startswith(("+", "-")):
             if "true" in row and "=>" in row and page.endswith((".js", ".ts", ".mjs", ".cjs")):
                 changes.mode_change(page, number, row)
@@ -232,6 +236,9 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
                                                      row[1:], limits, first + size - number)
                     inserted = False
                 if single and previous.startswith("-"):
+                    if page.endswith(".py") and row.startswith("+__version__"):
+                        if pair := project_metadata.version_edit(previous[1:], row[1:]):
+                            changes.version_edits.append((page, *pair))
                     replacements.source_address(page, number, previous[1:], row[1:], limits)
                     return_contracts.observe(contracts, page, number, previous[1:], row[1:], limits)
                 elif old_return and "@return" in row:
@@ -375,7 +382,8 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         if ordinary and cross_file and doc_base and not offset:
             sources = navigation.release_sources(paths_changed, dirty, graph.deps)
             notes = sources and doc_plan.release_notes(facts, sources, dirty, changes.manual_edits,
-                                                       navigation.public_document, limits)
+                                                       navigation.public_document, limits, changes.version_edits,
+                                                       changes.replaced_headings)
             if notes:
                 result["release_notes"] = notes
             fragments = project_metadata.release_fragments(root, sources, dirty, navigation.public_document, limits)

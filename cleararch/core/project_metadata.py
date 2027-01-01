@@ -18,6 +18,14 @@ _NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}")
 _FLOOR = re.compile(r">=\s*(\d{1,2}\.\d{1,3})")
 
 
+def version_edit(before, after):
+    """Only a literal, top-level release increment is strong enough to use."""
+    pattern = r"""__version__\s*=\s*(['"])([0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8})\1\s*"""
+    old, new = re.fullmatch(pattern, before), re.fullmatch(pattern, after)
+    if old and new and tuple(map(int, old[2].split("."))) < tuple(map(int, new[2].split("."))):
+        return old[2], new[2]
+
+
 def release_fragments(root, sources, dirty, public, limits):
     """Only report explicit project conventions. The rendered log is not a naming template."""
     packages = {p.removeprefix("src/").partition("/")[0] for p in sources

@@ -155,7 +155,7 @@ python -m unittest discover -s tests -t .
 
 ### Arch4Docs 的设计参考
 
-下表链接到查阅过的上游实现及其许可证。Arch4Docs 独立实现了这些思路，运行时不依赖这五个项目。
+下表将设计思路对应到查阅过的上游实现和许可证。Arch4Docs 用自己的文档图和变更分析逻辑实现这些功能，运行时不依赖这五个项目。许可栏仅说明所链接版本的上游许可。复用上游源码、文档或示例时，需另行核对相应文件的许可、版权声明和署名要求。
 
 | 项目与版本 | 借鉴范围 | 上游许可 |
 | --- | --- | --- |
@@ -166,6 +166,8 @@ python -m unittest discover -s tests -t .
 | [Driftlock 7b26589](https://github.com/KairosSignal/driftlock-agent-docs/blob/7b26589164e0cdc487f9208e5cf47da9da6a63c3/driftlock_next/impact.py) | 区分影响证据与检查覆盖范围。示例扫描达到上限时，明确提示还有内容未经核验。 | [MIT](https://github.com/KairosSignal/driftlock-agent-docs/blob/7b26589164e0cdc487f9208e5cf47da9da6a63c3/LICENSE) |
 
 ### Arch4Docs 的测试语料
+
+[发布记录复测](docs/arch4docs.md#发布记录复测) 使用 Typer [6619856e6](https://github.com/fastapi/typer/commit/6619856e659eca3b44d241e2e14ac86c6c0dc1db) 和 [df43d4621](https://github.com/fastapi/typer/commit/df43d462110b7ae60c85fa1f9012e3ff14b498a2) 及各自父版本的版本声明和发布记录（[MIT](https://github.com/fastapi/typer/blob/df43d462110b7ae60c85fa1f9012e3ff14b498a2/LICENSE)）。测试仅从本地 Git 读取这两个文件，不执行上游程序，仓库不附带原件。将 `ARCH4DOCS_HISTORY` 指向包含 `typer` 仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_typer_release_notes_keep_the_pending_heading`。
 
 [内嵌示例与高亮复测](docs/arch4docs.md#内嵌示例与高亮复测) 使用 Typer [897c47011](https://github.com/fastapi/typer/commit/897c470114d1e2d599994d732d66267489b3db30) 和 [9038e2637](https://github.com/fastapi/typer/commit/9038e26370daf38cb29ac4ec4ccc6acc469390af) 与各自父版本的数值、帮助教程及示例（[MIT](https://github.com/fastapi/typer/blob/9038e26370daf38cb29ac4ec4ccc6acc469390af/LICENSE)）。仅从本地 Git 读取并解析，不执行或分发上游代码及手册。将 `ARCH4DOCS_HISTORY` 指向包含 `typer` 仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_typer_include_highlights_and_numbered_siblings`。
 

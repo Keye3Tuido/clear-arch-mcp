@@ -152,6 +152,11 @@ def _architecture(data: dict) -> list[str]:
                     if note.get("revision_line"):
                         state = f" (section edited at line {note['revision_line']}, verify scope)"
                     lines.append(f"{note['file']}:{note['line']}-{note['end']}{state}")
+                    if change := note.get("rollover"):
+                        action = ("Restore '## Latest Changes' above the new version" if change["restore"] else
+                                  "Keep '## Latest Changes' and insert a sibling version heading below it")
+                        lines.append(f"{change['source']} {change['previous']} -> {change['version']}. "
+                                     f"{action}. Preserve entries and verify the release date.")
             if any(k.startswith("fragment_") for k in docs.get("discovery_limits", ())):
                 lines.append("Partial release fragment discovery. Check repository conventions and changed tests.")
             if fragments := docs.get("release_fragments"):

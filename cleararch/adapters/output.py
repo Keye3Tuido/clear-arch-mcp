@@ -241,6 +241,9 @@ def _architecture(data: dict) -> list[str]:
                                    f"inside and outside {row['scope_parameter']}, empty vs absent values and "
                                    f"exceptions at line {row['warning_line']}. Verify former behavior. "
                                    "Only cite versions supported by release evidence]")
+                    elif row["action"] == "review_git_revision":
+                        marker += (" [check abbreviated Git revision for uniqueness and reachability;"
+                                   " use a verified full commit ID for an exact pin]")
                     elif row["action"] == "review_behavior_limit":
                         marker += f" [verify {row['signal']} through line {row['evidence_line']} against public usage]"
                     elif row["action"] == "review_function_options":

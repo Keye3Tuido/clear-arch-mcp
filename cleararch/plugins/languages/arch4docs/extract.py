@@ -26,6 +26,32 @@ _FIELD = re.compile(r"(type|values|类型|取值|可选值)\s*[:：]\s*\x60([^\x
 _ATOM = re.compile(r"string|number|boolean|true|false|null|undefined|-?\d+(?:\.\d+)?|'[^'\\|]*'|\"[^\"\\|]*\"")
 
 
+_GIT_REF = re.compile(
+    r"""(?:\bgit\+(?:https?|ssh)://[^\s"'@]+(?:@[^\s"'@]+)?@|"""
+    r"""\bgit\s*=\s*["'](?:https?|ssh)://[^\s"']+["']\s*,\s*rev\s*=\s*["'])"""
+    r"""[0-9a-fA-F]{4,39}(?=["'#\s,]|$)""")
+
+
+def _git_examples(lines, start, end):
+    """Index positions only, including complete fences inside extension blocks."""
+    fence, active, pending = "", False, []
+    remaining = 65  # One extra coordinate makes truncation visible to the planner.
+    for i in range(start, end):
+        row = lines[i].strip()
+        if not fence:
+            if opener := re.fullmatch(r"(`{3,}|~{3,})\s*([\w-]*)", row):
+                fence = opener[1]
+                active = opener[2].lower() in ("toml", "requirements", "requirements-txt")
+        elif len(row) >= len(fence) and not row.strip(fence[0]):
+            yield from pending
+            remaining -= len(pending)
+            if not remaining:
+                return
+            fence, pending = "", []
+        elif active and len(pending) < remaining and _GIT_REF.search(row.partition("#")[0]):
+            pending.append(i + 1)
+
+
 def _canonical_atom(atom):
     if atom.startswith('"'):
         return "'" + atom[1:-1] + "'"
@@ -185,6 +211,11 @@ def _facts(path, digest, content):
         body = "\n".join(lines[start:end])
         fingerprint = hashlib.sha256(body.encode()).hexdigest()[:24]
         unit = {"end": end, "type": kind, "content": fingerprint}
+        if (kind in ("literal", "opaque") and history_level is None and "git" in body
+                and ("git+" in body or "rev" in body)
+                and (kind == "literal" or body.lstrip().startswith(("{{", "{%", ":::")))):
+            if pins := list(_git_examples(lines, start, end)):
+                unit["short_git_refs"] = pins
         # API indexes often list bare class names. This is a lookup hint only.
         if kind == "item" and len(body) <= 140 and (
                 item := re.fullmatch(r"\s*[-+*]\s+([^\W\d]\w*(?:\.[^\W\d]\w*)*)\s*", body)):

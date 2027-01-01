@@ -22,7 +22,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | DEP-10 | auto | pass | no framework base classes or annotations inside |
 | DEP-11 | semantic | review | 0 type or platform switches found in inner layers |
 | CMP-01 | semantic | review | 22 files with many types or methods in scope |
-| CMP-02 | measure | warn | 139 of 183 frequently co-changing file pairs cross component boundaries (8 direct, 23 indirect, 1... |
+| CMP-02 | measure | warn | 139 of 182 frequently co-changing file pairs cross component boundaries (8 direct, 23 indirect, 1... |
 | CMP-03 | measure | info | no interface has 8 or more methods |
 | CMP-04 | measure | info | release metadata: CHANGELOG.md, pyproject.toml |
 | CMP-05 | measure | info | 13 components; changes often span components: consider grouping by change (CCP) |
@@ -67,7 +67,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 - **DEP-03** `{"inner_abstractions":28,"inner_abstractions_implemented_outside":0,"outward_dependencies":0}`
 - **DEP-06** `{"cross_component_dependencies_from_inner_layers":29,"on_concrete_only":0}`
-- **CMP-02** `{"co_changing_pairs":183,"cross_pairs_with_direct_dependency":8,"cross_pairs_with_indirect_dependency":23,"cross_pairs_without_path":108,"pairs_across_components":139,"pairs_within_components":44,"window_days":90}`
+- **CMP-02** `{"co_changing_pairs":182,"cross_pairs_with_direct_dependency":8,"cross_pairs_with_indirect_dependency":23,"cross_pairs_without_path":108,"pairs_across_components":139,"pairs_within_components":43,"window_days":90}`
 - **CMP-03** `{"interfaces":30,"max_methods":7,"wide_interfaces":0}`
 - **CMP-04** `{"change_log":true,"found":["CHANGELOG.md","pyproject.toml"],"version_file":true}`
 - **CMP-05** See full assessment for detailed metrics.
@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 区分状态核对线索和例外语义正确性 Reason: 上游完整修订不再提示，单改接口和输出章仍定位错误页。未证明同步执行及进程自行退出的例外已准确表述。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 以共同目的地和两个状态定义限制跨页推断 Reason: 要求唯一属性页、同节相邻项和共享目标，跳过示例及不同目标。六次Execa回放中仅目标变更出现此提示。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 声明关联、清单优先级和展示分别由原模块负责 Reason: 属性规则限定于类型注释和带链接的列表，清单沿用增补复核顺序，展示层只提示核实。
-- **DEP-07** [evidence matches] (2027-01-01, agent): 复用已解析手册链接核对相邻状态 Reason: 只消费文档事实和声明差异，不增加第三方依赖。实仓启停跨页检查均读取301497字节，Git查询一次。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 拒绝将异常之后独立的打印行归入诊断 Reason: 独立输出及普通打印均不触发。十二份差异仍只命中Poetry的目标异常，缩进多行形式保留两处提示。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 在变更分析阶段区分异常消息和后续输出 Reason: 保留提取器、缓存和展示层的原有边界，仅在源码差异中取抛出语句和缩进续行。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 保留合法缩写和纯十六进制分支的可能性 Reason: 仅提示复核唯一性和可达性，不推断仓库中的真实提交。首稿仅更新规则时提示保留，补齐第一项只余第二项，完整修订后清空。
+- **DEP-07** [evidence matches] (2027-01-01, agent): 以提取器提供的示例坐标联系源码诊断 Reason: 只保留短标识所在行，缓存和预览边界验证坐标。不开网络连接、不添加运行时依赖、不额外读取手册。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 沿用单项声明快照，继承关系和手册每次重新核对 Reason: 仅缓存不可变名称、行号和同组选项，不保存 AST 或正文。超限跳过缓存。修改子类排除条件后提示可消退，既有全局缓存仍有并发命中率风险。

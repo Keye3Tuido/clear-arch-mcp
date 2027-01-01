@@ -167,6 +167,8 @@ python -m unittest discover -s tests -t .
 
 ### Arch4Docs 的测试语料
 
+[Git 依赖示例复测](docs/arch4docs.md#git-依赖示例复测) 使用 Poetry [0b48e9b](https://github.com/python-poetry/poetry/commit/0b48e9ba0fab28ef34a91f555b81d3b7d6674de0) 与父版本的 Git 解析器和依赖手册（[MIT](https://github.com/python-poetry/poetry/blob/0b48e9ba0fab28ef34a91f555b81d3b7d6674de0/LICENSE)）。测试只从本地 Git 读取文件，逐项核对两种写法，不执行上游代码、不访问示例网址、不分发上游文件。将 `ARCH4DOCS_HISTORY` 指向包含 `poetry` 仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_poetry_git_revision_follows_both_dependency_forms`。
+
 [跨页状态条件复测](docs/arch4docs.md#跨页状态条件复测) 使用 Execa [f6de9be](https://github.com/sindresorhus/execa/commit/f6de9be4d08389c7dfef167b46c08a72f023ad5d) 和父版本的类型声明与 Markdown 手册（[MIT](https://github.com/sindresorhus/execa/blob/f6de9be4d08389c7dfef167b46c08a72f023ad5d/license)）。测试从本地 Git 读取文件，依次核对声明、部分手册和完整手册的变化。仓库只保存版本号、读取步骤和预期位置，不分发上游文件或运行上游程序。将 `ARCH4DOCS_HISTORY` 指向包含 `execa` 仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_execa_property_state_survives_partial_manual_revision`。
 
 [共享命令选项复测](docs/arch4docs.md#共享命令选项复测) 使用 Poetry [142d70d](https://github.com/python-poetry/poetry/commit/142d70d104cbec65db28619e5468496158f3584b) 和父版本的命令定义、继承关系及命令手册（[MIT](https://github.com/python-poetry/poetry/blob/142d70d104cbec65db28619e5468496158f3584b/LICENSE)）。另用同一仓库的 11 次历史变更检查短别名、子命令与无文档改动的情况。只读取本地 Git 对象，不执行或分发上游文件。将 `ARCH4DOCS_HISTORY` 指向包含 `poetry` 仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_poetry_command_option_follows_filtered_sync_options`。

@@ -308,6 +308,12 @@ def _validate_document(fragment: Graph, name: str, digest: str | None, *, expect
             if (not isinstance(detail.get("type"), str) or not detail["type"]
                     or type(last) is not int or not end < line <= last <= lines):
                 raise PluginError(f"invalid Arch4Docs unit range in {name}:{line}")
+            if "short_git_refs" in detail:
+                refs = detail["short_git_refs"]
+                if (detail["type"] not in ("literal", "opaque") or not isinstance(refs, list)
+                        or not 1 <= len(refs) <= 65 or any(type(n) is not int or not line < n < last for n in refs)
+                        or refs != sorted(set(refs))):
+                    raise PluginError(f"invalid Arch4Docs Git example location in {name}:{line}")
             end = last
 
 

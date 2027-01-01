@@ -52,6 +52,7 @@ class PythonGraphCacheTests(unittest.TestCase):
             unit = {"file": "a.md", "line": 1, "kind": "doc.unit", "detail": {"type": "paragraph", "end": 2}}
             future = {"file": "a.md", "line": 2, "kind": "doc.future", "detail": {"unknown": 1}}
             for facts in ([], [unit], [header, header], [header, unit, unit],
+                          [header, dict(unit, detail={"type": "literal", "end": 2, "short_git_refs": [3]})],
                           [dict(header, detail={"lines": 2, "hash": "wrong"})],
                           [header, dict(unit, line=0)], [header, dict(unit, detail={"type": "paragraph", "end": 888})],
                           [header, dict(unit, detail={"type": "paragraph", "end": True})], [header, dict(future, line=3)]):

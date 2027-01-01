@@ -983,6 +983,36 @@ class HistoricalChanges(Documents):
         self.write("docs/errors.md", read(rev, "docs/errors.md"))
         self.assertFalse(hits())
 
+    def test_poetry_git_revision_follows_both_dependency_forms(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "poetry"
+        if not repo.is_dir():
+            self.skipTest("requires poetry under ARCH4DOCS_HISTORY")
+        rev = "0b48e9ba0fab28ef34a91f555b81d3b7d6674de0"
+        src = "src/poetry/vcs/git/backend.py"
+        page = "docs/dependency-specification.md"
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        def hits():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [(r["line"], r["target_line"]) for r in docs.get("maintenance", {}).get("items", ())
+                    if r["action"] == "review_git_revision"]
+
+        before = read(rev + "^", page).splitlines(True)
+        after = read(rev, page).splitlines(True)
+        self.write(page, b"".join(before))
+        self.write(src, read(rev + "^", src))
+        self.commit()
+        self.write(src, read(rev, src))
+        self.assertEqual(hits(), [(296, 147), (310, 147)])
+        self.write(page, b"".join(before[:310] + after[310:]))
+        self.assertEqual(hits(), [(296, 147), (310, 147)])
+        self.write(page, b"".join(after[:296] + before[296:310] + after[310:]))
+        self.assertEqual(hits(), [(310, 147)])
+        self.write(page, b"".join(after))
+        self.assertFalse(hits())
+
     def test_poetry_command_option_follows_filtered_sync_options(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "poetry"
         if not repo.is_dir():

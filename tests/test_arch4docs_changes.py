@@ -997,6 +997,34 @@ class OrdinaryMaintenance(Knowledge):
         self.assertIn("behavior_budget", docs["discovery_limits"])
         self.assertNotIn("review_policy_scope", str(docs))
 
+    def test_git_revision_checks_only_short_pins_inside_closed_examples(self):
+        old = "def resolve():\n    pass\n"
+        new = 'def resolve():\n    raise ValueError("Ambiguous short commit, provide full hash")\n'
+        url = "git+https://example.org/thing.git@a1234ef"
+        pin = 'lib = { git = "https://example.org/repo", rev = "abcdef12" }'
+        body = ("```toml\n" + pin + "\n" + pin.replace("rev", "tag") + "\n# " + pin + "\n```\n\n"
+                "~~~requirements\n" + url + "\n" + url + "0" * 33 + "\n" + url + "-dev\n~~~\n")
+        self.write("resolve.py", old)
+        self.write("docs/setup.md", body)
+        self.write("docs/notes.md", url + "\n\n```text\n" + pin + "\n```\n\n```toml\n" + pin)
+        self.write("docs/old.md", "# History\n\n" + body)
+        self.write("tests/example.md", body)
+        self.commit()
+        self.write("resolve.py", new.replace("raise ValueError", "print"))
+        self.assertNotIn("review_git_revision", str(self.view()))
+        self.write("resolve.py", new.replace("raise ValueError", "raise ValueError('other')\n    print"))
+        self.assertNotIn("review_git_revision", str(self.view()))
+        self.write("resolve.py", new)
+        report, summary = reports.context(self.root, ())
+        self.assertIn("check abbreviated Git revision", summary)
+        self.assertNotIn("abcdef12", summary)
+        for data in (report, self.check(scope="changed")):
+            items = data["architecture"]["documents"]["maintenance"]["items"]
+            self.assertEqual([(r["file"], r["line"]) for r in items if r["action"] == "review_git_revision"],
+                             [("docs/setup.md", 2), ("docs/setup.md", 8)])
+        self.write("docs/setup.md", "```requirements\n" + (url + "\n") * 66 + "```\n")
+        self.assertIn("behavior_budget", self.view()["discovery_limits"])
+
     def test_property_state_requires_neighboring_entries_and_shared_destination(self):
         old = "When full, `job.isFull` becomes `true`."
         new = old[:-1] + " and the queue is paused by `pauseMode`."

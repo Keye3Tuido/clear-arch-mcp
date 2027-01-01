@@ -209,12 +209,51 @@ def words(text):
     return result
 
 
+def _revision_guard(rows):
+    """Bind an ambiguity diagnostic to the guard that raises it, not to a mention of Git."""
+    for i, (path, n, text) in enumerate(rows):
+        if not re.match(r"\s*(?:raise|throw)\b", text):
+            continue
+        parts = [text]
+        if text.rstrip().endswith("("):
+            indent = len(text) - len(text.lstrip())
+            for _, at, continuation in rows[i + 1:i + 6]:
+                if at != n + len(parts) or len(continuation) - len(continuation.lstrip()) <= indent:
+                    break
+                if continuation.lstrip().startswith(("#", "//")):
+                    break
+                parts.append(continuation)
+        block = " ".join(parts).lower()
+        if (re.search(r"\b(?:short|abbreviated) (?:revision|commit|sha)\b|缩写提交|短提交", block)
+                and re.search(r"\bambiguous\b|不唯一|歧义", block)
+                and re.search(r"\bfull (?:commit|sha|hash)\b|完整提交", block)):
+            return path, n
+
+
+def revision_reviews(guards, facts, current, limits):
+    if len(guards) != 1:
+        return
+    path, n = next(iter(guards))
+    remaining = 64
+    for f in facts:
+        d = f["detail"]
+        if f["kind"] != "doc.unit" or not d.get("short_git_refs") or not current(f["file"]):
+            continue
+        for at in d["short_git_refs"]:
+            if not remaining:
+                limits.add("behavior_budget")
+                return
+            remaining -= 1
+            yield dict(file=f["file"], line=at, action="review_git_revision", target=path, target_line=n)
+
+
 class Changes:
     """Discard each hunk after extracting shared terms and comment coordinates."""
 
     def __init__(self):
         self.sources = []
         self.boundaries = []
+        self.revision_guards = set()
         self.changed_sources = set()
         self.events = {}
         self.contracts = {}
@@ -245,6 +284,8 @@ class Changes:
 
     def flush(self):
         rows, self.hunk = self.hunk, []
+        if rows and len(self.revision_guards) < 2 and (guard := _revision_guard(rows)):
+            self.revision_guards.add(guard)
         if len(rows) >= 2:
             for item in _boundaries(rows):
                 if len(self.boundaries) == 3:

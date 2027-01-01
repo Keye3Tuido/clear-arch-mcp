@@ -259,6 +259,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
                 navigation.return_change(previous[1:], row[1:], returns)
         previous = row
     changes.flush()
+    reviews.extend(behavior.revision_reviews(changes.revision_guards, facts, navigation.current_manual, limits))
     if changes.boundaries and any(f["kind"] == "doc.file" and navigation.current_manual(f["file"]) for f in facts):
         reviews.extend(changes.boundaries)
     reviews.extend(deprecations.review(notices, facts, navigation.public_manual,

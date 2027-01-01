@@ -127,6 +127,10 @@ def _architecture(data: dict) -> list[str]:
                     lines.append("Partial comparison of public options. Check other base classes, exports and examples.")
                 if any(v.startswith("constructor_") for v in limits):
                     lines.append("Partial constructor comparison. Check remaining signatures and examples.")
+                if "source_copy_budget" in limits:
+                    lines.append("Partial comparison of removed source text with manual paragraphs and examples.")
+                if "source_diff_budget" in limits:
+                    lines.append("Source changes exceed the file or path budget. Check remaining sources in smaller groups.")
                 if "behavior_budget" in limits or "behavior_tests_unverified" in limits:
                     lines.append("Partial comparison of behavior limits, comments and manual paragraphs. Check remaining scope.")
                 if "highlight_budget" in limits or "highlight_unverified" in limits:
@@ -215,6 +219,17 @@ def _architecture(data: dict) -> list[str]:
                         lines.append(f"Other references: {work['total'] - first}. "
                                      f"See maintenance.items or request arch_context with doc_offset={first}.")
                         rows = rows[:first]
+                background = {}
+                for row in rows:
+                    if row.get("file_match_only"):
+                        key = row["file"], row["target"], row.get("archive", False)
+                        background.setdefault(key, []).append(row["line"])
+                if background:
+                    lines.append("File matches only. Verify indirect effects before editing.")
+                    for (page, path, archive), numbers in background.items():
+                        label = " [historical]" if archive else ""
+                        lines.append(f"{page}:{', '.join(map(str, dict.fromkeys(numbers)))} -> {path}{label}")
+                    rows = [row for row in rows if not row.get("file_match_only")]
                 visible = {(r["file"], r["line"]) for r in rows}
                 for row in rows:
                     target = " -> " + row["target"] if row.get("target") else ""
@@ -307,6 +322,9 @@ def _architecture(data: dict) -> list[str]:
                     elif row["action"] == "review_git_revision":
                         marker += (" [check abbreviated Git revision for uniqueness and reachability;"
                                    " use a verified full commit ID for an exact pin]")
+                    elif row["action"] == "review_source_copy":
+                        marker += (f" [{row['copy_kind']} matches removed source at Git base line {row['base_source_line']}."
+                                   " Verify the current contract before editing]")
                     elif row["action"] == "review_input_condition":
                         marker += (f" [{row['input_kind']} {row['edited_name']}: condition {row['condition_change']}"
                                    f" through line {row['evidence_line']}. Verify when the value is used or ignored]")

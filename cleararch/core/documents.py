@@ -8,7 +8,7 @@ from cleararch.domain.model import Violation
 
 from . import (additions, behavior, call_examples, deprecations, doc_relations, document_edits, navigation,
                error_contracts, input_policy, option_lists, option_scope, ports, project_metadata, public_options, reference_review,
-               return_contracts, site_navigation)
+               return_contracts, site_navigation, source_copies)
 from .graph import Dep, Graph
 
 
@@ -196,6 +196,12 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     # Optional discovery must not displace existing document endpoints in large edits.
     if len(pages | code) <= 32 and sum(map(len, pages | code)) <= 4096:
         pages.update(code)
+    elif code and changes.changed_sources:
+        limits.add("source_diff_budget")
+        # Keep existing endpoints first. Compare declaration files only if the whole group fits.
+        stubs = {p for p in code - pages if p.endswith((".pyi", ".d.ts"))}
+        if len(pages | stubs) <= 32 and sum(map(len, pages | stubs)) <= 4096:
+            pages.update(stubs)
     if not pages and test_fields:
         _test_reviews(root, base, tests, {}, facts, defaults, test_fields, reviews, limits)
         return set()
@@ -211,6 +217,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     references, hunks = set(), {}
     notices, contracts, forwarded = [], [], {}
     errors = {}
+    copies = source_copies.Copies(limits) if changes.changed_sources and code else None
     property_rows = []
     grouped = []
     forms = []
@@ -243,6 +250,8 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
             first, size = int(start), int(count or 1)
             number = first
             removed_one = row.split(" ", 3)[1].partition(",")[2] in ("", "1")
+            if copies and page in code:
+                copies.start(int(row.split(" ", 3)[1][1:].partition(",")[0]))
             single = size == 1 and removed_one
             inserted = row.split(" ", 3)[1].endswith(",0")
             old_return = None
@@ -276,6 +285,8 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
             if single and previous.casefold().rstrip() == "-## latest changes" and row.startswith("+## "):
                 changes.replaced_headings.add((page, first))
         elif in_hunk and page in code and row.startswith(("+", "-")):
+            if copies:
+                copies.observe(page, row)
             if row.startswith("-") and page.endswith(".py") and len(changes.previous_rows) <= 128:
                 changes.previous_rows.append(row[1:] if len(row) <= 513 else "")
             error_contracts.observe(errors, page, number, row, limits, previous)
@@ -332,6 +343,9 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
                 navigation.return_change(previous[1:], row[1:], returns)
         previous = row
     changes.flush()
+    if copies:
+        changes.copy_blocks = copies.locate(facts, navigation.current_manual, reviews)
+        changes.source_copies = copies
     if any(changes.inputs.values()) and changes.changed_sources:
         changed_tests = sorted(navigation.test_paths(scope))
         changes.input_assertions = input_policy.asserted_fields(
@@ -525,6 +539,12 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
                                         if ordinary else (),
                                         resources=dirty - graph.files if ordinary else ()):
             site_navigation.attach(result, site, listed, work["items"])
+            if ordinary and cross_file and paths_changed and not work.get("priority_total"):
+                for row in work["items"]:
+                    if (row["action"] == "possible_use" and row.get("status") == "candidate"
+                            and row.get("target") in paths_changed and not row.get("touches_edit")
+                            and not row.get("match") and not row.get("edited_name")):
+                        row["file_match_only"] = True
             result["maintenance"] = work
             if work["total"] > offset + len(work["items"]):
                 result["next_offset"] = offset + len(work["items"])

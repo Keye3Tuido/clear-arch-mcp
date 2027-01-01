@@ -72,7 +72,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 - **CMP-04** `{"change_log":true,"found":["CHANGELOG.md","pyproject.toml"],"version_file":true}`
 - **CMP-05** See full assessment for detailed metrics.
 - **MET-02** See full assessment for detailed metrics.
-- **MET-04** `{"mean":0.242,"outliers":["cleararch-domain"],"variance":0.008}`
+- **MET-04** `{"mean":0.243,"outliers":["cleararch-domain"],"variance":0.008}`
 - **MET-07** `{"changes":[{"component":"cleararch-integrations","current":0.296,"delta":0.138,"previous":0.158,"rule":"MET-07","since":"v1.0.0"}],"compared_to":"v1.0.0","saved":["v1.0.0"],"saved_total":1}`
 - **STR-01** `{"component_names":["adapters","bin","cleararch","core","data","docs","domain","infra","integrations","plugins","scripts","templates"],"technical":["core"],"technical_ratio":0.08}`
 - **STR-02** `{"components":13,"components_with_public_entry":[]}`
@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 限定输入、断言与范围复核成本 Reason: 最多16个输入、32个断言字段及96处引用。PDM两次回放额外测试差异均小于9 KiB，Markdown摘要不变。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 区分输入读取与采用条件，定位断言和原始提及位置 Reason: 比较同一输入的旧新判断，排除异根同名或变量重命名。仅站点明确发布的配置手册可参与额外匹配。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 输入配对使用独立核心模块，复用文档索引与读取通道 Reason: 变更入口提供差异，手册定位复用导航的读取预算，输出层仅解释证据。
-- **DEP-07** [evidence matches] (2027-01-01, agent): 输入采用条件只提供复核候选 Reason: 手册提到输入且有使用条件才能入选，测试字段只在同页补充位置，不增加架构依赖。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 保留共享读取限制并单独约束补充检查 Reason: 额外读取不超过8页256 KiB；文件过多时只在余量足够时补查声明组，公开未检查范围。Got三次回放仅一次增加58549字节。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 区分旧段落、连续示例和普通文件引用 Reason: 重复归属与同批重新加入的摘要不确定，跳过匹配。显式路径、搜索与分页仍能看到完整引用。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 旧内容识别使用核心层独立模块和现有文档图 Reason: 变更入口只提供差异，定位层共用手册读取额度，输出层归并缺少直接命中的文件引用。
+- **DEP-07** [evidence matches] (2027-01-01, agent): 手册保留的旧源码只产生复核位置 Reason: 相同段落或连续两行示例无法证明权威，不建立依赖，明确区分当前手册与基准源码行。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 仅在本轮复用已读取的签名字节，保持现有缓存失效条件 Reason: 新增读取结果按请求传递，不加入全局状态。保留现有单项缓存的根路径、对象和内容摘要校验。Typer额外读取61806字节。

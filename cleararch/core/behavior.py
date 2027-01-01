@@ -465,6 +465,8 @@ class Changes:
         self.inputs = {}
         self.input_assertions = {}
         self.previous_rows = []
+        self.source_copies = None
+        self.copy_blocks = {}
         self.revision_guards = set()
         self.modes = []
         self.old_modes = set()

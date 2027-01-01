@@ -1054,6 +1054,39 @@ class HistoricalChanges(Documents):
             restore(rev, name)
         self.assertFalse(hits())
 
+    def _source_copy(self, project, revision, source, manual, expected):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / project
+        if not repo.is_dir():
+            self.skipTest(f"requires {project} under ARCH4DOCS_HISTORY")
+
+        def restore(rev, path):
+            self.write(path, subprocess.check_output(["git", "-C", repo, "show", rev + ":" + path]))
+
+        def hits():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [(r["line"], r["base_source_line"], r["copy_kind"])
+                    for r in docs.get("maintenance", {}).get("items", []) if r["action"] == "review_source_copy"]
+
+        for path in (source, manual):
+            restore(revision + "^", path)
+        self.commit()
+        restore(revision, source)
+        self.assertEqual(hits(), expected)
+        restore(revision, manual)
+        self.assertFalse(hits())
+
+    def test_got_source_copy_in_hook_example(self):
+        self._source_copy("got", "33b3ab44577d9a80be957ae1bb8b1c5b98ae8f31", "source/core/options.ts",
+                          "documentation/9-hooks.md", [(192, 330, "example")])
+
+    def test_ky_source_copy_in_option_prose(self):
+        self._source_copy("ky", "13c8da559c940c4abd9c741a56ea4603c25a0383", "source/types/options.ts",
+                          "readme.md", [(787, 302, "paragraph"), (817, 327, "paragraph")])
+
+    def test_execa_source_copy_in_api_prose(self):
+        self._source_copy("execa", "e8bab97df3e054eff65ecf28d161d3952c6b25e3", "types/ipc.d.ts",
+                          "docs/api.md", [(145, 57, "paragraph"), (314, 91, "paragraph")])
+
     def test_pdm_input_condition_tracks_usage_and_override(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "pdm"
         if not repo.is_dir():

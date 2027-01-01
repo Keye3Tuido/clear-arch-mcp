@@ -749,6 +749,99 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_source_copy_large_edit_keeps_existing_endpoints_and_declaration_group(self):
+        sentence = "The service retries a pending export only when its queue is available."
+        self.write("guide.md", sentence + "\n\nCall `external_hook` for details.\n")
+        self.write("types/api.d.ts", "/**\n * " + sentence + "\n */\nexport declare function start(): void;\n")
+        self.write("hook.py", "def external_hook(): pass\n")
+        for i in range(35):
+            self.write(f"src/part{i}.py", "pass\n")
+        self.commit()
+        self.write("types/api.d.ts", "export declare function start(): void;\n")
+        self.write("hook.py", "def external_hook(count): pass\n")
+        for i in range(35):
+            self.write(f"src/part{i}.py", "print(1)\n")
+        docs = self.view()
+        self.assertIn("source_diff_budget", docs["discovery_limits"])
+        rows = docs["maintenance"]["items"]
+        self.assertTrue(any(r.get("target") == "hook.py" and r.get("touches_edit") for r in rows))
+        self.assertTrue(any(r["action"] == "review_source_copy" and r["base_source_line"] == 2 for r in rows))
+
+    def test_source_copy_file_matches_keep_explicit_queries_and_offsets(self):
+        self.write("api.py", "def basic():\n    return 0\n\ndef other():\n    return 3\n")
+        self.write("guide.md", "\n\n".join(f"Step {i} uses `basic`." for i in range(14)))
+        self.commit()
+        self.write("api.py", "def basic():\n    return 0\n\ndef other():\n    return 4\n")
+        data, summary = reports.context(self.root, ())
+        self.assertIn("File matches only", summary)
+        self.assertIn("guide.md:1, 3, 5", summary)
+        rows = data["architecture"]["documents"]["maintenance"]["items"]
+        self.assertEqual(rows[5:], self.view(offset=5)["maintenance"]["items"][:7])
+        rows += self.view(offset=12)["maintenance"]["items"]
+        self.assertEqual([r["line"] for r in rows], list(range(1, 28, 2)))
+        self.assertTrue(all(r["file_match_only"] and r["target_line"] == 1 for r in rows))
+        self.assertNotIn("file_match_only", str(self.view(query="basic")))
+        self.assertNotIn("file_match_only", str(self.view("api.py")))
+
+    def test_source_copy_extra_reads_are_bounded_and_never_displace_existing_evidence(self):
+        pair = "if (task.group.name === 'alpha-batch') {\n  task.client.select('local-mode');\n"
+        self.write("src/tool.js", pair + "}\n")
+        for i in range(10):
+            self.write(f"manual{i}.md", "```js\n" + pair + "}\n```\n")
+        self.write("z.md", "Implementation in `src/tool.js`.\n")
+        self.commit()
+        self.write("src/tool.js", "run();\n")
+        docs = self.view()
+        self.assertIn("source_copy_budget", docs["discovery_limits"])
+        rows = docs["maintenance"]["items"]
+        self.assertIn("z.md", [r["file"] for r in rows])
+        self.assertEqual(sum(r["action"] == "review_source_copy" for r in rows), 8)
+
+    def test_source_copy_localizes_old_examples_without_exposing_payloads(self):
+        left = "if (task.group.name === 'alpha-batch') {"
+        right = "  task.client.select('example-only-value');"
+        pair = left + "\n" + right + "\n"
+        source = "// Usage\n" + pair + "}\n"
+        manual = "# Examples\n\n```js\n" + pair + "}\n```\n"
+        self.write("src/api.js", source)
+        self.write("docs/usage.md", manual)
+        self.write("docs/archive.md", manual.replace(right, "  task.close()"))
+        for path in ("CHANGELOG.md", "tests/usage.md", "docs/secrets/usage.md"):
+            self.write(path, manual)
+        self.commit()
+        self.write("src/api.js", source.replace("alpha-batch", "beta").replace("example-only-value", "current"))
+        data, text = reports.context(self.root, ())
+        self.assertIn("Git base line 2", text)
+        self.assertNotIn("example-only-value", text)
+        for docs in (data["architecture"]["documents"], self.check(scope="changed")["architecture"]["documents"]):
+            row, = [r for r in docs["maintenance"]["items"] if r["action"] == "review_source_copy"]
+            self.assertEqual((row["file"], row["line"], row["base_source_line"]), ("docs/usage.md", 4, 2))
+            self.assertNotIn("example-only-value", str(row))
+        self.write("docs/usage.md", manual.replace("alpha-batch", "beta"))
+        self.assertNotIn("review_source_copy", str(self.view()))
+
+    def test_source_copy_preserves_paging_and_ignores_moves_and_ambiguous_owners(self):
+        sentence = "只有审核通过并且订单已经归档时，系统才允许导出记录。"
+        self.write("entry.py", "# " + sentence + "\n")
+        self.write("other.py", "pass\n")
+        for i in range(10):
+            self.write(f"guide{i}.md", sentence + "\n")
+        self.commit()
+        self.write("entry.py", "# Export revised.\n")
+        docs = self.view()
+        self.assertIn("source_copy_budget", docs["discovery_limits"])
+        work = docs["maintenance"]
+        self.assertEqual(work["total"], 8)
+        self.assertEqual(work["items"][3:], self.view(offset=3)["maintenance"]["items"])
+        self.assertNotIn("review_source_copy", str(self.view("other.py")))
+        self.write("other.py", "# " + sentence + "\n")
+        self.assertNotIn("review_source_copy", str(self.view()))
+        self.write("entry.py", "# " + sentence + "\n")
+        self.commit()
+        for name in ("entry.py", "other.py"):
+            self.write(name, "# Removed.\n")
+        self.assertNotIn("review_source_copy", str(self.view()))
+
     def input_reviews(self):
         return [r for r in self.view().get("maintenance", {}).get("items", [])
                 if r["action"] == "review_input_condition"]

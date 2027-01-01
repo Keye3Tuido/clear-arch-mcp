@@ -445,6 +445,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                and _candidate(Path(p)) != "test"}
     counts = behavior.count_locations(facts, sources, current_manual, limits)
     guards = [g for g in changes.guards if g["target"] in sources]
+    mirrors = changes.copy_blocks
     ranges = guard_ranges.locations(guards, facts, current_manual, limits)
     inputs = input_policy.locations(facts, {k: v for k, v in changes.inputs.items()
                                            if v and v["target"] in sources},
@@ -462,7 +463,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
     option_docs = {p for p, _ in locations}
     for (page, at), info in locations.items():
         yield page, at, info, "public_option"
-    if not (inputs or ranges or mode or exports or properties or counts or options or constructors or hints or paths or runtime or removed or eligible or prose or module
+    if not (mirrors or inputs or ranges or mode or exports or properties or counts or options or constructors or hints or paths or runtime or removed or eligible or prose or module
             or search or restrictions or removed_env or copies or contracts or requirements or api_rows or recipes or packages):
         return
     heading_links = defaultdict(list)
@@ -532,7 +533,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             if (subject in hints or subject in predicates) and not _private(Path(name)):
                 yield name, line, subject if subject in hints else "is_" + subject, "option_behavior"
         if f["kind"] == "doc.file":
-            if name in published and name in inputs:
+            if name in mirrors or name in published and name in inputs:
                 files_by_name[name] = d["hash"]
             if ((search or contracts or requirements or restrictions or patterns or module or eligible or name in prose
                  or name in linked or commands or name in api_rows or recipes or constructors or options or name in ranges or name in inputs
@@ -581,33 +582,48 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                     if "call" in hints.get(match[1], ()) and not _private(Path(name)):
                         yield name, line, match[1], "call"
     if not any((examples, paragraphs, units, linked, api_rows, recipe_blocks, python_blocks, heading_links,
-                packages, counts, properties, exports, mode, ranges, inputs)):
+                packages, counts, properties, exports, mode, ranges, inputs, mirrors)):
         return
     budget, remaining = 1024 * 1024, 64
     # Existing example checks have first use of the shared read budget.
+    def mirror_only(path):
+        return path in mirrors and not any(path in group for group in (
+            examples, paragraphs, units, linked, api_rows, recipe_blocks, python_blocks, heading_links,
+            packages, counts, properties, exports, mode_pages, ranges, inputs))
+
     def priority(path):
         existing = path in examples or path in paragraphs or path in units or path in linked or path in api_rows
         supplemental = path not in recipe_blocks and path not in heading_links
         extra = not existing and supplemental and path not in packages
         last = extra and path not in option_docs and path not in counts and path not in properties
-        return not existing, path not in examples, path not in paragraphs, supplemental, extra, last
+        return mirror_only(path), not existing, path not in examples, path not in paragraphs, supplemental, extra, last
 
+    copy_pages, copy_bytes = 8, 262144
     for name in sorted(files_by_name, key=priority):
         digest = files_by_name[name]
         if not (name in python_blocks or name in recipe_blocks or name in examples or name in paragraphs or name in units
                 or name in linked or name in api_rows or name in heading_links or name in packages or name in counts
-                or name in properties or name in exports or name in mode_pages or name in ranges or name in inputs):
+                or name in properties or name in exports or name in mode_pages or name in ranges or name in inputs or name in mirrors):
             continue
         if budget <= 0 or not remaining:
             limits.add("example_budget")
             break
         remaining -= 1
-        raw = storage().source(root, Path(name), min(_FILE_LIMIT, budget))
+        extra = mirror_only(name)
+        if extra and (not copy_pages or copy_bytes <= 0):
+            limits.add("source_copy_budget")
+            break
+        raw = storage().source(root, Path(name), min(_FILE_LIMIT, budget, copy_bytes if extra else budget))
         budget -= len(raw)
+        if extra:
+            copy_pages -= 1
+            copy_bytes -= len(raw)
         if hashlib.sha256(raw).hexdigest() != digest:
             limits.add("example_unverified")
             continue
         lines = raw.decode("utf-8-sig").splitlines()
+        if name in mirrors:
+            yield from changes.source_copies.examples(name, lines, mirrors[name])
         if name in inputs:
             yield from input_policy.evidence(name, lines, inputs[name], _prose, edited, limits)
             if name in published:

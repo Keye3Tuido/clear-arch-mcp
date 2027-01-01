@@ -1372,6 +1372,34 @@ class HistoricalChanges(Documents):
         self.write(page, current)
         self.assertFalse(rows())
 
+    def test_drf_project_requirement_excludes_only_retired_series(self):
+        if sys.version_info < (3, 11):
+            self.skipTest("requires tomllib")
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "django-rest-framework"
+        if not repo.is_dir():
+            self.skipTest("requires django-rest-framework under ARCH4DOCS_HISTORY")
+        rev = "977d764dcfb29179d8153a9c49f372097c892400"
+        pages = ("README.md", "docs/index.md")
+
+        def restore(version, path):
+            self.write(path, subprocess.check_output(["git", "-C", repo, "show", version + ":" + path]))
+
+        def rows(report):
+            docs = report["architecture"]["documents"]
+            return [(r["file"], r["line"], r["target_line"], r["excluded_versions"])
+                    for r in docs.get("maintenance", {}).get("items", []) if r["action"] == "review_setup_requirement"]
+
+        for path in ("pyproject.toml", *pages):
+            restore(rev + "^", path)
+        self.commit()
+        restore(rev, "pyproject.toml")
+        expected = [(p, n, 31, ["4.2", "5.0", "5.1"]) for p, n in zip(pages, (34, 68))]
+        for report in (service.context(self.root), self.check(scope="changed")):
+            self.assertEqual(rows(report), expected)
+        for index, page in enumerate(pages):
+            restore(rev, page)
+            self.assertEqual(rows(service.context(self.root)), expected[index + 1:])
+
     def test_respx_setup_requirement_keeps_missing_upper_bound(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "respx"
         if not repo.is_dir():

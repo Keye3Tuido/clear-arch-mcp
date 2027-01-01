@@ -363,6 +363,40 @@ def _setup_bounds(fields):
     return versions, True
 
 
+def _static_ranges(project):
+    """A conditional or repeated name cannot establish one unconditional minimum."""
+    result = {}
+    for entry in project.get("dependencies", []):
+        key = re.sub(r"[-_.]+", "-", _NAME.match(entry.strip())[0].lower())
+        match = _RANGE.fullmatch(entry)
+        if key in result or not match or key == "python":
+            result[key] = None
+        else:
+            result[key] = match[2], match[3]
+    return result
+
+
+def _project_ranges(old, new, body, bounds):
+    if old.get("dependencies") == new.get("dependencies"):
+        return
+    prior, current = _static_ranges(old), _static_ranges(new)
+    changes = {k for k, v in current.items() if v and prior.get(k) and prior[k] != v}
+    if not changes:
+        return
+    # tomllib has no offsets. Omit coordinates when a literal occurs more than once.
+    locations = {}
+    if "\\" not in body and '"""' not in body and "'''" not in body:
+        for at, line in enumerate(body.split("\n"), 1):
+            for token in re.finditer(r"""(['"])([^'"]+)\1""", line):
+                value = token[2]
+                if _RANGE.fullmatch(value):
+                    locations[value] = None if value in locations else at
+    for entry in new["dependencies"]:
+        match = _RANGE.fullmatch(entry)
+        if match and (key := re.sub(r"[-_.]+", "-", match[1].lower())) in changes:
+            bounds[key] = prior[key][0], *current[key], locations.get(entry), _FILE
+
+
 def _setup_groups(body):
     """Read literal requirements and extra names from a direct setuptools call."""
     try:
@@ -413,7 +447,7 @@ def _setup_extras(root, base, limits, bounds):
                 limits.add("manifest_dependencies_unavailable")
             for key in prior.keys() & now.keys():
                 if prior[key][:2] != now[key][:2]:
-                    bounds[key] = prior[key][0], *now[key]
+                    bounds[key] = prior[key][0], *now[key], "setup.py"
             return _expanded_groups(name, old, new)
     return {}
 
@@ -476,7 +510,8 @@ def package_changes(root, base, limits, floors):
 def changes(root, base, limits, extras, dirty, bounds):
     """Compare public requirements and collect optional group names without storing their values."""
     empty = {}, set(), None
-    pair = manifest_pair(root, base, _FILE, _project, limits) if _FILE in dirty else None
+    parsed = manifest_pair(root, base, _FILE, lambda body: (_project(body), body), limits) if _FILE in dirty else None
+    pair = (parsed[0][0], parsed[1][0]) if parsed else None
     if "setup.py" in dirty:
         # Tool-only TOML edits can accompany a change to setuptools metadata.
         if _FILE not in dirty or (tomllib and pair and not any(pair)):
@@ -504,6 +539,7 @@ def changes(root, base, limits, extras, dirty, bounds):
     if prior is None or current is None:
         limits.add("manifest_dependencies_unavailable")
         return floors, set(), raised
+    _project_ranges(old, new, parsed[1][1], bounds)
     return floors, prior - current, raised
 
 

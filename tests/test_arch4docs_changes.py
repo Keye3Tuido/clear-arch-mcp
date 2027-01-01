@@ -3832,6 +3832,48 @@ class OrdinaryMaintenance(Knowledge):
         self.write("modes.py", table % ', "short": Short')
         self.assertFalse(labels())
 
+    def test_project_requirement_tracks_each_static_range_and_ignores_conditional_names(self):
+        if sys.version_info < (3, 11):
+            self.skipTest("requires tomllib")
+        metadata = ("[project]\nname='sample'\ndependencies=[\n"
+                    " 'db_driver>=2.1,<3.0',\n 'client>=1.1',\n 'other>=1.1',\n"
+                    " \"other>=1.1; python_version<'3.11'\",\n 'plugin>=1.1; os_name==\"nt\"',\n]\n")
+        self.write("pyproject.toml", metadata)
+        self.write("README.md", "Requires DB-Driver >=2.1,<3.0 and Client 1.1+ and Other 1.1+ and Plugin 1.1+.\n")
+        self.write("docs/index.md", "Needs Client 1.1+.\n")
+        self.commit()
+
+        def rows():
+            return sorted((r["file"], r["edited_name"], r["target"], r["target_line"], r["required_range"])
+                          for r in self.view().get("maintenance", {}).get("items", [])
+                          if r["action"] == "review_setup_requirement")
+
+        changed = metadata.replace("<3.0", "<2.9").replace(">=1.1", ">=1.2")
+        self.write("pyproject.toml", changed)
+        self.assertEqual(rows(), [("README.md", "Client", "pyproject.toml", 5, ">=1.2"),
+                                  ("README.md", "DB-Driver", "pyproject.toml", 4, ">=2.1,<2.9"),
+                                  ("docs/index.md", "Client", "pyproject.toml", 5, ">=1.2")])
+        _, text = reports.context(self.root, ())
+        self.assertIn("DB-Driver >=2.1,<3.0 against >=2.1,<2.9", text)
+        self.write("README.md", "Requires DB-Driver >=2.1.0, <2.9.0 and Client 1.2+.\n")
+        self.write("pyproject.toml", changed + "[tool.demo]\nexample='client>=1.2'\n")
+        self.assertEqual(rows(), [("docs/index.md", "Client", "pyproject.toml", None, ">=1.2")])
+        self.write("docs/index.md", "Needs Client >=1.2.\n")
+        self.assertFalse(rows())
+
+    def test_project_requirement_list_uses_series_intersection_and_current_sections(self):
+        if sys.version_info < (3, 11):
+            self.skipTest("requires tomllib")
+        metadata = "[project]\nname='sample'\ndependencies=['spin>=1.0,<4.0']\n"
+        self.write("pyproject.toml", metadata)
+        self.write("README.md", "# Requirements\n\n* Spin (1.0, 2.1, 2.9, 3.0, 3.1)\n"
+                   "* Spin 1.0, 2.1 on Windows\n\n# History\n\n## Requirements\n\n* Spin 1.0, 3.1\n"
+                   "\n# Examples\n\n## Dependencies\n\n* Spin 1.0, 3.1\n")
+        self.commit()
+        self.write("pyproject.toml", metadata.replace("1.0,<4.0", "2.1.3,<3.0.2"))
+        row, = [r for r in self.view()["maintenance"]["items"] if r["action"] == "review_setup_requirement"]
+        self.assertEqual((row["line"], row["excluded_versions"]), (3, ["1.0", "3.1"]))
+
     def test_setup_requirement_checks_each_bound_without_evaluating_code(self):
         base = ("from setuptools import setup\n"
                 "setup(name='demo', python_requires='>=3.9', install_requires=['widget>=2.0.0'])\n"

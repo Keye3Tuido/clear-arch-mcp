@@ -416,7 +416,8 @@ def _architecture(data: dict) -> list[str]:
                         marker += (f" [{row['copy_kind']} matches removed source at Git base line {row['base_source_line']}."
                                    " Verify the current contract before editing]")
                     elif row["action"] == "review_setup_requirement":
-                        marker += (f" [verify {row['edited_name']} {row['previous_floor']}+"
+                        stated = ", ".join(row.get("excluded_versions", ())) or row["stated_range"]
+                        marker += (f" [verify {row['edited_name']} {stated}"
                                    f" against {row['required_range']}]")
                     elif row["action"] == "review_input_condition":
                         marker += (f" [{row['input_kind']} {row['edited_name']}: condition {row['condition_change']}"

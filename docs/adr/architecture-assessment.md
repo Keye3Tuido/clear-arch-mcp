@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 1 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 2 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 6 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 按新增服务、已删除的依赖清单和目录说明区分复核动作 Reason: 调用者按位置核实适用服务与安装分组，无需解析 Git 输出。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 在现有变更协调入口追加有界的复核生成器 Reason: 复用文档事实、版本和存储端口，不更改领域实体或检查分级。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 独立模块负责本地测试前提与贡献指南的一致性 Reason: 清单入口只收集结果，文字提示由输出适配器生成。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 分别提供手册原范围、声明范围和越界版本系列 Reason: 调用方可直接核实未满足的具体系列，声明坐标不明确时保留文件路径。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 扩展已有依赖范围复核，不增加调度或持久索引 Reason: 复用已有清单读取和手册预算，入口只返回候选，既有实体和分级不变。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 项目清单提取版本变化，手册定位识别声明或系列列表 Reason: 两种清单共用复核动作，文档表达不进入清单解析。
 - **DEP-07** [evidence matches] (2027-01-01, agent): 仅返回指南位置、路径与变更类别 Reason: 测试配置仅比较路径状态，Git 输出与指南原文均留在核心检查内部。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 沿用单项声明缓存，新增内容使用元组与不可变集合 Reason: 缓存按根目录、基线对象和当前内容摘要核对。手册位置和语法树只在当前查询内使用，共享缓存仍为原有风险。

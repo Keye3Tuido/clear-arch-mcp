@@ -404,25 +404,55 @@ def _recipe_examples(lines, start, end, recipes):
             yield number, at, exact
 
 
-_MINIMUM = re.compile(r"(?<![\w.-])([a-zA-Z0-9][a-zA-Z0-9._-]{0,63})\s+(\d+(?:\.\d+){1,2})\+")
+_MINIMUM = re.compile(r"(?<![\w.-])([a-zA-Z0-9][a-zA-Z0-9._-]{0,63})"
+                      r"(?:\s+(\d+(?:\.\d+){1,2})\+|\s*>=\s*(\d+(?:\.\d+){1,2})"
+                      r"(?:\s*,\s*<\s*(\d+(?:\.\d+){1,2}))?)(?![\w+.-]*\w|\s*,\s*[<>=!~])")
 
 
 def _version_triplet(number):
     return number + ".0" if number.count(".") == 1 else number
 
 
+def _listed_versions(source, bounds):
+    match = re.fullmatch(r" {0,3}[-*+][ \t]+([a-zA-Z0-9][\w.-]{0,63})[ \t]+(\(?)"
+                         r"(\d{1,4}\.\d{1,4}(?:,[ \t]*\d{1,4}\.\d{1,4}){1,31})(\)?)\s*", source)
+    if not match or bool(match[2]) != bool(match[4]):
+        return
+    change = bounds.get(re.sub(r"[-_.]+", "-", match[1].lower()))
+    if not change:
+        return
+    old, floor, ceiling, at, path = change
+    # A major.minor series still overlaps a minimum patch release in that series.
+    low = tuple(map(int, floor.split(".")[:2]))
+    high = tuple(map(int, _version_triplet(ceiling).split("."))) if ceiling else None
+    excluded = []
+    for version in match[3].split(","):
+        pair = tuple(map(int, version.split(".")))
+        if pair < low or high and (*pair, 0) >= high:
+            excluded.append(version.strip())
+    if excluded:
+        yield dict(target=path, target_line=at, edited_name=match[1], previous_floor=old,
+                   stated_range=match[3], excluded_versions=excluded,
+                   required_range=">=" + floor + (",<" + ceiling if ceiling else ""))
+
+
 def _setup_requirements(text, bounds):
     if not re.match(r"^\s*(?:Requires?|Needs?)\s+", text, re.I):
         return
     for match in _MINIMUM.finditer(text.splitlines()[0]):
-        change = bounds.get(match[1].lower())
+        key = match[1].lower()
+        change = bounds.get(key) or bounds.get(re.sub(r"[-_.]+", "-", key))
         if not change:
             continue
-        old, floor, ceiling, at = change
-        actual = _version_triplet(match[2])
-        if (actual == _version_triplet(old) and actual != _version_triplet(floor)
-                or ceiling and actual == _version_triplet(floor)):
-            yield dict(target="setup.py", target_line=at, edited_name=match[1], previous_floor=match[2],
+        old, floor, ceiling, at, path = change
+        stated = match[2] or match[3]
+        actual = _version_triplet(stated)
+        if actual not in (_version_triplet(old), _version_triplet(floor)):
+            continue
+        upper = _version_triplet(match[4]) if match[4] else None
+        if actual != _version_triplet(floor) or upper != (_version_triplet(ceiling) if ceiling else None):
+            yield dict(target=path, target_line=at, edited_name=match[1], previous_floor=stated,
+                       stated_range=match[0][len(match[1]):].strip(),
                        required_range=">=" + floor + (",<" + ceiling if ceiling else ""))
 
 
@@ -456,7 +486,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                     yield row
         if sentences:
             prose, ignored = withdrawn.located(facts, public, sentences)
-        if search or restrictions or contracts or requirements:
+        if search or restrictions or contracts or requirements or bounds:
             ignored.update((f["file"], f["detail"]["section"]) for f in facts
                            if f["kind"] == "doc.unit" and f["detail"].get("section_role"))
         if configs:
@@ -503,6 +533,11 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
     headings = replacements.heading_terms if copies else {}
     targets = {pos[0] for pos in headings.values() if pos}
     targets.update({p.rsplit(".", 1)[0] + ".html" for p in targets})
+    version_sections = {(f["file"], f["detail"]["section"]) for f in facts
+                        if f["kind"] == "doc.unit" and f["file"].lower() in entries
+                        and f["detail"].get("title", "").casefold() in {
+                            "requirements", "system requirements", "dependencies", "环境要求", "系统要求", "依赖"}
+                        and not f["detail"].get("section_role")} if bounds else set()
     mixed = {}
     recipe_blocks = defaultdict(list)
     python_blocks = defaultdict(list)
@@ -558,7 +593,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             ordinary = d["type"] in ("paragraph", "warning")
             compare = ordinary and (name.lower() in entries or search or restrictions and not doc_plan.is_archive(name))
             contract = (ordinary or d["type"] == "quote") and (section in contracts or section in requirements)
-            if (compare or contract) and section not in ignored:
+            if (compare or contract or d["type"] == "item" and section in version_sections) and section not in ignored:
                 units[name].append((line, d))
         if removed and f["kind"] == "doc.unit" and d.get("package") in removed and not _private(Path(name)):
             yield name, line, d["package"], "removed_dependency"
@@ -723,6 +758,11 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                 yield name, at, value, role
         for start, unit in units.get(name, ()):
             source = "\n".join(lines[start - 1:unit["end"]])
+            if unit["type"] == "item":
+                if len(source) <= 1024:
+                    for requirement in _listed_versions(source, bounds):
+                        yield name, start, requirement, "setup_requirement"
+                continue
             if len(source) <= 1024:
                 contract = contracts.get((name, unit["section"]))
                 requirement = requirements.get((name, unit["section"]))

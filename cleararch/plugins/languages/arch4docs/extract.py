@@ -38,6 +38,29 @@ _GIT_REF = re.compile(
     r"""[0-9a-fA-F]{4,39}(?=["'#\s,]|$)""")
 
 
+_PY_TAB = re.compile(r"""(?:/{3,} tab\s*\|\s*|={3,}\s*["'])Python (\d\.\d{1,3})\+?["']?""")
+_PY_OUTPUT = re.compile(r"platform [\w.-]+ -- Python (\d\.\d{1,3})\.\d+, pytest-\d")
+_PY_VARIANT = re.compile(r"(?:For Python|针对 Python|对于 Python) (\d\.\d{1,3})[，,].{0,80}"
+                         r"(?:example|variant|instead|示例|替代)", re.I)
+_PY_SYNTAX = re.compile(r"\x60[^\x60]{1,96}\x60 (?:in|on) Python (\d\.\d{1,3})\+")
+
+
+def _python_examples(lines, start, end, kind):
+    for i in range(start, end):
+        line = lines[i].strip()
+        if len(line) > 512 or "Python " not in line:
+            continue
+        if kind == "literal":
+            if match := _PY_OUTPUT.match(line):
+                yield i + 1, match[1], "test_output"
+        elif match := _PY_TAB.fullmatch(line):
+            yield i + 1, match[1], "tab"
+        elif match := _PY_VARIANT.match(line):
+            yield i + 1, match[1], "variant"
+        elif match := _PY_SYNTAX.search(line):
+            yield i + 1, match[1], "syntax"
+
+
 def _git_examples(lines, start, end):
     """Index positions only, including complete fences inside extension blocks."""
     fence, active, pending = "", False, []
@@ -236,6 +259,14 @@ def _facts(path, digest, content):
         body = "\n".join(lines[start:end])
         fingerprint = hashlib.sha256(body.encode()).hexdigest()[:24]
         unit = {"end": end, "type": kind, "content": fingerprint}
+        if history_level is None and kind in ("paragraph", "continuation", "item", "literal", "step") and "Python " in body:
+            examples = []
+            for entry in _python_examples(lines, start, end, kind):
+                examples.append(entry)
+                if len(examples) == 17:
+                    break
+            if examples:
+                unit["python_examples"] = examples
         if (kind in ("literal", "opaque") and history_level is None and "git" in body
                 and ("git+" in body or "rev" in body)
                 and (kind == "literal" or body.lstrip().startswith(("{{", "{%", ":::")))):

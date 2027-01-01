@@ -94,6 +94,8 @@ def _architecture(data: dict) -> list[str]:
             lines.append(prefix + f"Arch4Docs: {n.get('file', 0)} documents, {n.get('definition', 0)} definitions, "
                          f"{n.get('link', 0)} references, {n.get('candidate', 0)} comparison candidates.")
             if limits := docs.get("discovery_limits"):
+                if "runtime_example_budget" in limits:
+                    lines.append("Partial Python example coverage. Check remaining versions and examples.")
                 if "signature_budget" in limits or "signature_unverified" in limits:
                     lines.append("Partial signature comparison. Check other changed method declarations.")
                 if "method_budget" in limits:
@@ -335,6 +337,13 @@ def _architecture(data: dict) -> list[str]:
                     elif row["action"] == "review_hook_exception":
                         marker += (f" [verify whether {row['excluded_type']} skips {row['edited_name']}"
                                    f" in {row['test_file']}:{row['negative_line']}]")
+                    elif row["action"] == "review_runtime_example":
+                        marker += (f" [Python floor {row['previous_floor']} to {row['current_floor']}, "
+                                   f"check {row['example_kind'].replace('_', ' ')}")
+                        if "counterpart" in row:
+                            marker += f" against {row['counterpart']}"
+                            marker += ", same content, verify links" if row["same_content"] else ", different content"
+                        marker += "]"
                     elif row["action"] == "review_test_operations":
                         marker += (f" [compare {row['operations'][0]} and {row['operations'][1]} under "
                                    f"{row['edited_name']} in {row['target']}:{row['target_line']} and "

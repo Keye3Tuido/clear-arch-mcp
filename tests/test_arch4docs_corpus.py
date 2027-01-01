@@ -1104,6 +1104,63 @@ class HistoricalChanges(Documents):
         self.assertFalse(self._yargs_methods("1341519c0a3755072325e1b70f8fbaedd54c4d5b",
                                             ["lib/validation.ts", "test/validation.mjs"]))
 
+    def test_sqlmodel_runtime_examples_compare_retained_notes(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "sqlmodel"
+        if not repo.is_dir():
+            self.skipTest("requires sqlmodel under ARCH4DOCS_HISTORY")
+        rev = "ede8dd062d96310d50fc8c1216dbc85e6029cafb"
+        folder = "docs_src/tutorial/fastapi/app_testing/tutorial001_py39/"
+        path = folder + "annotations/en/test_main_004.md"
+        peer = path.replace("_py39", "_py310")
+        page = "docs/tutorial/insert.md"
+
+        def restore(version, name):
+            self.write(name, subprocess.check_output(["git", "-C", repo, "show", version + ":" + name]))
+
+        def hits():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [r for r in docs.get("maintenance", {}).get("items", []) if r["action"] == "review_runtime_example"]
+
+        for name in ["pyproject.toml", page, path, peer, folder + "main.py"]:
+            restore(rev + "^", name)
+        self.commit()
+        restore(rev, "pyproject.toml")
+        (self.root / folder / "main.py").unlink()
+        tab, pair = hits()
+        self.assertEqual((tab["line"], tab["related_lines"]), (42, [346]))
+        self.assertEqual((pair["file"], pair["counterpart"], pair["same_content"]), (path, peer, True))
+        restore(rev, page)
+        self.assertEqual(hits(), [pair])
+        (self.root / path).unlink()
+        self.assertFalse(hits())
+
+    def test_sqlmodel_runtime_examples_survive_partial_update(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "sqlmodel"
+        if not repo.is_dir():
+            self.skipTest("requires sqlmodel under ARCH4DOCS_HISTORY")
+        rev = "92af0749e4a83e1efe47bbb30d4c0b815db501fb"
+        pages = ["docs/advanced/datetime.md", "docs/tutorial/fastapi/tests.md",
+                 "docs_src/tutorial/create_db_and_table/annotations/en/tutorial003.md"]
+
+        def restore(version, path):
+            self.write(path, subprocess.check_output(["git", "-C", repo, "show", version + ":" + path]))
+
+        def hits():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [(r["file"], r["line"], r.get("related_lines")) for r in docs.get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_runtime_example"]
+
+        for path in [*pages, "pyproject.toml"]:
+            restore(rev + "^", path)
+        self.commit()
+        restore(rev, "pyproject.toml")
+        self.assertEqual(hits(), [(pages[0], 30, None), (pages[1], 359, None), (pages[2], 9, [27])])
+        for path in pages[::2]:
+            restore(rev, path)
+        self.assertEqual(hits(), [(pages[1], 359, None)])
+        restore(rev, pages[1])
+        self.assertFalse(hits())
+
     def test_sqlmodel_include_distinguishes_overlaps_from_shifted_examples(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "sqlmodel"
         if not repo.is_dir():

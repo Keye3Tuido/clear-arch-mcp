@@ -4309,6 +4309,75 @@ class OrdinaryMaintenance(Knowledge):
         self.write("docs/index.md", index.replace("3.9, ", ""))
         self.assertFalse(any(r.get("match") == "runtime" for r in self.view().get("maintenance", {}).get("items", [])))
 
+    def test_runtime_examples_keep_evidence_separate_from_support_claims(self):
+        project = '[project]\nname = "river"\nrequires-python = ">=3.9"\n'
+        self.write("pyproject.toml", project)
+        tab = "//// tab | Python 3.9+\n"
+        output = "platform linux -- Python 3.9.4, pytest-7.0.0, local_note"
+        self.write("docs/tests.md", tab + "\n```console\n" + output + "\n```\n\n## History\n\n" + tab)
+        self.write("docs/notes.md", "For Python 3.9, use this example instead.\n")
+        self.write("docs/changes.md", tab)
+        self.write("docs/secrets.md", tab)
+        self.write("docs/other.md", "```md\n" + tab + "```\n\nPython 3.9.4 was released.\n\n"
+                   "<!-- For Python 3.9, use this example instead. -->\n\n//// tab | Python 3.90+\n")
+        self.write("tools/readme.md", tab)
+        self.commit()
+
+        def rows():
+            return [r for r in self.view().get("maintenance", {}).get("items", ())
+                    if r["action"] == "review_runtime_example"]
+
+        for version in ("3.8", "3.9", "3.10,<4"):
+            self.write("pyproject.toml", project.replace("3.9", version))
+            self.assertFalse(rows())
+        self.write("pyproject.toml", project.replace("3.9", "3.10"))
+        self.assertEqual([(r["file"], r["line"], r["example_kind"], r.get("related_lines")) for r in rows()],
+                         [("docs/notes.md", 1, "variant", None), ("docs/tests.md", 1, "tab", [4])])
+        _, text = reports.context(self.root, ())
+        self.assertIn("Python floor 3.9 to 3.10", text)
+        self.assertNotIn("local_note", text)
+        self.assertFalse(self.graph()[0].deps)
+
+    def test_runtime_examples_expose_truncation_without_changing_originals(self):
+        project = '[project]\nname = "stream"\nrequires-python = ">=3.9"\n'
+        self.write("pyproject.toml", project)
+        log = "```console\n" + "platform linux -- Python 3.9.1, pytest-8.1.0\n" * 20 + "```\n"
+        page = self.write("docs/test-output.md", log)
+        self.commit()
+        self.write("pyproject.toml", project.replace("3.9", "3.10"))
+        docs = self.view()
+        self.assertIn("runtime_example_budget", docs["discovery_limits"])
+        row, = [r for r in docs["maintenance"]["items"] if r.get("example_kind") == "test_output"]
+        self.assertEqual((row["line"], row["related_lines"]), (2, [3, 4, 5, 6]))
+        self.assertEqual(page.read_bytes(), log.encode())
+
+    def test_runtime_examples_require_retired_directory_and_public_peer(self):
+        project = '[project]\nname = "stream"\nrequires-python = ">=3.9"\n'
+        self.write("pyproject.toml", project)
+        folder = "docs_src/demo_py39/"
+        path = folder + "notes/part.md"
+        peer = path.replace("py39", "py310")
+        self.write(path, "Local explanation\n")
+        self.write(peer, "Different explanation\n")
+        self.write(folder + "notes/unique.md", "Keep this page.\n")
+        first = self.write(folder + "main.py", "pass\n")
+        last = self.write(folder + "setup.py", "pass\n")
+        self.commit()
+        self.write("pyproject.toml", project.replace("3.9", "3.10"))
+        first.unlink()
+        self.assertNotIn("paired_example", str(self.view()))
+        last.unlink()
+        row, = [r for r in self.view()["maintenance"]["items"] if r.get("example_kind") == "paired_example"]
+        self.assertEqual((row["file"], row["counterpart"]), (path, peer))
+        self.assertFalse(row["same_content"])
+        self.assertEqual((self.root / path).read_text(), "Local explanation\n")
+        self.write(peer, "Local explanation\n")
+        row, = [r for r in self.view()["maintenance"]["items"] if r.get("example_kind") == "paired_example"]
+        self.assertTrue(row["same_content"])
+        self.assertIn("verify links", reports.context(self.root, ())[1])
+        (self.root / peer).unlink()
+        self.assertNotIn("paired_example", str(self.view()))
+
     def test_runtime_change_only_reviews_current_project_requirements(self):
         manifest = '[project]\nname = "demo"\nrequires-python = ">=3.9"\n'
         self.write("pyproject.toml", manifest)

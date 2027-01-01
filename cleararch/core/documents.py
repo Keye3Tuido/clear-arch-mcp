@@ -550,8 +550,13 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
                         limits.add("fragment_budget")
                 result["release_fragments"] = fragments
         extras, bounds = {}, {}
-        metadata = (project_metadata.changes(root, doc_base, limits, extras, dirty, bounds)
-                    if ordinary and dirty.intersection({"pyproject.toml", "setup.py"}) else ({}, set()))
+        floors, removed, raised = {}, set(), None
+        if ordinary and dirty.intersection({"pyproject.toml", "setup.py"}):
+            floors, removed, raised = project_metadata.changes(root, doc_base, limits, extras, dirty, bounds)
+        metadata = floors, removed
+        if raised:
+            reviews.extend(project_metadata.runtime_examples(facts, raised, dirty, graph.files,
+                                                             navigation.current_manual, limits))
         module = (project_metadata.package_changes(root, doc_base, limits, metadata[0])
                   if ordinary and "package.json" in dirty else None)
         recipes = project_metadata.recipe_changes(root, doc_base, dirty, limits) if ordinary else {}

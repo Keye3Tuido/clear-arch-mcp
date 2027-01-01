@@ -466,7 +466,7 @@ def package_changes(root, base, limits, floors):
 
 def changes(root, base, limits, extras, dirty, bounds):
     """Compare public requirements and collect optional group names without storing their values."""
-    empty = {}, set()
+    empty = {}, set(), None
     pair = manifest_pair(root, base, _FILE, _project, limits) if _FILE in dirty else None
     if "setup.py" in dirty:
         # Tool-only TOML edits can accompany a change to setuptools metadata.
@@ -481,15 +481,74 @@ def changes(root, base, limits, extras, dirty, bounds):
     if not isinstance(name, str) or not _NAME.fullmatch(name) or name != old.get("name"):
         return empty
     floors = {}
+    raised = None
     before, after = (_FLOOR.fullmatch(str(p.get("requires-python", ""))) for p in (old, new))
     if before and after and before[1] != after[1]:
         floors["Python", before[1]] = name.casefold()
+        if tuple(map(int, before[1].split("."))) < tuple(map(int, after[1].split("."))):
+            raised = before[1], after[1]
     if not tomllib:
         limits.add("manifest_dependencies_unavailable")
-        return floors, set()
+        return floors, set(), raised
     extras.update(_extras(old, new, name))
     prior, current = _dependencies(old), _dependencies(new)
     if prior is None or current is None:
         limits.add("manifest_dependencies_unavailable")
-        return floors, set()
-    return floors, prior - current
+        return floors, set(), raised
+    return floors, prior - current, raised
+
+
+def runtime_examples(facts, raised, dirty, files, public, limits):
+    """Identify material worth comparing, never authorize removal of an older variant."""
+    old, new = raised
+    suffix = old.replace(".", "")
+    version = re.compile(r"(?i)(?:^|[-_])py" + suffix + "$")
+    roots = set()
+    for path in dirty:
+        if path.endswith(".py") and path not in files and public(path):
+            folder = path.rpartition("/")[0]
+            if version.search(folder.split("/")[-1]):
+                roots.add(folder)
+    if roots:
+        roots.difference_update(path.rpartition("/")[0] for path in files if path.endswith(".py"))
+    hits = {}
+
+    def record(page, line, role, peer=None):
+        if (page not in hits and len(hits) >= 32) or len(hits.get(page, ())) >= 5:
+            limits.add("runtime_example_budget")
+        else:
+            hits.setdefault(page, []).append((line, role, peer))
+
+    for f in facts:
+        page, d = f["file"], f["detail"]
+        if not page.startswith(("docs/", "doc/", "docs_src/", "examples/")) and page.lower() != "readme.md":
+            continue
+        if roots and f["kind"] == "doc.file" and suffix in page and public(page):
+            parts = page.split("/")
+            for i, part in enumerate(parts[:-1]):
+                if version.search(part) and "/".join(parts[:i + 1]) in roots:
+                    parts[i] = part[:-len(suffix)] + new.replace(".", "")
+                    peer = "/".join(parts)
+                    if peer in files and public(peer):
+                        record(page, 1, "paired_example", peer)
+                    break
+        if f["kind"] != "doc.unit" or not (entries := d.get("python_examples")):
+            continue
+        if len(entries) > 16:
+            limits.add("runtime_example_budget")
+        for line, floor, role in entries[:16]:
+            if floor == old and public(page):
+                record(page, line, role)
+    pairs = {p for page, rows in hits.items() for _, _, peer in rows if peer for p in (page, peer)}
+    hashes = {f["file"]: f["detail"]["hash"] for f in facts
+              if f["kind"] == "doc.file" and f["file"] in pairs} if pairs else {}
+    for page in sorted(hits):
+        line, role, peer = hits[page][0]
+        row = dict(action="review_runtime_example", file=page, line=line, target=_FILE,
+                   previous_floor=old, current_floor=new, example_kind=role)
+        if peer and peer in hashes:
+            row["counterpart"] = peer
+            row["same_content"] = hashes[page] == hashes[peer]
+        if len(hits[page]) > 1:
+            row["related_lines"] = [n for n, _, _ in hits[page][1:5]]
+        yield row

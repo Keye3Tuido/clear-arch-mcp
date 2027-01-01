@@ -416,6 +416,19 @@ class Quantities(Knowledge):
         self.write("api.md", "# Examples\n\n## first\n\nType: `number`\n\n## second\n\nType: `number`\n")
         self.assertEqual(self.view()["candidates"][0]["role"], "duplicate")
 
+    def test_default_fields_require_siblings_and_keep_same_option_contrasts(self):
+        guide = "# Client\n\n## Cache\n\n### limit\n\n- Default: `4`\n\n### ready\n\n- Default: `true`\n"
+        self.write("first.md", guide)
+        self.write("second.md", guide.replace("`4`", "`5`"))
+        row, = self.comparisons()
+        self.assertEqual((row["value_line"], row["target_value_line"]), (7, 7))
+        self.write("second.md", guide.replace("Cache", "Queue").replace("`4`", "`5`"))
+        self.assertFalse(self.comparisons())
+        self.write("second.md", "## `cache.<key>`\n\nDefault: `None`\n\n## `cache.size`\n\nDefault: `8`\n")
+        self.assertFalse(self.comparisons())
+        self.write("other.md", "Default: `0`\n")
+        self.assertTrue(self.comparisons())
+
     def test_repeated_field_labels_compare_the_same_option_across_manuals(self):
         guide = "# API\n\n## size\n\nType: `number`\n\n## `shade`\n\nType: `string`\n"
         self.write("a.md", guide)
@@ -1561,6 +1574,66 @@ class OrdinaryMaintenance(Knowledge):
             self.assertNotIn("review_option_range", str(self.view()), fragment)
         self.write("guide.md", "# Option\n\n" + bad)
         self.assertIn("review_option_range", str(self.view()))
+
+    def test_default_change_checks_signature_owner_and_keyword_only_parameter(self):
+        src = "def fetch(url, *, retries: int = 3, active=False):\n    pass\n"
+        guide = "# fetch\n\n## retries\n\n默认值：`3`\n\n## active\n\nDefault: `False`\n"
+        self.write("client.py", src)
+        self.write("guide.md", guide)
+        self.commit()
+        self.write("client.py", src.replace("3", "5").replace("False", "True"))
+
+        def hints():
+            return [(r["edited_name"], r["previous_default"], r["new_default"], r["default_source"])
+                    for r in self.view().get("maintenance", {}).get("items", []) if r["action"] == "review_default"]
+
+        self.assertCountEqual(hints(), [("fetch.retries", "3", "5", "signature"),
+                                       ("fetch.active", "False", "True", "signature")])
+        for content in (guide.replace("fetch", "save"), guide.replace("3", "5").replace("False", "True"),
+                        guide.replace("`3`", "`3` for guests").replace("`False`", "`False` for guests")):
+            self.write("guide.md", content)
+            self.assertFalse(hints())
+        self.write("guide.md", guide)
+        self.write("client.py", src.replace("3", "fallback()").replace("False", "None"))
+        self.assertFalse(hints())
+
+    def test_default_fallback_requires_same_lookup_and_dotted_key(self):
+        source = 'def read():\n    return options.get("cache.max-age", 30)\n'
+        self.write("client.py", source)
+        self.write("guide.md", "## `cache.max-age`\n\nDefault: `30`\n")
+        self.commit()
+        updated = source.replace("30", "60")
+        for text in (updated.replace("cache.", ""), updated.replace("options", "headers"),
+                     updated.replace("60", "int(limit)"), updated):
+            self.write("client.py", text)
+            rows = [r for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_default"]
+            self.assertEqual(len(rows), int(text == updated))
+
+    def test_default_title_needs_changed_value_and_unique_current_manual(self):
+        path = "tests/cache.test.ts"
+        title = "it('cache.enabled defaults to false', () => {})\n"
+        guide = "# Cache\n\n## enabled\n\n- Default: `false`\n"
+        self.write(path, title)
+        self.write("guide.md", guide)
+        self.commit()
+
+        def hints():
+            return [r for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_default"]
+
+        changed = title.replace("false", "true")
+        for text in (title + changed, changed.replace("cache.", "queue."), changed.replace("true", "auto")):
+            self.write(path, text)
+            self.assertFalse(hints())
+        self.write(path, changed)
+        self.write("secret.md", guide)
+        self.write("example.md", "# Examples\n\n" + guide.replace("# Cache", "## Cache").replace("## enabled", "### enabled"))
+        row, = hints()
+        self.assertEqual((row["file"], row["line"], row["target"], row["default_source"]),
+                         ("guide.md", 5, path, "test_title"))
+        self.write("second.md", guide)
+        self.assertFalse(hints())
 
     def test_grouped_condition_needs_explicit_scope_and_one_complete_object(self):
         src = "export interface CacheOptions {\n  valid: boolean;\n  hot: boolean;\n  pinned: boolean;\n}\n"

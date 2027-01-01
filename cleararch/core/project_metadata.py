@@ -131,8 +131,8 @@ def fragment_tests(root, base, paths, facts, limits):
     return [{"file": p, "line": n} for _, p, n in rows[:4]]
 
 
-def test_additions(root, base, names, limits, kind):
-    """Read a small test diff only when there is a production change to compare."""
+def test_additions(root, base, names, limits, kind, *, replacements=None):
+    """Share a bounded test diff between added cases and single-line replacements."""
     if not names or not base or base.startswith("-"):
         return
     if len(names) > 4 or sum(map(len, names)) > 1024:
@@ -148,7 +148,7 @@ def test_additions(root, base, names, limits, kind):
     if len(diff) > 131072:
         limits.add(kind + "_budget")
         return
-    page = at = None
+    page = at = previous = None
     for row in diff.split("\n"):
         if row.startswith("diff --git "):
             page = at = None
@@ -156,7 +156,13 @@ def test_additions(root, base, names, limits, kind):
             page = row[6:].rstrip("\t")
         elif page in names and row.startswith("@@ -"):
             at = int(row.split(" ", 3)[2][1:].partition(",")[0])
+            previous = "" if re.match(r"@@ -\d+(?:,1)? \+\d+(?:,1)? @@", row) else None
+        elif at and row.startswith("-") and previous is not None:
+            previous = row[1:]
         elif at and row.startswith("+"):
+            if previous and replacements:
+                replacements(page, at, previous, row[1:])
+            previous = None
             yield page, at, row[1:]
             at += 1
 

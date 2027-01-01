@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from cleararch.domain import doc_plan, documents, knowledge
+from cleararch.domain import doc_comparison, doc_plan, documents, knowledge
 from cleararch.domain.model import Violation
 
 from . import (additions, behavior, call_examples, deprecations, doc_relations, document_edits, navigation,
@@ -139,6 +139,24 @@ def link(root: Path, graph: Graph, inventory: list[str] | None = None, *, is_doc
     return issues
 
 
+def _test_reviews(root, base, tests, uses, facts, defaults, fields, reviews, limits):
+    if uses or fields:
+        def changed(path, at, old, new):
+            behavior.test_default(defaults, path, at, old, new, limits)
+
+        additions = project_metadata.test_additions(root, base, tests, limits, "condition",
+                                                   replacements=changed if fields else None)
+        if uses:
+            reviews.extend(behavior.condition_reviews(uses, facts, additions, navigation.current_manual, limits))
+        if fields:
+            # Contrast checks can stop before reaching a later default change.
+            for _ in additions:
+                pass
+    if defaults:
+        reviews.extend(behavior.default_reviews(defaults, doc_comparison.default_fields(facts),
+                                                navigation.current_manual))
+
+
 def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, changes, reviews, limits, replacements):
     """Rank only. Keep file-level evidence on missing history, deletion or large changes."""
     pages = {f["file"] for f in facts if f["kind"] == "doc.file" and f["file"] in scope}
@@ -168,11 +186,19 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
             signatures_only = extra
             pages.update(extra)
             limits.add("embedded_diff_budget")
-    tests = navigation.script_tests(scope) if code else ()
+    tests = navigation.script_tests(scope)
+    defaults = []
+    test_fields = bool(tests) and any(
+        path[0] and value and (value.lower() in ("false", "true") or value.isdecimal())
+        and navigation.current_manual(page)
+        for (page, _), _, path, value in doc_comparison.default_fields(facts))
     uses = {}
     # Optional discovery must not displace existing document endpoints in large edits.
     if len(pages | code) <= 32 and sum(map(len, pages | code)) <= 4096:
         pages.update(code)
+    if not pages and test_fields:
+        _test_reviews(root, base, tests, {}, facts, defaults, test_fields, reviews, limits)
+        return set()
     if not pages or len(pages) > 32 or sum(map(len, pages)) > 4096 or base.startswith("-"):
         return incomplete()
     try:
@@ -261,6 +287,9 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
                                                      row[1:], limits, first + size - number)
                     inserted = False
                 if single and previous.startswith("-"):
+                    if page.endswith(".py") and (".get(" in row or
+                                                  row[1:].startswith(("def ", "async def ")) and "=" in row):
+                        call_examples.default_change(defaults, page, number, previous[1:], row[1:], limits)
                     if page.endswith(".py") and row.startswith("+__version__"):
                         if pair := project_metadata.version_edit(previous[1:], row[1:]):
                             changes.version_edits.append((page, *pair))
@@ -299,10 +328,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
                 navigation.return_change(previous[1:], row[1:], returns)
         previous = row
     changes.flush()
-    if uses:
-        additions_in_tests = project_metadata.test_additions(root, base, tests, limits, "condition")
-        reviews.extend(behavior.condition_reviews(uses, facts, additions_in_tests,
-                                                  navigation.current_manual, limits))
+    _test_reviews(root, base, tests, uses, facts, defaults, test_fields, reviews, limits)
     reviews.extend(behavior.revision_reviews(changes.revision_guards, facts, navigation.current_manual, limits))
     if changes.boundaries and any(f["kind"] == "doc.file" and navigation.current_manual(f["file"]) for f in facts):
         reviews.extend(changes.boundaries)

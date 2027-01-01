@@ -1054,6 +1054,60 @@ class HistoricalChanges(Documents):
             restore(rev, name)
         self.assertFalse(hits())
 
+    def test_poetry_default_change_marks_fallback_evidence_only(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "poetry"
+        if not repo.is_dir():
+            self.skipTest("requires poetry under ARCH4DOCS_HISTORY")
+        rev = "45a58f0f01d697f271d2271a37783e5862ca6460"
+        src, page = "src/poetry/installation/installer.py", "docs/configuration.md"
+
+        def restore(version, path):
+            self.write(path, subprocess.check_output(["git", "-C", repo, "show", version + ":" + path]))
+
+        def hits():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [r for r in docs.get("maintenance", {}).get("items", [])[:10]
+                    if r["action"] == "review_default"]
+
+        for path in (src, page):
+            restore(rev + "^", path)
+        self.commit()
+        restore(rev, src)
+        row, = hits()
+        self.assertEqual((row["file"], row["line"], row["target"], row["target_line"]), (page, 356, src, 219))
+        self.assertFalse(any(f["kind"] == "doc.candidate" and f["detail"]["subject"] == "Default (definition)"
+                             for f in self.graph()[0].facts))
+        self.assertEqual((row["default_source"], row["edited_name"]), ("fallback", "installer.re-resolve"))
+        restore(rev, page)
+        self.assertFalse(hits())
+
+    def test_fastify_default_change_uses_test_title_without_reading_private_sources(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "fastify"
+        if not repo.is_dir():
+            self.skipTest("requires fastify under ARCH4DOCS_HISTORY")
+        rev = "b7b06cf4ff8d1c0d150078640053c7329edfb521"
+        suite, page = "test/router-compile.test.js", "docs/Reference/Server.md"
+
+        def restore(version, path):
+            self.write(path, subprocess.check_output(["git", "-C", repo, "show", version + ":" + path]))
+
+        def hits():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [r for r in docs.get("maintenance", {}).get("items", [])[:10]
+                    if r["action"] == "review_default"]
+
+        for path in (suite, page, "docs/Reference/TypeScript.md"):
+            restore(rev + "^", path)
+        self.commit()
+        restore(rev, suite)
+        self.assertFalse(any(f["kind"] == "doc.candidate" and f["detail"]["subject"] == "Default (definition)"
+                             for f in self.graph()[0].facts))
+        row, = hits()
+        self.assertEqual((row["file"], row["line"], row["target"], row["target_line"]), (page, 927, suite, 57))
+        self.assertEqual((row["previous_default"], row["new_default"]), ("false", "true"))
+        restore(rev, page)
+        self.assertFalse(hits())
+
     def test_got_grouped_condition_reaches_retry_default(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "got"
         if not repo.is_dir():

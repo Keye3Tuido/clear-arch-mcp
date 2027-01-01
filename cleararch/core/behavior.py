@@ -342,6 +342,50 @@ _SUCCESS = re.compile(r"\b(?:allows?|accepts?|validates?|resolves?|works?|succee
 _FAILURE = re.compile(r"\b(?:rejects?|throws?|fails?|denies|cannot|forbids?)\b|拒绝|失败|抛出", re.I)
 
 
+_DEFAULT_TEST = re.compile(r"([A-Za-z]\w{1,63})\.([A-Za-z]\w{1,63})"
+                           r"(?: defaults to | 默认值为 ?)(true|false|\d{1,12})")
+
+
+def test_default(rows, path, line, before, after, limits):
+    if max(len(before), len(after)) > 512:
+        return
+    old, new = _SCRIPT_TEST.match(before), _SCRIPT_TEST.match(after)
+    if not old or not new:
+        return
+    a, b = _DEFAULT_TEST.fullmatch(old[2]), _DEFAULT_TEST.fullmatch(new[2])
+    if a and b and a.groups()[:2] == b.groups()[:2] and a[3] != b[3]:
+        if len(rows) >= 16:
+            limits.add("default_budget")
+            return
+        rows.append(((a[1], a[2]), a[3], b[3], path, line, "test_title"))
+
+
+def default_reviews(rows, fields, public):
+    """A test title describes intent. Only surface a unique old value under the same owner."""
+    if not rows:
+        return
+    changes = {}
+    for (owner, name), old, new, path, line, source in rows:
+        identity = owner.casefold(), name
+        changes[identity] = (old, new, path, line, source) if identity not in changes else None
+    matches = {}
+    for (page, at), _, (owner, name), value in fields:
+        identity = owner.casefold(), name
+        if not (change := changes.get(identity)) or not public(page):
+            continue
+        old, new, path, line, source = change
+        roots = {"/".join(p.split("/")[:2]) for p in (path, page) if p.startswith(("packages/", "apps/", "libs/"))}
+        if len(roots) > 1:
+            continue
+        if not value or value.lower() != old.lower() or identity in matches:
+            matches[identity] = None
+            continue
+        matches[identity] = dict(action="review_default", file=page, line=at, target=path, target_line=line,
+                                 edited_name=owner + "." + name, previous_default=old, new_default=new,
+                                 default_source=source)
+    yield from filter(None, matches.values())
+
+
 def option_uses(sources, path, number, line, limits):
     if len(line) > 512 or not path.endswith((".ts", ".js", ".tsx", ".jsx", ".mjs", ".cjs")):
         return

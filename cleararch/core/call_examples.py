@@ -28,6 +28,45 @@ _OWNER = re.compile(r"([a-zA-Z_]\w{0,63})\.([a-zA-Z_]\w{1,63})\(\)")
 _KEYWORD = re.compile(r"([a-zA-Z_]\w{0,63})\s*=(?!=)")
 
 
+def _python_defaults(text):
+    if not re.match(r"(?:async +)?def [a-zA-Z]\w*\(", text) or not text.rstrip().endswith(":"):
+        return {}
+    tree = _parse(text.rstrip() + " pass")
+    if not tree or len(tree.body) != 1 or not isinstance(tree.body[0], (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return {}
+    fn = tree.body[0]
+    args = fn.args
+    params = [*args.posonlyargs, *args.args]
+    pairs = list(zip(reversed(params), reversed(args.defaults))) + list(zip(args.kwonlyargs, args.kw_defaults))
+    return {(fn.name, p.arg): str(v.value) for p, v in pairs if isinstance(v, ast.Constant)
+            and type(v.value) in (int, bool) and len(str(v.value)) <= 12}
+
+
+_GET_DEFAULT = re.compile(
+    r"""(\s*(?:return\s+|[a-zA-Z_]\w*\s*=\s*)[a-zA-Z_][\w.]*\.get\(\s*(['"])"""
+    r"""([a-zA-Z][\w-]{0,62}(?:\.[a-zA-Z][\w-]{0,62}){1,3})\2\s*,\s*)(True|False|\d{1,12})\s*\)\s*""")
+
+
+def default_change(rows, path, line, before, after, limits):
+    if max(len(before), len(after)) > 512:
+        return
+    if ".get(" in after:
+        a, b = _GET_DEFAULT.fullmatch(before), _GET_DEFAULT.fullmatch(after)
+        if a and b and a[1] == b[1] and a[4] != b[4]:
+            if len(rows) >= 16:
+                limits.add("default_budget")
+                return
+            rows.append((tuple(a[3].rsplit(".", 1)), a[4], b[4], path, line, "fallback"))
+        return
+    old, new = _python_defaults(before), _python_defaults(after)
+    for key in sorted(old.keys() & new.keys()):
+        if old[key] != new[key]:
+            if len(rows) >= 16:
+                limits.add("default_budget")
+                return
+            rows.append((key, old[key], new[key], path, line, "signature"))
+
+
 def signature_change(rows, path, line, before, after, limits):
     """Keep a paired source change or an explicit migration statement for later binding."""
     if len(after) > 512:

@@ -167,6 +167,8 @@ python -m unittest discover -s tests -t .
 
 ### Arch4Docs 的测试语料
 
+[默认值复核](docs/arch4docs.md#默认值复核) 使用 Fastify [b7b06cf4](https://github.com/fastify/fastify/commit/b7b06cf4ff8d1c0d150078640053c7329edfb521)（[MIT](https://github.com/fastify/fastify/blob/b7b06cf4ff8d1c0d150078640053c7329edfb521/LICENSE)）和 Poetry [45a58f0](https://github.com/python-poetry/poetry/commit/45a58f0f01d697f271d2271a37783e5862ca6460)（[MIT](https://github.com/python-poetry/poetry/blob/45a58f0f01d697f271d2271a37783e5862ca6460/LICENSE)）及其父版本。将 `ARCH4DOCS_HISTORY` 指向包含 `fastify` 和 `poetry` 克隆的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges -k default_change`。测试仅从本地 Git 读取测试标题、配置读取逻辑和手册，不执行或分发上游内容。
+
 [第十批首次修订评测](docs/arch4docs.md#第十批首次修订评测) 使用 [Fastify cacaf30e](https://github.com/fastify/fastify/tree/cacaf30e2d2b7e476baa06760ccf9aea4cd1d49a)（[MIT](https://github.com/fastify/fastify/blob/cacaf30e2d2b7e476baa06760ccf9aea4cd1d49a/LICENSE)）和 [PDM 93840c9](https://github.com/pdm-project/pdm/tree/93840c9092ea33e161da9632577ede14e486da0c)（[MIT](https://github.com/pdm-project/pdm/blob/93840c9092ea33e161da9632577ede14e486da0c/LICENSE)）各自的 Git 历史。每仓取五次生产代码与手册同改和一次无 Markdown 改动的对照。仅在本地临时副本中读取、试改和比较，不执行上游程序，不分发源码、手册或补丁。
 
 [组合条件复核](docs/arch4docs.md#组合条件复核) 使用 Got [416781963](https://github.com/sindresorhus/got/commit/4167819633e1f340d1279e35a9996676dcbbc35f) 及其父版本（[MIT](https://github.com/sindresorhus/got/blob/4167819633e1f340d1279e35a9996676dcbbc35f/license)）。将 `ARCH4DOCS_HISTORY` 指向含 `got` 克隆的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges -k grouped_condition`。测试从本地 Git 读取选项声明和重试手册，不执行或分发上游文件。句式筛查还复用下列 MIT 语料的历史，包括 Ky `1feef4d`、Execa `6f856d5`、p-queue `7f272ab` 和 p-retry `ac3c4cd`。

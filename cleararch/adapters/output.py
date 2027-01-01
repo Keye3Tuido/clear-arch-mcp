@@ -262,6 +262,11 @@ def _architecture(data: dict) -> list[str]:
                         else:
                             marker += (f" [check {row['edited_name']} type argument vs optional runtime parameter "
                                        f"{row['parameter']}. Keep both forms if supported]")
+                    elif row["action"] == "review_default":
+                        evidence = {"test_title": "test title only", "signature": "signature",
+                                    "fallback": "lookup fallback only"}[row["default_source"]]
+                        marker += (f" [check {row['edited_name']} default {row['previous_default']} to "
+                                   f"{row['new_default']} against {evidence}]")
                     elif row["action"] == "review_grouped_condition":
                         left, right = row["alternative_keys"]
                         marker += (f" [verify {row['required_key']} AND ({left} OR {right})"

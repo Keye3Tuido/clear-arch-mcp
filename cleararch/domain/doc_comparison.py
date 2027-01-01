@@ -192,7 +192,50 @@ def _differences(groups, subject, reviewed, scopes):
                 "target_value": old, "target_value_line": at}}
 
 
-_FIELD_LABELS = {"type", "default", "values", "类型", "默认值", "取值", "可选值"}
+_DEFAULT_LABELS = {"default", "默认", "默认值"}
+_FIELD_LABELS = {"type", "values", "类型", "取值", "可选值"} | _DEFAULT_LABELS
+
+
+def default_fields(facts):
+    """Bind a standalone default label to its option heading and enclosing group."""
+    stack = []
+    page = block = None
+    for f in facts:
+        d, at = f["detail"], f["line"]
+        if page != f["file"]:
+            page, block = f["file"], None
+            stack.clear()
+        if f["kind"] == "doc.unit":
+            block = None
+            if d["type"] == "heading":
+                depth = d.get("level", 1)
+                while stack and stack[-1][0] >= depth:
+                    stack.pop()
+                label = d.get("title", "").strip("`")
+                # A template still owns its default, but cannot match a concrete option key.
+                if (d.get("section_role") or len(label) > 160 or not all(
+                        part.replace("-", "_").isidentifier() or re.fullmatch(r"<[\w-]+>", part)
+                        for part in label.split("."))):
+                    label = ""
+                stack.append((depth, at, label))
+            elif (stack and stack[-1][2] and at - stack[-1][1] <= 6
+                  and d["type"] in ("item", "paragraph") and d.get("end") == at):
+                block = at
+        elif (f["kind"] == "doc.definition" and block == at and not d.get("qualified")
+              and d["aspect"] == "definition" and d["name"].casefold() in _DEFAULT_LABELS):
+            depth, _, label = stack[-1]
+            parent, group = stack[-2][1:] if len(stack) > 1 else (0, "")
+            owner, dot, name = label.rpartition(".")
+            yield (page, at), (page, parent, depth), (owner if dot else group, name), d.get("value")
+
+
+def _default_owners(facts):
+    blocks, siblings = {}, defaultdict(set)
+    for point, group, path, _ in default_fields(facts):
+        siblings[group].add(path)
+        blocks[point] = group, path
+    return {point: ("field", key(".".join(path))) for point, (group, path) in blocks.items()
+            if len(siblings[group]) > 1}
 
 
 def _field_owners(facts):
@@ -311,6 +354,7 @@ def candidates(facts, declarations=()):
                         "value_line": f["line"], "code_value": decl["detail"]["value"]}}
     for groups in quantities.values():
         yield from _differences(groups, "quantity in matching prose", reviewed, None)
+    default_owners = None
     for subject, groups in claims.items():
         groups = _durations(groups, literals.get(subject, ()))
         partition = scopes.get(subject)
@@ -318,6 +362,10 @@ def candidates(facts, declarations=()):
             if owners is None:
                 owners = _field_owners(facts)
             partition = owners
+            if subject.partition(" ")[0].casefold() in _DEFAULT_LABELS:
+                if default_owners is None:
+                    default_owners = _default_owners(facts)
+                partition = owners | default_owners
         for candidate in _differences(groups, subject, reviewed, partition):
             if subject in qualifiers:
                 candidate["detail"]["qualifier"] = qualifiers[subject]

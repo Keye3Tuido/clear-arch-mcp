@@ -11,7 +11,7 @@ from cleararch.domain import doc_outline, doc_plan
 
 from . import additions, behavior, call_examples, config_growth, example_context, public_options, return_contracts, withdrawn
 from .ports import files, storage
-from . import guard_ranges, input_policy, table_variants
+from . import field_context, guard_ranges, input_policy, table_variants
 
 _SOURCE_SUFFIXES = frozenset("""
     .py .pyi .js .jsx .mjs .cjs .ts .tsx .c .h .cc .cpp .hpp .m .mm
@@ -462,6 +462,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
     mode_pages = {p for p, _ in mode_units}
     mode_text = {}
     properties = changes.property_locations
+    related_fields = field_context.locations(properties, facts, current_manual, limits)
     exports = changes.export_locations
     constructors = changes.constructors
     options = changes.public_options
@@ -543,7 +544,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             if (subject in hints or subject in predicates) and not _private(Path(name)):
                 yield name, line, subject if subject in hints else "is_" + subject, "option_behavior"
         if f["kind"] == "doc.file":
-            if name in tables or name in mirrors or name in published and name in inputs:
+            if name in related_fields or name in tables or name in mirrors or name in published and name in inputs:
                 files_by_name[name] = d["hash"]
             if ((search or contracts or requirements or restrictions or patterns or module or eligible or name in prose
                  or name in linked or commands or name in api_rows or recipes or constructors or options or name in ranges or name in inputs
@@ -597,7 +598,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
     budget, remaining = 1024 * 1024, 64
     # Existing example checks have first use of the shared read budget.
     def supplemental_only(path):
-        return (path in mirrors or path in tables) and not any(path in group for group in (
+        return (path in mirrors or path in tables or path in related_fields) and not any(path in group for group in (
             examples, paragraphs, units, linked, api_rows, recipe_blocks, python_blocks, heading_links,
             packages, counts, properties, exports, mode_pages, ranges, inputs))
 
@@ -611,7 +612,8 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
     copy_pages, copy_bytes = 8, 262144
     for name in sorted(files_by_name, key=priority):
         digest = files_by_name[name]
-        if not (name in tables or name in python_blocks or name in recipe_blocks or name in examples or name in paragraphs or name in units
+        if not (name in related_fields or name in tables or name in python_blocks or name in recipe_blocks
+                or name in examples or name in paragraphs or name in units
                 or name in linked or name in api_rows or name in heading_links or name in packages or name in counts
                 or name in properties or name in exports or name in mode_pages or name in ranges or name in inputs or name in mirrors):
             continue
@@ -622,7 +624,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
         skip_copy = extra and (not copy_pages or copy_bytes <= 0)
         if skip_copy:
             limits.add("source_copy_budget")
-            if name not in tables:
+            if name not in tables and name not in related_fields:
                 continue
             extra = False
         remaining -= 1
@@ -635,6 +637,8 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             limits.add("example_unverified")
             continue
         lines = raw.decode("utf-8-sig").splitlines()
+        if name in related_fields:
+            yield from field_context.evidence(name, lines, related_fields[name], _prose, limits)
         if name in tables:
             yield from table_variants.evidence(name, lines, tables[name], changes.table_variants)
         if name in mirrors and not skip_copy:

@@ -101,6 +101,8 @@ INSTRUCTIONS = (
     "Check related developer and documentation workflows separately. Do not assume the same runner for end users. "
     "For review_asset_notice compare bundled assets with the existing notice. For review_asset_origin verify "
     "new SVG sources separately, including notice_candidate if present. Never infer ownership or terms from names. "
+    "For review_field_context check whether this paragraph assumes a broader guarantee than both options provide. "
+    "Compare definition_line and both source comments before editing. "
     "For review_table_variant check the enclosing condition, header_line and reference_line. Verify differing "
     "columns (one-based) against supported options before copying or replacing cells. "
     "For review_source_copy inspect the Git base lines and current implementation. Preserve local context and links. "

@@ -336,6 +336,10 @@ def _architecture(data: dict) -> list[str]:
                                    " Shared classes do not prove ownership]")
                         if "notice_candidate" in row:
                             marker += f" [check edited notice {row['notice_candidate']}]"
+                    elif row["action"] == "review_field_context":
+                        marker += (f" [check assumptions against {row['edited_name']} and {row['related_name']}"
+                                   f" at {row['definition']}:{row['definition_line']}"
+                                   f" and source lines {row['target_line']}, {row['related_line']}]")
                     elif row["action"] == "review_table_variant":
                         marker += (f" [compare header line {row['header_line']}, key column {row['key_column']}"
                                    f" and reference row {row['reference_line']}. Verify conditional variant")

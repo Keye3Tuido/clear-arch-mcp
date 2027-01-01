@@ -1121,6 +1121,33 @@ class HistoricalChanges(Documents):
         self._field_comments("conf", "83e267178fb6d19e6447eb3ac3ed0ce5ea1258a0",
                              "source/types.ts", "readme.md", [(108, "schema", [54])])
 
+    def test_field_context_pino_assumption_survives_api_only_edit(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "pino"
+        if not repo.is_dir():
+            self.skipTest("requires pino under ARCH4DOCS_HISTORY")
+        rev = "cefb92aa955911399f95c20f6d6b6b4960141a92"
+        source, api, policy = "pino.d.ts", "docs/api.md", "SECURITY.md"
+
+        def restore(version, path):
+            self.write(path, subprocess.check_output(["git", "-C", repo, "show", version + ":" + path]))
+
+        def matches():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [r for r in docs.get("maintenance", {}).get("items", [])[:10]
+                    if r["action"] == "review_field_context"]
+
+        for path in (source, api, policy):
+            restore(rev + "^", path)
+        self.commit()
+        restore(rev, source)
+        row, = matches()
+        self.assertEqual((row["file"], row["line"], row["definition"]), (policy, 19, api))
+        self.assertEqual((row["target_line"], row["related_line"]), (690, 696))
+        restore(rev, api)
+        self.assertEqual(matches(), [row])
+        restore(rev, policy)
+        self.assertEqual(matches(), [])
+
     def test_field_comments_pino_numeric_options(self):
         self._field_comments("pino", "cefb92aa955911399f95c20f6d6b6b4960141a92",
                              "pino.d.ts", "docs/api.md", [(140, "depthLimit", [690, 691]),

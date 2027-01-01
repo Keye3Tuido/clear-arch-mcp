@@ -381,7 +381,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
             if len(buckets["direct"]) < offset + _PAGE:
                 buckets["direct"].append(option)
             continue
-        if origin in ("guard_range", "input_condition", "table_variant"):
+        if origin in ("guard_range", "input_condition", "table_variant", "field_context"):
             seen.add((name, line, origin, option["target"], option["target_line"]))
             priority += 1
             bucket = buckets["edited_risk" if origin == "table_variant" else "direct"]

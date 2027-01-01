@@ -442,7 +442,7 @@ def property_locations(rows, facts, read, files, public, limits, reviews):
         for name, item in names:
             if not name or section in ignored or not public(page):
                 continue
-            prefix = _prefix(page)
+            prefix = manual_prefix(page)
             candidates = [rows for (path, _), rows in wanted[name].items()
                           if not prefix or path.startswith(prefix + "/")]
             if len(candidates) != 1:
@@ -521,7 +521,7 @@ def property_evidence(page, lines, locations, edits, limits):
             yield at, info
 
 
-def _prefix(page):
+def manual_prefix(page):
     prefix = "" if page.startswith(("docs/", "doc/", "documentation/")) else page.rpartition("/")[0]
     return prefix.split("/docs/")[0].removesuffix("/docs")
 
@@ -689,7 +689,7 @@ def bind(rows, facts, read, public, limits, requirements, reviews, files):
         title = _TITLE.fullmatch(d["title"].strip("`"))
         if not title or title[1] not in declarations or not public(page):
             continue
-        prefix = _prefix(page)
+        prefix = manual_prefix(page)
         candidates = [row for row in declarations[title[1]] if not prefix or row[0].startswith(prefix + "/")]
         if len(candidates) == 1:
             sections[page, d["section"]] = candidates[0]
@@ -766,7 +766,7 @@ def callback_types(graph, facts, paths, edited, public, read, files, limits):
             limits.add("callback_type_budget")
             return
         arg, namespace, name = binding
-        prefix = _prefix(page)
+        prefix = manual_prefix(page)
         candidates = [f for f in signatures[function] if f["file"].rpartition("/")[0] in
                       (prefix, (prefix + "/src").lstrip("/"))]
         if len(candidates) != 1 or name not in candidates[0]["detail"]["types"]:
@@ -828,7 +828,7 @@ def _missing_options(functions, facts, public, limits):
                 calls.setdefault(call[1], []).append((line, d["section"]))
         if not calls or not keys:
             continue
-        prefix = _prefix(page)
+        prefix = manual_prefix(page)
         for member, places in calls.items():
             sources = [(path, at, options & keys) for path, at, options in functions[member]
                        if (not prefix or path.startswith(prefix + "/")) and options & keys]
@@ -904,7 +904,7 @@ def _headings(facts, wanted, public, *, calls=False):
 def _bind_requirements(related, facts, public, requirements, limits):
     headings = _headings(facts, related, public)
     for page, entries in headings.items():
-        prefix = _prefix(page)
+        prefix = manual_prefix(page)
         stack, groups = [], {}
         for at, d in sorted(entries, key=lambda item: item[0]):
             while stack and stack[-1][0] >= d["level"]:

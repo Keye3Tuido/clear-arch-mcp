@@ -1472,6 +1472,56 @@ class OrdinaryMaintenance(Knowledge):
         self.write("errors.md", first + second.replace("excludes", "depends on `pauseMode` and"))
         self.assertNotIn("review_property_state", str(self.view()))
 
+    def test_field_context_rechecks_assumptions_after_partial_repairs(self):
+        old = "The reader accepts every record in the selected input stream."
+        new = "The decoder applies this setting only when `Codec.decode` fails."
+        source = "export interface Reader {\n" + "".join(
+            f"/**\n * {old}\n */\n{key}?: number;\n" for key in ("width", "height")) + "}\n"
+        manual = "".join(f"## `{key}` (Number)\n\n{old}\n\n" for key in ("width", "height"))
+        manual += "## `decoders` (Object)\n\nReader extensions.\n\n## `format` (String)\n\nInput format.\n"
+        assumption = "All Codec records must use the `decoders` and `format` settings."
+        self.write("reader.d.ts", source)
+        self.write("docs/api.md", manual)
+        self.write("guide.md", assumption)
+        self.write("packages/other/docs/api.md", assumption)
+        self.write("docs/sample.md", "```md\n" + assumption + "\n```\n")
+        self.write("docs/other.md", assumption.replace("Codec", "[input](https://Codec.example)"))
+        self.write("docs/settings.md", assumption)
+        self.write("docs/plain.md", "See Codec with `decoders` and `format`.")
+        self.commit()
+
+        def rows():
+            return [r for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_field_context"]
+
+        self.write("reader.d.ts", source.replace(old, new, 1))
+        self.assertEqual(rows(), [])
+        self.write("reader.d.ts", source.replace(old, new).replace("Codec.decode", "Codec.parse", 1))
+        self.assertEqual(rows(), [])
+        self.write("reader.d.ts", source.replace(old, new))
+        row, = rows()
+        self.assertEqual((row["file"], row["target_line"], row["related_line"]), ("guide.md", 3, 7))
+        self.assertEqual((row["definition"], row["definition_line"], row["status"]), ("docs/api.md", 1, "candidate"))
+        self.assertNotIn("Codec", str(row))
+        self.write("docs/api.md", manual.replace(old, new))
+        self.write("guide.md", assumption + " See `width` and `height`.")
+        self.assertEqual(len(rows()), 1)
+        self.write("guide.md", assumption + " See `width` and `height` when `Codec.decode` fails.")
+        self.assertEqual(rows(), [])
+        self.write("guide.md", assumption.replace("`format`", "format"))
+        self.assertEqual(rows(), [])
+        self.write("guide.md", assumption)
+        self.write("docs/api.md", manual + "\n## `width` (Number)\n\nOther meaning.\n")
+        self.assertEqual(rows(), [])
+        self.write("docs/api.md", manual.replace("## `decoders`", "# Unrelated\n\n## `decoders`"))
+        self.assertEqual(rows(), [])
+        self.write("docs/api.md", manual)
+        self.write("guide.md", (assumption + "\n\n") * 33)
+        docs = self.view()
+        self.assertIn("field_context_budget", docs["discovery_limits"])
+        self.assertNotIn("review_field_context", str(docs["maintenance"]))
+        self.assertIn("property_prose", str(docs["maintenance"]))
+
     def test_property_prose_binds_untagged_insertions_to_the_declared_field(self):
         intro = "Each job starts with a copy of the current settings."
         note = "The first job starts without loading earlier checkpoints."

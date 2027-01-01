@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 2 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 3 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 调用方仍按属性名和源码行核对手册 Reason: 属性说明匹配沿用已有 property_prose 字段，比较依据留在匹配器内部。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 复用字段复核规则和读取预算 Reason: 新证据与已有同句匹配共享声明定位、文档范围和分页，不新增外部接口或持久化状态。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 字段归属和措辞验证集中在已有契约匹配模块 Reason: 差异收集层只扩展单行变多行的入口，字段注释证据仍在同一个模块中校验。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 以相关手册和两处源码行指引核对 Reason: 接口只提供受影响位置与字段标识，不输出段落正文，不把候选升级为强依赖。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 复用证据通道和现有维护清单 Reason: 扩展候选类别并复用字段位置、文档事实和共享预算。领域层只增加候选分发，不复制匹配规则。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 独立模块负责跨页适用范围比对 Reason: 章节归属、共有条件和其他页的提及交由同一匹配器判断。读取和校验摘要仍由手册扫描层负责。
 - **DEP-07** [evidence matches] (2027-01-01, agent): 复用属性复核的简单字段 Reason: 词组、默认值和声明正文仅在匹配时使用，结果只增加原有候选行号，不传递解析对象或正文。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 仅在本轮复用已读取的签名字节，保持现有缓存失效条件 Reason: 新增读取结果按请求传递，不加入全局状态。保留现有单项缓存的根路径、对象和内容摘要校验。Typer额外读取61806字节。

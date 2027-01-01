@@ -344,6 +344,9 @@ def _architecture(data: dict) -> list[str]:
                             marker += f" against {row['counterpart']}"
                             marker += ", same content, verify links" if row["same_content"] else ", different content"
                         marker += "]"
+                    elif row["action"] == "review_input_precedence":
+                        marker += (f" [compare {row['edited_name']} and {', '.join(row['flags'])} in assertions "
+                                   f"{', '.join(map(str, row['assertion_lines']))}. Verify exceptions before claiming precedence]")
                     elif row["action"] == "review_test_operations":
                         marker += (f" [compare {row['operations'][0]} and {row['operations'][1]} under "
                                    f"{row['edited_name']} in {row['target']}:{row['target_line']} and "

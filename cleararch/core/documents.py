@@ -142,25 +142,36 @@ def link(root: Path, graph: Graph, inventory: list[str] | None = None, *, is_doc
 
 def _test_reviews(root, base, tests, uses, facts, defaults, fields, reviews, limits, excluded, methods, code=False):
     matches = test_operations.topics(tests, facts, navigation.current_manual) if code and tests else {}
-    if matches and len(tests) > 4:
-        # Do not feed a partial suite to checks that require a unique result.
-        limits.add("condition_budget")
-        rows = project_metadata.test_additions(root, base, [min(matches)], limits, "condition", new_suites=matches)
-        for _ in test_operations.observe(rows, matches, reviews):
-            pass
-    elif matches or uses or fields or excluded or methods.tags:
+    priorities = test_operations.input_topics(tests, facts, navigation.current_manual)
+    suites = matches.keys() | priorities.keys()
+    if suites or uses or fields or excluded or methods.tags:
+        partial = len(tests) > 4 and bool(suites)
+        unchanged = set()
+
+        def compare(path, at, old, new):
+            if path in priorities and test_operations.unchanged_case(old, new):
+                unchanged.add((path, at))
+
         def changed(path, at, old, new):
             behavior.test_default(defaults, path, at, old, new, limits)
 
-        additions = project_metadata.test_additions(root, base, tests, limits, "condition",
-                                                   replacements=changed if fields else None, new_suites=matches)
+        selected = tests if uses or fields or excluded or methods.tags else sorted(suites)
+        if partial:
+            # Do not feed a partial suite to checks that require a unique result.
+            limits.add("condition_budget")
+            selected = [min(suites)]
+        additions = project_metadata.test_additions(root, base, selected, limits, "condition",
+                                                   replacements=changed if fields and not partial else None,
+                                                   new_suites=suites, compare_cases=compare if priorities else None)
+        if priorities:
+            additions = test_operations.precedence(additions, priorities, reviews, unchanged)
         if matches:
             additions = test_operations.observe(additions, matches, reviews)
-        if methods.tags:
+        if methods.tags and not partial:
             additions = methods.observe_tests(additions)
-        if uses or excluded:
+        if not partial and (uses or excluded):
             reviews.extend(behavior.condition_reviews(uses, facts, additions, navigation.current_manual, limits, excluded))
-        if matches or fields or methods.tags:
+        if suites or fields or methods.tags:
             # Contrast checks can stop before reaching a later default change.
             for _ in additions:
                 pass
@@ -215,7 +226,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
         stubs = {p for p in code - pages if p.endswith((".pyi", ".d.ts"))}
         if len(pages | stubs) <= 32 and sum(map(len, pages | stubs)) <= 4096:
             pages.update(stubs)
-    if not pages and test_fields:
+    if not pages and tests:
         _test_reviews(root, base, tests, {}, facts, defaults, test_fields, reviews, limits, {}, methods)
         return set()
     if not pages or len(pages) > 32 or sum(map(len, pages)) > 4096 or base.startswith("-"):

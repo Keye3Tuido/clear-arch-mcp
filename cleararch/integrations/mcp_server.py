@@ -136,6 +136,8 @@ INSTRUCTIONS = (
     "excerpt and highlights before choosing new lines. "
     "For review_runtime_example check related_lines and compare any counterpart. Preserve historical facts, "
     "links and unique content. A higher minimum alone does not justify deleting a variant or rewriting logs. "
+    "For review_input_precedence inspect the test at target_line and assertion_lines. Check related_lines for "
+    "exceptions, including values that disable the feature. Do not infer unconditional precedence. "
     "For review_test_operations inspect target_line and related_line together. Verify the setup, assertions and "
     "implementation before generalizing across operations. "
     "For review_option_scope compare test_cases across implementations before stating a shared guarantee. "

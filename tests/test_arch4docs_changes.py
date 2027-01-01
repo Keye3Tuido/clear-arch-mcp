@@ -2948,6 +2948,52 @@ class OrdinaryMaintenance(Knowledge):
         self.write("guide.md", "Match system color settings.\n")
         self.assertEqual(self.view()["maintenance"]["items"][0]["match"], "behavior")
 
+    def test_input_precedence_requires_title_and_adjacent_assertions(self):
+        page = "# Output\n\nUse `LOG_MODE` to set the default.\n\nPass `--format=json` or `--quiet`.\n"
+        path = "test/log-mode.test.js"
+        title = "it('flags --format=json and --quiet override LOG_MODE', async () => {\n"
+        check = "  assert.equal(run({LOG_MODE: 'private_value'}, ['--format=json']), 'private_result');\n"
+        suite = title + check + check.replace("--format=json", "--quiet") + "});\n"
+        self.write("README.md", page)
+        self.commit()
+
+        def matches():
+            return [r for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_input_precedence"]
+
+        self.write(path, suite)
+        row, = matches()
+        self.assertEqual((row["file"], row["line"], row["related_lines"]), ("README.md", 3, [5]))
+        self.assertEqual((row["flags"], row["assertion_lines"]), (["--format", "--quiet"], [2, 3]))
+        _, text = reports.context(self.root, ())
+        self.assertIn("in assertions 2, 3", text)
+        self.assertNotIn("private_", str(row) + text)
+        for other in (suite.replace("override", "accompany"), suite.replace("LOG_MODE:", "OTHER:"),
+                      suite.replace("['--", "['--other-"), suite.replace(title, title + "});\n")):
+            self.write(path, other)
+            self.assertFalse(matches())
+        self.write(path, suite)
+        for other in (page.replace("Pass", "## More\n\nPass"), page.replace("Output", "History"),
+                      page.replace("LOG_MODE", "ANOTHER_MODE")):
+            self.write("README.md", other)
+            self.assertFalse(matches())
+        self.write("README.md", page)
+        self.write("docs/other.md", page)
+        self.assertFalse(matches())
+        self.write("docs/other.md", "# Other\n")
+        self.write(path, "  run();\n")
+        self.commit()
+        self.write(path, title + "  run();\n" + check + "});\n")
+        self.assertFalse(matches())
+        self.write(path, suite)
+        self.assertEqual(matches(), [row])
+        self.commit()
+        migrated = suite.replace("async ()", "async t").replace("assert.equal", "t.is")
+        self.write(path, migrated)
+        self.assertFalse(matches())
+        self.write(path, migrated.replace("private_result", "new_value", 1))
+        self.assertEqual(matches()[0]["assertion_lines"], [2])
+
     def test_operation_pair_checks_new_and_tracked_suites_without_showing_expected_values(self):
         def case(method, expected):
             return ("it('tracks shared writes during " + method + "', () => {\n"

@@ -1218,6 +1218,26 @@ class HistoricalChanges(Documents):
         self.assertEqual([(s, h) for _, status, s, h in includes(src) if status == "resolved"],
                          [(s, h) for _, _, s, h in missing])
 
+    def test_chalk_input_precedence_points_to_explicit_flags(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "chalk"
+        if not repo.is_dir():
+            self.skipTest("requires chalk under ARCH4DOCS_HISTORY")
+        rev = "e91293130c7d642c7b91152c3c942743a3b910a7"
+        page, suite = "readme.md", "test/force-color.js"
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        self.write(page, read(rev + "^", page))
+        self.commit()
+        self.write(suite, read(rev, suite))
+        for report in (service.context(self.root), self.check(scope="changed")):
+            work = report["architecture"]["documents"]["maintenance"]
+            row, = [r for r in work["items"] if r["action"] == "review_input_precedence"]
+            self.assertEqual((row["file"], row["line"], row["related_lines"]), (page, 147, [149]))
+            self.assertEqual((row["target"], row["target_line"], row["assertion_lines"]), (suite, 37, [38, 39]))
+            self.assertEqual((row["edited_name"], row["flags"]), ("FORCE_COLOR", ["--color"]))
+
     def test_conf_operation_pair_in_large_test_change(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "conf"
         if not repo.is_dir():

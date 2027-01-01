@@ -131,7 +131,7 @@ def fragment_tests(root, base, paths, facts, limits):
     return [{"file": p, "line": n} for _, p, n in rows[:4]]
 
 
-def test_additions(root, base, names, limits, kind, *, replacements=None, new_suites=()):
+def test_additions(root, base, names, limits, kind, *, replacements=None, new_suites=(), compare_cases=None):
     """Share a bounded test diff between added cases and single-line replacements."""
     if not names or not base or base.startswith("-"):
         return
@@ -149,6 +149,7 @@ def test_additions(root, base, names, limits, kind, *, replacements=None, new_su
         limits.add(kind + "_budget")
         return
     unseen = set(new_suites).intersection(names)
+    before = []
     page = at = previous = None
     for row in diff.split("\n"):
         if row.startswith("diff --git "):
@@ -159,9 +160,17 @@ def test_additions(root, base, names, limits, kind, *, replacements=None, new_su
         elif page in names and row.startswith("@@ -"):
             at = int(row.split(" ", 3)[2][1:].partition(",")[0])
             previous = "" if re.match(r"@@ -\d+(?:,1)? \+\d+(?:,1)? @@", row) else None
-        elif at and row.startswith("-") and previous is not None:
-            previous = row[1:]
+            before = []
+            pair = compare_cases and re.match(r"@@ -\d+,([2-9]) \+\d+,\1 @@", row)
+            start = at
+        elif at and row.startswith("-"):
+            if previous is not None:
+                previous = row[1:]
+            if pair:
+                before.append(row[1:])
         elif at and row.startswith("+"):
+            if before and at - start < len(before):
+                compare_cases(page, at, before[at - start], row[1:])
             if previous and replacements:
                 replacements(page, at, previous, row[1:])
             previous = None

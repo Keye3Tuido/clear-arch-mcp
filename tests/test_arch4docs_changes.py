@@ -2037,6 +2037,70 @@ class OrdinaryMaintenance(Knowledge):
                     if r["action"] == "review_default"]
             self.assertEqual(len(rows), int(text == updated))
 
+    def test_script_method_repeated_calls_need_unique_section_and_production_tag(self):
+        title = '# Options\n\n## <a name="colors"></a>.colors(key, values)\n'
+        self.write("docs/api.md", title)
+        self.write("lib/build.ts", "export const mode = 0;\n")
+        self.write("tests/build.ts", "// Tests\n")
+        self.commit()
+
+        def rows():
+            return [r for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_script_method"]
+
+        calls = "build()\n  .colors('a', [])\n  .colors('a', [])\n"
+        self.write("tests/build.ts", calls)
+        self.assertFalse(rows())
+        self.write("lib/build.ts", "type === 'colors' ? unique : add;\n")
+        row, = rows()
+        self.assertEqual((row["line"], row["test_line"], row["edited_name"]), (3, 2, "colors"))
+        self.write("tests/build.ts", calls + "  .colors('b', [])\n")
+        self.assertEqual(rows(), [row])
+        self.write("docs/other.md", title)
+        self.assertFalse(rows())
+        self.write("docs/other.md", "# Other\n")
+        self.write("docs/api.md", title.replace('name="colors"', 'name="values"'))
+        self.assertFalse(rows())
+        self.write("docs/api.md", title)
+        self.write("tests/build.ts", calls.splitlines()[1] + "\n")
+        self.assertFalse(rows())
+
+    def test_script_method_preserves_priority_and_rejects_unrelated_sections(self):
+        self.write("src/renderer.ts", "export const base = 1;\n")
+        self.write("docs/api.md", "## .renderer(options)\n\n## .showRendererOutput()\n")
+        self.write("docs/start.md", "[API](api.md)\n")
+        self.commit()
+        self.write("src/renderer.ts", "output = templates.rendererText;\n")
+        self.write("docs/start.md", "[API](missing.md)\n")
+        data, summary = reports.context(self.root, ())
+        rows = data["architecture"]["documents"]["maintenance"]["items"]
+        self.assertEqual(rows[0]["action"], "repair_reference")
+        row, = [r for r in rows if r["action"] == "review_script_method"]
+        self.assertEqual(row["related_lines"], [3])
+        self.assertIn("other matches on this page: 3", summary)
+        self.write("src/renderer.ts", "output = templates.prerendererText;\n")
+        self.assertFalse([r for r in self.view()["maintenance"]["items"]
+                          if r["action"] == "review_script_method"])
+
+    def test_script_entry_requires_direct_import_and_exact_mention(self):
+        self.write("render.mjs", "import draw from './lib/render.mjs';\nexport default draw;\n")
+        self.write("lib/render.mjs", "export default 1;\n")
+        self.write("docs/browser.md", "Use `./render.mjs` here.\n")
+        self.commit()
+        self.write("lib/render.mjs", "export default 2;\n")
+
+        def rows():
+            return [r for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_script_entry"]
+
+        row, = rows()
+        self.assertEqual((row["entry_file"], row["entry_line"], row["target"]), ("render.mjs", 1, "lib/render.mjs"))
+        self.write("docs/browser.md", "Use `other/render.mjs` here.\n")
+        self.assertFalse(rows())
+        self.write("docs/browser.md", "Use `./render.mjs` here.\n")
+        self.write("render.mjs", "export default 1;\n")
+        self.assertFalse(rows())
+
     def test_default_title_needs_changed_value_and_unique_current_manual(self):
         path = "tests/cache.test.ts"
         title = "it('cache.enabled defaults to false', () => {})\n"

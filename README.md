@@ -169,6 +169,8 @@ python -m unittest discover -s tests -t .
 
 ### Arch4Docs 的测试语料
 
+[脚本接口定位复测](docs/arch4docs.md#脚本接口定位复测)沿用下列 Yargs（MIT）历史。将 `ARCH4DOCS_HISTORY` 指向包含 `yargs` 本地仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges -k yargs_methods`。测试从 [4ae5f57](https://github.com/yargs/yargs/commit/4ae5f5742e2ce7bd9d7b18f3de25c90a938e5cc3)、[0dd8fe4](https://github.com/yargs/yargs/commit/0dd8fe42ce98401fa54fd2458bf248bb38cb064d)、[34d833a](https://github.com/yargs/yargs/commit/34d833aab18553aedee4b6cf5c1ad752eb8b8427)、[8021675](https://github.com/yargs/yargs/commit/8021675da05763e13d9744aef953be65c0fd878f)、[3b86513](https://github.com/yargs/yargs/commit/3b865131b31e4bb9959c5bd34dc0a0a0dcf51630)、[1341519](https://github.com/yargs/yargs/commit/1341519c0a3755072325e1b70f8fbaedd54c4d5b) 及父版本读取关联脚本、测试和单页手册，验证默认清单。测试包不含上游文件。
+
 [第十三批首次修订评测](docs/arch4docs.md#第十三批首次修订评测) 使用 5 Monkeys Agency AB 的 [RESPX 57d8c29](https://github.com/lundberg/respx/tree/57d8c29705fdbbaeb5cd216f1ea3bb0386d7ba16)（[BSD-3-Clause](https://github.com/lundberg/respx/blob/57d8c29705fdbbaeb5cd216f1ea3bb0386d7ba16/LICENSE.md)）及 James Halliday 和贡献者的 [Yargs 3f99b82](https://github.com/yargs/yargs/tree/3f99b828f79b0e3a75acc9be0ce9eac571e6e363)（[MIT](https://github.com/yargs/yargs/blob/3f99b828f79b0e3a75acc9be0ce9eac571e6e363/LICENSE)）。仅在临时副本分析历史差异，未执行或分发上游代码和手册。
 
 依赖范围复测使用 RESPX [179deb9](https://github.com/lundberg/respx/commit/179deb9b6e83061b6741ef74e1586664440fbaa6) 及父版本。将 `ARCH4DOCS_HISTORY` 指向包含 `respx` 仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges -k respx_setup_requirement`。测试读取本地 Git 的 `setup.py`、`README.md` 和 `docs/index.md`，检查只更新最低版本后是否还会提示缺失的上限。

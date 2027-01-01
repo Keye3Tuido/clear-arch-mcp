@@ -331,7 +331,8 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
         seen.add((row["file"], row["line"], row["action"], row.get("target"), row.get("target_line"),
                   row.get("edited_name")))
         priority += 1
-        addition = row["action"] in ("review_deprecation", "review_test_conditions", "review_option_scope", "review_command_option",
+        addition = row["action"] in ("review_script_entry", "review_script_method",
+                                     "review_deprecation", "review_test_conditions", "review_option_scope", "review_command_option",
                                      "review_function_options", "review_callback_type", "review_behavior_limit",
                                      "review_policy_scope", "review_property_state", "review_git_revision")
         if row["action"] == "review_call_form":

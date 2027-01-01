@@ -94,6 +94,8 @@ def _architecture(data: dict) -> list[str]:
             lines.append(prefix + f"Arch4Docs: {n.get('file', 0)} documents, {n.get('definition', 0)} definitions, "
                          f"{n.get('link', 0)} references, {n.get('candidate', 0)} comparison candidates.")
             if limits := docs.get("discovery_limits"):
+                if "method_budget" in limits:
+                    lines.append("Partial script API comparison. Check remaining entry points and methods.")
                 if "member_list_budget" in limits or "member_list_unverified" in limits:
                     lines.append("Partial member comparison. Check remaining public declarations and manual lists.")
                 if "embedded_diff_budget" in limits:
@@ -306,6 +308,15 @@ def _architecture(data: dict) -> list[str]:
                         left, right = row["alternative_keys"]
                         marker += (f" [verify {row['required_key']} AND ({left} OR {right})"
                                    f" against fields at {', '.join(map(str, row['field_lines']))}]")
+                    elif row["action"] == "review_script_entry":
+                        marker += f" [import via {row['entry_file']}:{row['entry_line']}, verify public effect]"
+                    elif row["action"] == "review_script_method":
+                        marker += f" [check .{row['edited_name']}()"
+                        if "member" in row:
+                            marker += f" and {row['member']}"
+                        if "test_file" in row:
+                            marker += f" repeated in {row['test_file']}:{row['test_line']}"
+                        marker += "]"
                     elif row["action"] == "review_hook_exception":
                         marker += (f" [verify whether {row['excluded_type']} skips {row['edited_name']}"
                                    f" in {row['test_file']}:{row['negative_line']}]")

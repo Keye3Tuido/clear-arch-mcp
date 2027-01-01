@@ -8,7 +8,7 @@ from cleararch.domain.model import Violation
 
 from . import (additions, asset_notices, behavior, call_examples, deprecations, doc_relations, document_edits, navigation,
                error_contracts, input_policy, member_lists, option_lists, option_scope, ports, project_metadata, public_options, reference_review,
-               return_contracts, site_navigation, source_copies, table_variants)
+               return_contracts, script_methods, site_navigation, source_copies, table_variants)
 from .graph import Dep, Graph
 
 
@@ -139,16 +139,18 @@ def link(root: Path, graph: Graph, inventory: list[str] | None = None, *, is_doc
     return issues
 
 
-def _test_reviews(root, base, tests, uses, facts, defaults, fields, reviews, limits, excluded):
-    if uses or fields or excluded:
+def _test_reviews(root, base, tests, uses, facts, defaults, fields, reviews, limits, excluded, methods):
+    if uses or fields or excluded or methods.tags:
         def changed(path, at, old, new):
             behavior.test_default(defaults, path, at, old, new, limits)
 
         additions = project_metadata.test_additions(root, base, tests, limits, "condition",
                                                    replacements=changed if fields else None)
+        if methods.tags:
+            additions = methods.observe_tests(additions)
         if uses or excluded:
             reviews.extend(behavior.condition_reviews(uses, facts, additions, navigation.current_manual, limits, excluded))
-        if fields:
+        if fields or methods.tags:
             # Contrast checks can stop before reaching a later default change.
             for _ in additions:
                 pass
@@ -193,6 +195,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
         and navigation.current_manual(page)
         for (page, _), _, path, value in doc_comparison.default_fields(facts))
     uses = {}
+    methods = script_methods.Methods()
     # Optional discovery must not displace existing document endpoints in large edits.
     if len(pages | code) <= 32 and sum(map(len, pages | code)) <= 4096:
         pages.update(code)
@@ -203,7 +206,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
         if len(pages | stubs) <= 32 and sum(map(len, pages | stubs)) <= 4096:
             pages.update(stubs)
     if not pages and test_fields:
-        _test_reviews(root, base, tests, {}, facts, defaults, test_fields, reviews, limits)
+        _test_reviews(root, base, tests, {}, facts, defaults, test_fields, reviews, limits, {}, methods)
         return set()
     if not pages or len(pages) > 32 or sum(map(len, pages)) > 4096 or base.startswith("-"):
         return incomplete()
@@ -337,6 +340,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
                             limits.add("variant_budget")
                     call_examples.observe(forwarded, page, number, row[1:], limits)
                 changes.add(page, number, row[1:])
+                methods.observe(page, number, row[1:], limits)
                 if tests:
                     behavior.option_uses(uses, page, number, row[1:], limits)
                 number += 1
@@ -363,7 +367,8 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
         changed_tests = sorted(navigation.test_paths(scope))
         changes.input_assertions = input_policy.asserted_fields(
             project_metadata.test_additions(root, base, changed_tests, limits, "behavior"), limits)
-    _test_reviews(root, base, tests, uses, facts, defaults, test_fields, reviews, limits, changes.excluded_hooks)
+    _test_reviews(root, base, tests, uses, facts, defaults, test_fields, reviews, limits, changes.excluded_hooks, methods)
+    reviews.extend(methods.reviews(facts, navigation.current_manual, limits))
     reviews.extend(behavior.revision_reviews(changes.revision_guards, facts, navigation.current_manual, limits))
     reviews.extend(error_contracts.reviews(errors, facts, lines, navigation.current_manual, limits))
     if changes.boundaries and any(f["kind"] == "doc.file" and navigation.current_manual(f["file"]) for f in facts):
@@ -491,6 +496,9 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         edited = (_edited_units(root, graph, facts, dirty & graph.files, doc_base, hints, returns, candidates, changes,
                                 reviews, limits, replacements) if ordinary and dirty and doc_base else set())
         paths_changed = navigation.code_paths(dirty, limits) if ordinary else ()
+        if paths_changed and cross_file:
+            reviews.extend(script_methods.entry_reviews(graph.deps, paths_changed, facts,
+                                                       navigation.current_manual, limits))
         if ordinary and cross_file and doc_base and not offset:
             sources = navigation.release_sources(paths_changed, dirty, graph.deps)
             notes = sources and doc_plan.release_notes(facts, sources, dirty, changes.manual_edits,

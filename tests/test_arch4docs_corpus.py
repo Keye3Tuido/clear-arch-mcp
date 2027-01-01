@@ -1027,6 +1027,50 @@ class HistoricalChanges(Documents):
         self.assertEqual((row["file"], row["line"], row["edited_name"]), ("readme.md", 737, "throwHttpErrors"))
         self.assertEqual((row["target_line"], row["positive_line"], row["negative_line"]), (666, 110, 95))
 
+    def _yargs_methods(self, rev, sources, page="docs/api.md"):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "yargs"
+        if not repo.is_dir():
+            self.skipTest("requires yargs under ARCH4DOCS_HISTORY")
+
+        def restore(version, path):
+            self.write(path, subprocess.check_output(["git", "-C", repo, "show", version + ":" + path]))
+
+        for path in (*sources, page):
+            restore(rev + "^", path)
+        self.commit()
+        for path in sources:
+            restore(rev, path)
+        docs = service.context(self.root)["architecture"]["documents"]
+        return [r for r in docs.get("maintenance", {}).get("items", [])[:10]
+                if r["action"].startswith("review_script_")]
+
+    def test_yargs_methods_entry(self):
+        row, = self._yargs_methods("4ae5f5742e2ce7bd9d7b18f3de25c90a938e5cc3",
+                                   ["browser.mjs", "lib/platform-shims/browser.mjs"], "docs/browser.md")
+        self.assertEqual((row["line"], row["entry_file"], row["entry_line"]), (3, "browser.mjs", 2))
+
+    def test_yargs_methods_template(self):
+        row, = self._yargs_methods("0dd8fe42ce98401fa54fd2458bf248bb38cb064d", ["lib/completion-templates.ts"])
+        self.assertEqual((row["line"], row["target_line"]), (351, 53))
+
+    def test_yargs_methods_companion(self):
+        row, = self._yargs_methods("34d833aab18553aedee4b6cf5c1ad752eb8b8427",
+                                   ["lib/completion-templates.ts", "lib/completion.ts"])
+        self.assertEqual((row["line"], row["related_lines"]), (351, [1563]))
+
+    def test_yargs_methods_repeated(self):
+        row, = self._yargs_methods("8021675da05763e13d9744aef953be65c0fd878f",
+                                   ["lib/yargs-factory.ts", "test/yargs.mjs"])
+        self.assertEqual((row["line"], row["test_line"]), (132, 653))
+
+    def test_yargs_methods_nested(self):
+        row, = self._yargs_methods("3b865131b31e4bb9959c5bd34dc0a0a0dcf51630", ["lib/utils/apply-extends.ts"])
+        self.assertEqual((row["line"], row["related_lines"]), (506, [462]))
+
+    def test_yargs_methods_control(self):
+        self.assertFalse(self._yargs_methods("1341519c0a3755072325e1b70f8fbaedd54c4d5b",
+                                            ["lib/validation.ts", "test/validation.mjs"]))
+
     def test_respx_setup_requirement_keeps_missing_upper_bound(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "respx"
         if not repo.is_dir():

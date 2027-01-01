@@ -132,6 +132,8 @@ INSTRUCTIONS = (
     "base_declaration_line is in the Git base. Do not assume a replacement or a broken link. "
     "For review_function_options verify missing_keys against the function comment and implementation. "
     "Check whether each option is accepted, excluded or only used under specific conditions. "
+    "For review_test_operations inspect target_line and related_line together. Verify the setup, assertions and "
+    "implementation before generalizing across operations. "
     "For review_option_scope compare test_cases across implementations before stating a shared guarantee. "
     "Check edge values and exceptions against production code. If already_listed, verify the existing item. "
     "Otherwise check whether the neighboring list should cover this option. "

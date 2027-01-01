@@ -2877,6 +2877,48 @@ class OrdinaryMaintenance(Knowledge):
         self.write("guide.md", "Match system color settings.\n")
         self.assertEqual(self.view()["maintenance"]["items"][0]["match"], "behavior")
 
+    def test_operation_pair_checks_new_and_tracked_suites_without_showing_expected_values(self):
+        def case(method, expected):
+            return ("it('tracks shared writes during " + method + "', () => {\n"
+                    "  const db = open({journal: true});\n  db." + method + "();\n"
+                    "  assert.equal(db.read(), '" + expected + "');\n});\n")
+
+        def pairs():
+            return [r for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_test_operations"]
+
+        path = "test/journal.test.ts"
+        page = "# Options\n\n## journal\n"
+        self.write("guide.md", page)
+        self.write("src/store.ts", "export const active = false;\n")
+        self.commit()
+        self.write("src/store.ts", "export const active = true;\n")
+        first = case("flush", "private_first")
+        second = case("rewrite", "private_second")
+        self.write(path, first + second)
+        row, = pairs()
+        self.assertEqual((row["line"], row["target_line"], row["related_line"], row["operations"]),
+                         (3, 1, 6, ["flush", "rewrite"]))
+        _, text = reports.context(self.root, ())
+        self.assertIn("compare flush and rewrite", text)
+        self.assertNotIn("private_first", str(row) + text)
+        self.write(path, first + second + "//" + "x" * 131072)
+        self.assertFalse(pairs())
+        self.assertIn("condition_budget", self.view()["discovery_limits"])
+        for changed in (second.replace("db.read", "db.load"), second.replace("private_second", "private_first"),
+                        second.replace("true", "false"), second.replace("shared writes", "separate files")):
+            self.write(path, first + changed)
+            self.assertFalse(pairs())
+        self.write(path, first + second)
+        self.write("other.md", page)
+        self.assertFalse(pairs())
+        self.write("other.md", "# Other\n")
+        self.write(path, "// Empty\n")
+        self.commit()
+        self.write(path, first + second)
+        self.write("src/store.ts", "export const active = false;\n")
+        self.assertEqual(pairs(), [row])
+
     def test_removed_terms_named_keys_across_wrapped_lines(self):
         before = "# Runtime\n\nRead the cache with\n`state['private.key']` and `state['default']`.\n"
         after = "# Runtime\n\nRead the cache with `state['default']`.\n"

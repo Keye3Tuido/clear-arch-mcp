@@ -1104,6 +1104,28 @@ class HistoricalChanges(Documents):
         self.assertFalse(self._yargs_methods("1341519c0a3755072325e1b70f8fbaedd54c4d5b",
                                             ["lib/validation.ts", "test/validation.mjs"]))
 
+    def test_conf_operation_pair_in_large_test_change(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "conf"
+        if not repo.is_dir():
+            self.skipTest("requires conf under ARCH4DOCS_HISTORY")
+        rev = "473ff89e170d22e2b0e17f62925aa7094c9d1716"
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        self.write("readme.md", read(rev + "^", "readme.md"))
+        self.write("source/types.ts", read(rev + "^", "source/types.ts"))
+        self.commit()
+        self.write("source/types.ts", read(rev, "source/types.ts"))
+        self.write("test/cache.ts", read(rev, "test/cache.ts"))
+        for i in range(5):
+            self.write(f"test/other{i}.ts", "// unrelated\n")
+        docs = service.context(self.root)["architecture"]["documents"]
+        self.assertIn("condition_budget", docs["discovery_limits"])
+        row, = [r for r in docs["maintenance"]["items"] if r["action"] == "review_test_operations"]
+        self.assertEqual((row["line"], row["target_line"], row["related_line"], row["operations"]),
+                         (462, 152, 166, ["reset", "clear"]))
+
     def test_fastify_removed_terms_wrapped_symbol(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "fastify"
         if not repo.is_dir():

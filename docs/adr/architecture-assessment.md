@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 用同一复核项报告同段缺项 Reason: 并列术语和具名调用按原行号及名称合并，调用者沿用已有行号和计数，不接收历史文字。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 由 NamedEdits 在单次检查内维护有界改写块 Reason: 仅收集并比较名称，复核位置由现有段落绑定流程汇总，避免同一段落重复提示。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 复用已有文档差异与段落分类 Reason: 文档协调器传入已有改写块，名称核对与简写排除留在文档编辑模块。
-- **DEP-07** [evidence matches] (2027-01-01, agent): 仅输出段落位置和缺项数 Reason: 旧字面量仅在当前 Git 差异比对期间使用，不新增输出字段或持久索引。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 通过位置和方法名称定位两个测试 Reason: 调用者可直接查阅手册及两个测试位置，并确认不同预期是否涉及公开行为。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 操作对照按一次测试差异流处理 Reason: 只保留当前及相邻用例，按测试文件限制为首对，不向其他判断传递大批量的局部结果。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 保留共享测试差异和独立的操作比较 Reason: 元数据模块核对基线和读取余量，操作比较模块只匹配主题与相邻用例，展示复用维护清单。
+- **DEP-07** [evidence matches] (2027-01-01, agent): 只传递公开操作名和测试位置 Reason: 测试正文、断言与输入停留在本地，适配器不接触语法分析对象。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 沿用单项声明缓存，新增内容使用元组与不可变集合 Reason: 缓存按根目录、基线对象和当前内容摘要核对。手册位置和语法树只在当前查询内使用，共享缓存仍为原有风险。

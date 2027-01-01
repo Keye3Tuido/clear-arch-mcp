@@ -131,7 +131,7 @@ def fragment_tests(root, base, paths, facts, limits):
     return [{"file": p, "line": n} for _, p, n in rows[:4]]
 
 
-def test_additions(root, base, names, limits, kind, *, replacements=None):
+def test_additions(root, base, names, limits, kind, *, replacements=None, new_suites=()):
     """Share a bounded test diff between added cases and single-line replacements."""
     if not names or not base or base.startswith("-"):
         return
@@ -148,12 +148,14 @@ def test_additions(root, base, names, limits, kind, *, replacements=None):
     if len(diff) > 131072:
         limits.add(kind + "_budget")
         return
+    unseen = set(new_suites).intersection(names)
     page = at = previous = None
     for row in diff.split("\n"):
         if row.startswith("diff --git "):
             page = at = None
         elif page is None and row.startswith("+++ b/"):
             page = row[6:].rstrip("\t")
+            unseen.discard(page)
         elif page in names and row.startswith("@@ -"):
             at = int(row.split(" ", 3)[2][1:].partition(",")[0])
             previous = "" if re.match(r"@@ -\d+(?:,1)? \+\d+(?:,1)? @@", row) else None
@@ -165,6 +167,24 @@ def test_additions(root, base, names, limits, kind, *, replacements=None):
             previous = None
             yield page, at, row[1:]
             at += 1
+    if not unseen:
+        return
+    # A new working-tree test can be absent from git diff until staged.
+    try:
+        existing = ports.vcs().run(root, "-c", "core.quotePath=false", "--literal-pathspecs",
+                                   "ls-tree", "--name-only", "-z", base, "--", *sorted(unseen))
+    except (ports.VcsError, OSError):
+        limits.add(kind + "_tests_unverified")
+        return
+    remaining = 131072 - len(diff.encode("utf-8", "surrogateescape"))
+    for path in sorted(unseen.difference(existing.split("\0"))):
+        raw = ports.storage().source(root, Path(path), remaining) if remaining > 0 else b""
+        if not raw or len(raw) > remaining or b"\0" in raw:
+            limits.add(kind + "_budget")
+            continue
+        remaining -= len(raw)
+        for at, row in enumerate(raw.decode("utf-8", "surrogateescape").split("\n"), 1):
+            yield path, at, row.rstrip("\r")
 
 
 def _project(body):

@@ -322,6 +322,10 @@ def _architecture(data: dict) -> list[str]:
                     elif row["action"] == "review_hook_exception":
                         marker += (f" [verify whether {row['excluded_type']} skips {row['edited_name']}"
                                    f" in {row['test_file']}:{row['negative_line']}]")
+                    elif row["action"] == "review_test_operations":
+                        marker += (f" [compare {row['operations'][0]} and {row['operations'][1]} under "
+                                   f"{row['edited_name']} in {row['target']}:{row['target_line']} and "
+                                   f"{row['related_line']}. Verify the setup and both assertions]")
                     elif row["action"] == "review_test_conditions":
                         marker += (f" [compare {row['edited_name']} in {row['test_file']}:"
                                    f"{row['positive_line']} and {row['negative_line']}. "

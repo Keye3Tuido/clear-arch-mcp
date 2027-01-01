@@ -8,7 +8,8 @@ from cleararch.domain.model import Violation
 
 from . import (additions, asset_notices, behavior, call_examples, deprecations, doc_relations, document_edits, navigation,
                error_contracts, input_policy, member_lists, option_lists, option_scope, ports, project_metadata, public_options, reference_review,
-               python_methods, return_contracts, script_methods, site_navigation, source_copies, table_variants)
+               python_methods, return_contracts, script_methods, site_navigation, source_copies, table_variants,
+               test_operations)
 from .graph import Dep, Graph
 
 
@@ -139,18 +140,27 @@ def link(root: Path, graph: Graph, inventory: list[str] | None = None, *, is_doc
     return issues
 
 
-def _test_reviews(root, base, tests, uses, facts, defaults, fields, reviews, limits, excluded, methods):
-    if uses or fields or excluded or methods.tags:
+def _test_reviews(root, base, tests, uses, facts, defaults, fields, reviews, limits, excluded, methods, code=False):
+    matches = test_operations.topics(tests, facts, navigation.current_manual) if code and tests else {}
+    if matches and len(tests) > 4:
+        # Do not feed a partial suite to checks that require a unique result.
+        limits.add("condition_budget")
+        rows = project_metadata.test_additions(root, base, [min(matches)], limits, "condition", new_suites=matches)
+        for _ in test_operations.observe(rows, matches, reviews):
+            pass
+    elif matches or uses or fields or excluded or methods.tags:
         def changed(path, at, old, new):
             behavior.test_default(defaults, path, at, old, new, limits)
 
         additions = project_metadata.test_additions(root, base, tests, limits, "condition",
-                                                   replacements=changed if fields else None)
+                                                   replacements=changed if fields else None, new_suites=matches)
+        if matches:
+            additions = test_operations.observe(additions, matches, reviews)
         if methods.tags:
             additions = methods.observe_tests(additions)
         if uses or excluded:
             reviews.extend(behavior.condition_reviews(uses, facts, additions, navigation.current_manual, limits, excluded))
-        if fields or methods.tags:
+        if matches or fields or methods.tags:
             # Contrast checks can stop before reaching a later default change.
             for _ in additions:
                 pass
@@ -371,7 +381,8 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
         changed_tests = sorted(navigation.test_paths(scope))
         changes.input_assertions = input_policy.asserted_fields(
             project_metadata.test_additions(root, base, changed_tests, limits, "behavior"), limits)
-    _test_reviews(root, base, tests, uses, facts, defaults, test_fields, reviews, limits, changes.excluded_hooks, methods)
+    _test_reviews(root, base, tests, uses, facts, defaults, test_fields, reviews, limits, changes.excluded_hooks, methods,
+                  bool(code))
     reviews.extend(methods.reviews(facts, navigation.current_manual, limits))
     reviews.extend(behavior.revision_reviews(changes.revision_guards, facts, navigation.current_manual, limits))
     reviews.extend(error_contracts.reviews(errors, facts, lines, navigation.current_manual, limits))

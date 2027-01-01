@@ -1087,6 +1087,45 @@ class HistoricalChanges(Documents):
         self._source_copy("execa", "e8bab97df3e054eff65ecf28d161d3952c6b25e3", "types/ipc.d.ts",
                           "docs/api.md", [(145, 57, "paragraph"), (314, 91, "paragraph")])
 
+    def _field_comments(self, project, rev, source, page, expected):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / project
+        if not repo.is_dir():
+            self.skipTest(f"requires {project} under ARCH4DOCS_HISTORY")
+
+        def restore(version, path):
+            self.write(path, subprocess.check_output(["git", "-C", repo, "show", version + ":" + path]))
+
+        def found():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [(r["line"], r["edited_name"], r["compare_lines"])
+                    for r in docs.get("maintenance", {}).get("items", [])[:10]
+                    if r.get("match") == "property_prose" and r["file"] == page and r["target"] == source]
+
+        for path in (source, page):
+            restore(rev + "^", path)
+        self.commit()
+        restore(rev, source)
+        self.assertEqual(found(), expected)
+        restore(rev, page)
+        self.assertEqual(found(), [])
+
+    def test_field_comments_conf_internal_store(self):
+        self._field_comments("conf", "3e04d617c569b5aa860a25bcdde85f203d7a5811",
+                             "source/types.ts", "readme.md", [(188, "migrations", [158])])
+
+    def test_field_comments_conf_initialization(self):
+        self._field_comments("conf", "d22f423dbd685ba4fdd360827e75bda8a51039cb",
+                             "source/types.ts", "readme.md", [(190, "migrations", [160])])
+
+    def test_field_comments_conf_typed_example(self):
+        self._field_comments("conf", "83e267178fb6d19e6447eb3ac3ed0ce5ea1258a0",
+                             "source/types.ts", "readme.md", [(108, "schema", [54])])
+
+    def test_field_comments_pino_numeric_options(self):
+        self._field_comments("pino", "cefb92aa955911399f95c20f6d6b6b4960141a92",
+                             "pino.d.ts", "docs/api.md", [(140, "depthLimit", [690, 691]),
+                                                       (146, "edgeLimit", [696, 697])])
+
     def test_framework_link_scope_distinguishes_overview_from_fragment_migration(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "django-rest-framework"
         if not repo.is_dir():

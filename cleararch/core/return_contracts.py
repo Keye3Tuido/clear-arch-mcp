@@ -5,6 +5,7 @@ import re
 _NOTE = re.compile(r"\s*(?:\*\s*)?(?:Note|Warning|Caution|Important|注意|警告|重要)\s*[:：]\s*(.+)", re.I)
 _ALERT = re.compile(r"\[!(?:NOTE|WARNING|CAUTION|IMPORTANT)\]", re.I)
 _PROPERTY = re.compile(r"\s*(?:(?:public|readonly|static)\s+){0,3}([a-zA-Z]\w{1,63})\??\s*:")
+_TYPED_HEADING = re.compile(r"`([a-zA-Z]\w{1,63})`\s+\((Number|String|Boolean|Object|Array)\)")
 _MEMBER = re.compile(r"\s*(?:public\s+)?(?:(?:get|set|readonly)\s+)?([a-zA-Z_]\w{1,79})\s*(?:\??:|\()")
 _TAG = re.compile(r"\s*(?:\*\s*)?@returns?\s+(.{1,480})")
 _DECL = re.compile(r"\s*(?:(?:public|static|export|default|async|function)\s+){0,5}"
@@ -90,7 +91,8 @@ def observe(rows, path, line, before, after, limits):
 def _member(lines, line, after, kind):
     if not 0 < line < len(lines) or lines[line - 1] != after or "@private" in after or "@internal" in after:
         return
-    for index in range(line - 2, max(-1, line - 34), -1):
+    lookback = 64 if kind == "property_prose" else 32
+    for index in range(line - 2, max(-1, line - lookback - 2), -1):
         prior = lines[index]
         if "*/" in prior or "@private" in prior or "@internal" in prior:
             return
@@ -101,11 +103,13 @@ def _member(lines, line, after, kind):
     else:
         return
     if kind == "property_prose":
-        # An alert can follow a completed fenced example in the same comment.
+        # An alert or a note can resume prose after a completed fenced example.
         prior_lines = lines[index:line - 1]
         if any("@example" in s or "```" in s or "~~~" in s for s in prior_lines):
             fences = [s.lstrip(" *\t") for s in prior_lines if "```" in s]
-            if (not _ALERT.fullmatch(prior_lines[-1].lstrip(" *>\t")) or len(fences) != 2
+            after_note = (any(s.strip().startswith("**Note:** ") for s in prior_lines[-2:])
+                          and sum("@example" in s for s in prior_lines) == 1)
+            if ((not _ALERT.fullmatch(prior_lines[-1].lstrip(" *>\t")) and not after_note) or len(fences) != 2
                     or not fences[0].startswith("```") or fences[1] != "```" or "~~~" in "".join(prior_lines)):
                 return
     for i in range(line, min(line + 48, len(lines) - 1)):
@@ -265,9 +269,14 @@ def property_change(rows, path, line, before, after, limits, size):
             or max(len(before), len(after)) > 1024
             or after.lstrip(" *\t").startswith(("@", "/", "```", "~~~")) or _NOTE.fullmatch(after)):
         return
-    if not path.endswith(".d.ts") and (before or not _CONDITION.search(after) or not _CODE.search(after)):
-        return
     intro = not before and size > 1 and after.rstrip().endswith((":", "："))
+    if not path.endswith(".d.ts"):
+        # Admit untagged prose additions only. The declaration and a matching
+        # sentence from the same section must still be verified below.
+        prose = re.match(r"^\s*(?:\*\s*)?[^\W\d_]", after) and (
+            intro or after.rstrip().endswith((".", "。", "！", "？")))
+        if before or not (prose or _CONDITION.search(after) and _CODE.search(after)):
+            return
     if not intro and len(after.strip(" *\t")) < (8 if after.rstrip().endswith(("。", "？", "！")) else 24):
         return
     old, new = _sentences(before), _sentences(after)
@@ -287,11 +296,14 @@ def _previous_sentences(lines, line):
         if any(s in text for s in ("/*", "*/", "```", "~~~")) or text.lstrip(" *\t").startswith("@"):
             break
         if len(text) <= 1024:
-            yield from _sentences(text)
+            yield from _sentences(text.strip().removeprefix("**Note:** "))
 
 
 def _inserted_sentences(lines, line, size, limits):
     result = {}
+    if (size > 1 and lines[line - 1].endswith((":", "："))
+            and any(s.strip() == "@example" for s in lines[line:min(line + 2, line + size - 1)])):
+        return {lines[line - 1].strip().replace("`", ""): line}
     if size > 16:
         limits.add("property_prose_budget")
         return result
@@ -313,7 +325,7 @@ def _inserted_sentences(lines, line, size, limits):
 def _state_reviews(changes, facts, locations, items, ignored, public, limits):
     # Two consecutive entries must share an option destination and link to sibling API states.
     for name, path, line, state, added, verbs in changes:
-        api = {page for page, groups in locations.items() for (_, member, item), (rows, _) in groups.items()
+        api = {page for page, groups in locations.items() for (_, member, item), (rows, _, _) in groups.items()
                if not item and member == name and any(r[:2] == (path, line) for r in rows)}
         if len(api) != 1:
             continue
@@ -381,14 +393,19 @@ def property_locations(rows, facts, read, files, public, limits, reviews):
         old, new = _sentences(before), _sentences(after)
         missing = [s for s in old if s not in new]
         if before:
-            added = {s: line for s in new if s not in old}
+            added = {s: n for s, n in _inserted_sentences(lines, line, size, limits).items() if s not in old}
         else:
             old = list(_previous_sentences(lines, line))
             added = _inserted_sentences(lines, line, size, limits)
         anchors = [s for s in (missing or old) if len(s) >= 32 or len(s) >= 16 and s.endswith(("。", "？", "！"))]
         if anchors and (missing or added):
+            default = None
+            if missing and re.fullmatch(r"\s*(?:readonly\s+)?\w+\??:\s*number;?\s*", lines[declaration - 1]):
+                value = re.search(r"\bDefault: `([0-9]{1,12})`\.", before)
+                if value and value[0] in after:
+                    default = value[1]
             wanted.setdefault(name, {}).setdefault((path, declaration), []).append(
-                (path, line, anchors, added, bool(missing)))
+                (path, line, anchors, added, bool(missing), default))
             if missing and added:
                 shared = set(re.findall(r"`(\w+\.is[A-Z]\w*)`", before)) & set(re.findall(r"`(\w+\.is[A-Z]\w*)`", after))
                 extra = set(re.findall(r"`([a-zA-Z]\w+)`", after)) - set(re.findall(r"`([a-zA-Z]\w+)`", before))
@@ -397,17 +414,19 @@ def property_locations(rows, facts, read, files, public, limits, reviews):
                     states.append((name, path, line, shared.pop(), extra.pop(), verbs))
     if not wanted:
         return {}
-    headings, items, ignored = {}, {}, set()
+    headings, items, ignored, numeric = {}, {}, set(), {}
     for f in facts:
         page, d = f["file"], f["detail"]
         if f["kind"] == "doc.unit" and d.get("section_role"):
             ignored.add((page, d["section"]))
         if f["kind"] == "doc.unit" and d["type"] == "heading":
-            title = _TITLE.fullmatch(d["title"].strip("`"))
+            title = _TITLE.fullmatch(d["title"].strip("`")) or _TYPED_HEADING.fullmatch(d["title"])
             if not title and re.fullmatch(r"\w+(?:\.\w+)+", d["title"].strip("`")):
                 title = _TITLE.fullmatch(d["title"].strip("`").rsplit(".", 1)[1])
             if title and title[1] in wanted:
                 headings[page, d["section"]] = title[1]
+                if title.re is _TYPED_HEADING and title[2] == "Number" and not d.get("section_role") and public(page):
+                    numeric.setdefault(title[1], []).append((page, d["section"]))
         elif f["kind"] == "doc.mention" and d["name"] in wanted:
             items.setdefault((page, f["line"]), set()).add(d["name"])
     locations = {}
@@ -433,15 +452,32 @@ def property_locations(rows, facts, read, files, public, limits, reviews):
                 return locations
             remaining -= 1
             key = (section, name, item)
-            locations.setdefault(page, {}).setdefault(key, (candidates[0], []))[1].append((at, d["end"]))
+            unique_number = not item and numeric.get(name) == [section]
+            locations.setdefault(page, {}).setdefault(key, (candidates[0], [], unique_number))[1].append((at, d["end"]))
     reviews.extend(_state_reviews(states, facts, locations, items, ignored, public, limits))
     return locations
 
 
+def _phrases(sentence):
+    words = re.findall(r"\w+", sentence.casefold())
+    for i in range(len(words) - 4):
+        group = tuple(words[i:i + 5])
+        if sum(len(w) >= 5 for w in group) >= 2:
+            yield group
+
+
+def _former_wording(anchors, added, matches):
+    """A numeric default alone is weak. Require a distinctive phrase lost in the edit."""
+    new = {group for s in added for group in _phrases(s)}
+    old = {group for s in anchors for group in _phrases(s)} - new
+    hits = [s for s in matches if any(group in old for group in _phrases(s))]
+    return hits[0] if len(hits) == 1 else None
+
+
 def property_evidence(page, lines, locations, edits, limits):
     candidates, occurrences = [], {}
-    for (_, name, item), (rows, spans) in locations.items():
-        matches, revisions = {}, []
+    for (_, name, item), (rows, spans, numeric) in locations.items():
+        matches, revisions, defaults = {}, [], []
         for start, end in spans:
             if end - start > 16:
                 limits.add("property_prose_budget")
@@ -459,10 +495,16 @@ def property_evidence(page, lines, locations, edits, limits):
             if raw.lstrip().startswith("> [!") and "\n" in raw:
                 start += 1
                 raw = raw.partition("\n")[2]
+            if numeric and (value := re.fullmatch(r"Default: `([0-9]{1,12})`\.?", raw.strip())):
+                defaults.append(value[1])
+            if raw.rstrip().endswith((":", "：")):
+                matches.setdefault(raw.strip().replace("`", ""), start)
             for sentence in _sentences(raw):
                 matches.setdefault(sentence, start)
-        for path, line, anchors, added, replaced in rows:
+        for path, line, anchors, added, replaced, default in rows:
             anchor = next((s for s in anchors if s in matches), None)
+            if not anchor and default and defaults == [default]:
+                anchor = _former_wording(anchors, added, matches)
             if not anchor:
                 continue
             key = path, line, anchor

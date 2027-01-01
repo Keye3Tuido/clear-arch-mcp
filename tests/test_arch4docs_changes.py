@@ -1472,6 +1472,53 @@ class OrdinaryMaintenance(Knowledge):
         self.write("errors.md", first + second.replace("excludes", "depends on `pauseMode` and"))
         self.assertNotIn("review_property_state", str(self.view()))
 
+    def test_property_prose_binds_untagged_insertions_to_the_declared_field(self):
+        intro = "Each job starts with a copy of the current settings."
+        note = "The first job starts without loading earlier checkpoints."
+        src = "export interface Job {\n    /**\n    " + intro + "\n    */\n    start?: boolean;\n}\n"
+        doc = "## start\n\n" + intro + "\n"
+        self.write("options.ts", src)
+        self.write("guide.md", doc + "\n## stop\n\n" + intro + "\n")
+        self.commit()
+
+        def rows():
+            return [r for r in self.view().get("maintenance", {}).get("items", [])
+                    if r.get("match") == "property_prose"]
+
+        self.write("options.ts", src.replace(intro, intro + "\n\n    " + note))
+        row, = rows()
+        self.assertEqual((row["line"], row["edited_name"], row["compare_lines"]), (3, "start", [5]))
+        self.write("guide.md", doc + "\n" + note)
+        self.assertEqual(rows(), [])
+        self.write("guide.md", doc)
+        for marker in ("@internal", "@private", "@example", "```"):
+            self.write("options.ts", src.replace("/**", "/** " + marker).replace(intro, intro + "\n    " + note))
+            self.assertEqual(rows(), [])
+
+    def test_property_prose_typed_heading_needs_old_phrase_default_and_unique_scope(self):
+        old = "The original cap applies when reading multiple records in one batch. Default: `8`."
+        new = "Only failed requests count toward this cap. Default: `8`.\n * Successful reads are exempt."
+        src = "export interface Limits {\n/**\n * " + old + "\n */\nrecords?: number;\n}\n"
+        doc = "## `records` (Number)\n\nDefault: `8`\n\nSet a limit when reading multiple records in one batch.\n"
+        self.write("index.d.ts", src)
+        self.write("guide.md", doc)
+        self.commit()
+        self.write("index.d.ts", src.replace(old, new))
+
+        def rows():
+            return [r for r in self.view().get("maintenance", {}).get("items", [])
+                    if r.get("match") == "property_prose"]
+
+        row, = rows()
+        self.assertEqual((row["line"], row["compare_lines"]), (5, [3, 4]))
+        for text in (doc.replace("`8`", "`9`"), doc.replace("Number", "String"),
+                     doc.replace("reading multiple records", "joining some tables"), doc + "\n" + doc):
+            self.write("guide.md", text)
+            self.assertEqual(rows(), [])
+        self.write("guide.md", doc)
+        self.write("index.d.ts", src.replace(old, new.replace("`8`", "`9`")))
+        self.assertEqual(rows(), [])
+
     def test_property_prose_needs_a_shared_sentence_and_matching_field(self):
         old = "A failed upload counts as a completed operation for quota purposes."
         new = "A failed upload is excluded when calculating the available quota."

@@ -299,8 +299,8 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
             if row.startswith("-") and removed_one and 1 < size <= 128 and len(row) <= 1025 and "@return" in row:
                 old_return = row[1:]
             if row.startswith("+"):
-                if (single and previous.startswith("-")) or (inserted and row[1:].strip(" *\t")):
-                    return_contracts.property_change(property_rows, page, number, previous[1:] if single else "",
+                if (removed_one and previous.startswith("-") and size <= 16) or (inserted and row[1:].strip(" *\t")):
+                    return_contracts.property_change(property_rows, page, number, previous[1:] if removed_one else "",
                                                      row[1:], limits, first + size - number)
                     inserted = False
                 if single and previous.startswith("-"):

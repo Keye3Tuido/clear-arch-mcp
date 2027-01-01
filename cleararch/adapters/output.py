@@ -356,6 +356,8 @@ def _architecture(data: dict) -> list[str]:
                         marker += (f" [check assumptions against {row['edited_name']} and {row['related_name']}"
                                    f" at {row['definition']}:{row['definition_line']}"
                                    f" and source lines {row['target_line']}, {row['related_line']}]")
+                    elif row["action"] == "review_list_expansion":
+                        marker += f" [compare scope after list expansion, shared values: {row['shared_values']}]"
                     elif row["action"] == "review_table_variant":
                         marker += (f" [compare header line {row['header_line']}, key column {row['key_column']}"
                                    f" and reference row {row['reference_line']}. Verify conditional variant")

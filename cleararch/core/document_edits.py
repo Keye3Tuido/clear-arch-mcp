@@ -2,7 +2,7 @@
 import hashlib
 import re
 
-from . import package_edits
+from . import list_edits, package_edits
 
 
 _CODE = re.compile(r"(?<![\x60\\])\x60([^\x60\n]{1,160})\x60(?!\x60)")
@@ -72,6 +72,7 @@ def _key(unit):
 class Replacements:
     def __init__(self):
         self.pairs = {}
+        self.expansions = list_edits.Expansions()
         self.pins = {}
         self.units = {}
         self.commands = {}
@@ -115,7 +116,7 @@ class Replacements:
             return
         self.pairs[page, line] = old, new, base_line
 
-    def bind(self, facts, reviews, limits):
+    def bind(self, facts, reviews, limits, public):
         if not self.pairs and not self.addresses:
             return
         # Use the current parser's classification. A diff alone cannot distinguish
@@ -127,6 +128,8 @@ class Replacements:
                 mentions.setdefault((f["file"], f["line"]), set()).add(d["name"])
             if f["kind"] == "doc.unit" and d.get("section_role") == "history":
                 self.skipped.add((f["file"], d["section"]))
+            if f["kind"] == "doc.unit" and d.get("section_role") == "example":
+                self.expansions.excluded.add((f["file"], d["section"]))
         for f in facts:
             pos = f["file"], f["line"]
             if f["kind"] != "doc.unit":
@@ -147,6 +150,9 @@ class Replacements:
                             and prior.strip() != m[1].strip() and "\x60" + prior + "\x60" not in new
                             and "\x60" + m[1] + "\x60" in d["title"]):
                         self.heading_terms[prior] = pos if prior not in self.heading_terms else None
+            if (pos in self.pairs and d["type"] in ("paragraph", "item") and d["end"] == pos[1]
+                    and public(pos[0]) and (pos[0], d["section"]) not in self.expansions.excluded):
+                self.expansions.observe(pos, *self.pairs[pos][:2], limits)
             if pos not in self.pairs or d["type"] != "paragraph":
                 continue
             old, new, base = self.pairs[pos]

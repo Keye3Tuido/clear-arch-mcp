@@ -440,6 +440,8 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
     features = list(additions.unsupported_features(extras))
     restrictions = features or flags
     units = defaultdict(list)
+    lists = replacements.expansions if replacements and replacements.expansions.pages else None
+    list_units = defaultdict(list)
     public = set()
     if changes.limited:
         limits.add("behavior_budget")
@@ -493,7 +495,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
     option_docs = {p for p, _ in locations}
     for (page, at), info in locations.items():
         yield page, at, info, "public_option"
-    if not (bounds or mirrors or inputs or ranges or mode or exports or properties or counts or options or constructors or hints or paths or runtime or removed or eligible or prose or module
+    if not (lists or bounds or mirrors or inputs or ranges or mode or exports or properties or counts or options or constructors or hints or paths or runtime or removed or eligible or prose or module
             or search or restrictions or removed_env or copies or contracts or requirements or api_rows or recipes or packages):
         return
     heading_links = defaultdict(list)
@@ -543,6 +545,13 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             yield name, line, peer, "previous_text"
         if name in linked and f["kind"] == "doc.unit":
             linked_units[name].append((line, d))
+        if lists and lists.scans(name) and current_manual(name):
+            if f["kind"] == "doc.file":
+                files_by_name[name] = d["hash"]
+            elif (f["kind"] == "doc.unit" and d["type"] in ("paragraph", "item")
+                  and not d.get("section_role") and d.get("prose_spans", ()) is not None
+                  and (name, d["section"]) not in replacements.skipped and (name, d["section"]) not in lists.excluded):
+                list_units[name].append((line, d))
         if f["kind"] == "doc.unit" and name in public and d.get("prose_spans", ()) is not None:
             section = name, d["section"]
             ordinary = d["type"] in ("paragraph", "warning")
@@ -615,13 +624,13 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
                 for match in _CALL.finditer(term):
                     if "call" in hints.get(match[1], ()) and not _private(Path(name)):
                         yield name, line, match[1], "call"
-    if not any((examples, paragraphs, units, linked, api_rows, recipe_blocks, python_blocks, heading_links,
+    if not any((list_units, examples, paragraphs, units, linked, api_rows, recipe_blocks, python_blocks, heading_links,
                 packages, counts, properties, exports, mode, ranges, inputs, mirrors, tables)):
         return
     budget, remaining = 1024 * 1024, 64
     # Existing example checks have first use of the shared read budget.
     def supplemental_only(path):
-        return (path in mirrors or path in tables or path in related_fields) and not any(path in group for group in (
+        return (path in list_units or path in mirrors or path in tables or path in related_fields) and not any(path in group for group in (
             examples, paragraphs, units, linked, api_rows, recipe_blocks, python_blocks, heading_links,
             packages, counts, properties, exports, mode_pages, ranges, inputs))
 
@@ -635,7 +644,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
     copy_pages, copy_bytes = 8, 262144
     for name in sorted(files_by_name, key=priority):
         digest = files_by_name[name]
-        if not (name in related_fields or name in tables or name in python_blocks or name in recipe_blocks
+        if not (name in list_units or name in related_fields or name in tables or name in python_blocks or name in recipe_blocks
                 or name in examples or name in paragraphs or name in units
                 or name in linked or name in api_rows or name in heading_links or name in packages or name in counts
                 or name in properties or name in exports or name in mode_pages or name in ranges or name in inputs or name in mirrors):
@@ -647,7 +656,7 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
         skip_copy = extra and (not copy_pages or copy_bytes <= 0)
         if skip_copy:
             limits.add("source_copy_budget")
-            if name not in tables and name not in related_fields:
+            if name not in tables and name not in related_fields and name not in list_units:
                 continue
             extra = False
         remaining -= 1
@@ -660,6 +669,8 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             limits.add("example_unverified")
             continue
         lines = raw.decode("utf-8-sig").splitlines()
+        if name in list_units:
+            yield from lists.evidence(name, lines, list_units[name], _prose, limits)
         if name in related_fields:
             yield from field_context.evidence(name, lines, related_fields[name], _prose, limits)
         if name in tables:

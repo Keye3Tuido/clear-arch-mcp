@@ -3961,6 +3961,43 @@ class OrdinaryMaintenance(Knowledge):
         self.write("retry.md", "# `retry now` or `retry_now`\n")
         self.assertEqual(hits(), [])
 
+    def test_list_expansion_uses_scope_and_ignores_examples_and_negation(self):
+        base = "Export formats include `PNG` and `JPEG`.\n"
+        peer = "Export formats include PNG and JPEG."
+        tail = ("\n# Formats\n\n" + peer + "\n\nOnly PNG and JPEG are export formats here.\n\n"
+                "Import formats include PNG and JPEG.\n\n```text\n" + peer + "\n```\n\n"
+                "# Examples\n\n" + peer + "\n")
+        self.write("docs/api.md", base + tail)
+        self.write("README.md", "* " + peer + "\n")
+        self.write("packages/other/README.md", peer)
+        self.commit()
+
+        def rows():
+            return [(r["file"], r["line"]) for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_list_expansion"]
+
+        for changed in ("Export formats exclude PNG and JPEG.\n", "Export formats include PNG and GIF.\n",
+                        "Export formats do not include PNG, JPEG or GIF.\n"):
+            self.write("docs/api.md", changed + tail)
+            self.assertFalse(rows())
+        revised = "Export formats include `PNG`, `JPEG` and `GIF`.\n"
+        self.write("docs/api.md", revised + tail)
+        self.assertCountEqual(rows(), [("docs/api.md", 5), ("README.md", 1)])
+        self.write("README.md", "* " + revised)
+        self.assertEqual(rows(), [("docs/api.md", 5)])
+        self.write("docs/api.md", revised + tail.replace(peer, revised.strip(), 1))
+        self.assertFalse(rows())
+
+    def test_list_expansion_in_chinese_checks_shared_subject_and_bounds_output(self):
+        self.write("docs/api.md", "导出格式支持 CSV 和 TSV。\n")
+        self.write("README.md", "导入格式支持 CSV 和 TSV。\n\n" + "导出格式支持 CSV、TSV。\n\n" * 10)
+        self.commit()
+        self.write("docs/api.md", "导出格式支持 CSV、TSV 和 JSON。\n")
+        docs = self.view()
+        rows = [r for r in docs["maintenance"]["items"] if r["action"] == "review_list_expansion"]
+        self.assertEqual([r["line"] for r in rows], list(range(3, 19, 2)))
+        self.assertIn("document_edit_budget", docs["discovery_limits"])
+
     def test_previous_text_is_paged_and_reports_incomplete_comparisons(self):
         body = "导出报告须经过负责人复核并确认签字，测试环境除外。"
         for i in range(14):

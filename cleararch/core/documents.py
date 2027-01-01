@@ -408,7 +408,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
                                                     navigation.current_manual, limits))
     reviews.extend(member_lists.reviews(members, facts, read_contract, files, navigation.current_manual, limits,
                                        code, lines))
-    replacements.bind(facts, reviews, limits)
+    replacements.bind(facts, reviews, limits, navigation.current_manual)
     reviews.extend(reference_review.review(root, base, facts, references, hunks, limits, replacements))
     replacements.pairs.clear()
     if removed_read:

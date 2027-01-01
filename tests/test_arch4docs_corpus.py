@@ -1044,6 +1044,39 @@ class HistoricalChanges(Documents):
         return [r for r in docs.get("maintenance", {}).get("items", [])[:10]
                 if r["action"].startswith("review_script_")]
 
+    def test_yargs_list_expansion_checks_untouched_sibling_and_readme(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "yargs"
+        if not repo.is_dir():
+            self.skipTest("requires yargs under ARCH4DOCS_HISTORY")
+        rev = "34d833aab18553aedee4b6cf5c1ad752eb8b8427"
+        page = "docs/api.md"
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        def hits():
+            rows, offset = [], 0
+            while True:
+                docs = service.context(self.root, doc_offset=offset)["architecture"]["documents"]
+                work = docs.get("maintenance", {})
+                rows.extend((r["file"], r["line"]) for r in work.get("items", [])
+                            if r["action"] == "review_list_expansion")
+                offset += len(work.get("items", []))
+                if not work.get("items") or offset >= work["total"]:
+                    return rows
+
+        for path in (page, "README.md"):
+            self.write(path, read(rev + "^", path))
+        self.commit()
+        lines = read(rev + "^", page).splitlines(keepends=True)
+        lines[353] = b"Enable completion for commands and options in Bash, Zsh and Fish.\n"
+        self.write(page, b"".join(lines))
+        self.assertCountEqual(hits(), [("README.md", 40), (page, 1566)])
+        self.write(page, read(rev, page))
+        self.assertEqual(hits(), [("README.md", 40)])
+        self.write("README.md", read(rev, "README.md").replace(b"Bash and Zsh", b"Bash, Zsh and Fish"))
+        self.assertFalse(hits())
+
     def test_yargs_methods_entry(self):
         row, = self._yargs_methods("4ae5f5742e2ce7bd9d7b18f3de25c90a938e5cc3",
                                    ["browser.mjs", "lib/platform-shims/browser.mjs"], "docs/browser.md")

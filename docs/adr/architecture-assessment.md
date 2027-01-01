@@ -30,11 +30,11 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-01 | auto | pass | dependencies point at more stable components |
 | MET-02 | measure | info | stability and abstractness per component |
 | MET-03 | auto | warn | 1 components above the D limit |
-| MET-04 | measure | warn | D mean 0.24, variance 0.01, outliers: cleararch-domain |
+| MET-04 | measure | warn | D mean 0.25, variance 0.01, outliers: cleararch-domain |
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 2 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 4 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -72,7 +72,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 - **CMP-04** `{"change_log":true,"found":["CHANGELOG.md","pyproject.toml"],"version_file":true}`
 - **CMP-05** See full assessment for detailed metrics.
 - **MET-02** See full assessment for detailed metrics.
-- **MET-04** `{"mean":0.245,"outliers":["cleararch-domain"],"variance":0.008}`
+- **MET-04** `{"mean":0.246,"outliers":["cleararch-domain"],"variance":0.007}`
 - **MET-07** `{"changes":[{"component":"cleararch-integrations","current":0.296,"delta":0.138,"previous":0.158,"rule":"MET-07","since":"v1.0.0"}],"compared_to":"v1.0.0","saved":["v1.0.0"],"saved_total":1}`
 - **STR-01** `{"component_names":["adapters","bin","cleararch","core","data","docs","domain","infra","integrations","plugins","scripts","templates"],"technical":["core"],"technical_ratio":0.08}`
 - **STR-02** `{"components":13,"components_with_public_entry":[]}`
@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 分开呈现导入位置、测试位置和相关标题 Reason: 调用者可直接检查候选来源，无需了解内部名称解析和遍历方式。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 通过新模块补充文档候选，复用现有测试差异 Reason: 领域清单将两类候选置于失效引用之后，不改变依赖边或评分逻辑。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 脚本接口识别独立于清单排序 Reason: 脚本模块关联方法、测试调用和直接导入，文档入口提供已有事实，输出层仅展示核对位置。
-- **DEP-07** [evidence matches] (2027-01-01, agent): 入口和方法提示只传递公开名称及文件位置 Reason: 导入边与测试差异均在核心层处理。展示及清单只接收普通字典、列表和标量。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 共享项数区分完整旧选项对与同页单项线索 Reason: 使用者可以根据证据强弱核对适用范围，无需解析内部候选集合。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 独立扩充模块复用现有候选清单 Reason: 文档领域只登记一种已有结构的候选，不改变依赖判定、评分或持久索引。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 单行修订与范围比较各自独立 Reason: 差异入口负责定位，列表模块负责识别扩充及相近说明，导航复用原有摘要校验和文件读取额度。
+- **DEP-07** [evidence matches] (2027-01-01, agent): 列表扩充只输出两个位置和共享项数 Reason: 差异原文与词集合留在本次核心分析，接口不保存或透传旧段落。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 仅在本轮复用已读取的签名字节，保持现有缓存失效条件 Reason: 新增读取结果按请求传递，不加入全局状态。保留现有单项缓存的根路径、对象和内容摘要校验。Typer额外读取61806字节。

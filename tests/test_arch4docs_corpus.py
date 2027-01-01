@@ -1087,6 +1087,37 @@ class HistoricalChanges(Documents):
         self._source_copy("execa", "e8bab97df3e054eff65ecf28d161d3952c6b25e3", "types/ipc.d.ts",
                           "docs/api.md", [(145, 57, "paragraph"), (314, 91, "paragraph")])
 
+    def test_framework_asset_notices_separate_icons_from_bundles(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "django-rest-framework"
+        if not repo.is_dir():
+            self.skipTest("requires django-rest-framework under ARCH4DOCS_HISTORY")
+        rev = "a17a4472e193845bfcab5114b8f8e81a503e4eaa"
+        notice, icons = "licenses/bootstrap.md", "licenses/bootstrap-icons.md"
+        css = "rest_framework/static/rest_framework/css/bootstrap.min.css"
+
+        def restore(version, path):
+            self.write(path, subprocess.check_output(["git", "-C", repo, "show", version + ":" + path]))
+
+        def reviews():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [r for r in docs["maintenance"]["items"] if r["action"].startswith("review_asset_")]
+
+        for path in (notice, css):
+            restore(rev + "^", path)
+        self.commit()
+        restore(rev, css)
+        for name in ("check-lg", "chevron-right", "pencil", "plus-lg", "search", "wrench", "x-lg"):
+            restore(rev, f"rest_framework/templates/rest_framework/icons/{name}.svg")
+        bundle, family = reviews()
+        self.assertEqual((bundle["file"], bundle["notice_edited"]), (notice, False))
+        self.assertEqual((family["asset_count"], family["status"]), (7, "candidate"))
+        self.assertNotIn("notice_candidate", family)
+        for path in (notice, icons):
+            restore(rev, path)
+        bundle, family = reviews()
+        self.assertTrue(bundle["notice_edited"])
+        self.assertEqual(family["notice_candidate"], icons)
+
     def test_framework_template_table_variant(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "django-rest-framework"
         if not repo.is_dir():

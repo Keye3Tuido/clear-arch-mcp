@@ -6,7 +6,7 @@ from pathlib import Path
 from cleararch.domain import doc_comparison, doc_plan, documents, knowledge
 from cleararch.domain.model import Violation
 
-from . import (additions, behavior, call_examples, deprecations, doc_relations, document_edits, navigation,
+from . import (additions, asset_notices, behavior, call_examples, deprecations, doc_relations, document_edits, navigation,
                error_contracts, input_policy, option_lists, option_scope, ports, project_metadata, public_options, reference_review,
                return_contracts, site_navigation, source_copies, table_variants)
 from .graph import Dep, Graph
@@ -477,6 +477,7 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         reviews, limits = [], set()
         if ordinary and cross_file:
             changes.changed_sources = dirty
+            reviews.extend(asset_notices.reviews(root, facts, dirty, doc_base, navigation.current_manual, limits))
             reviews.extend(navigation.policy_reviews(facts, dirty & graph.files, limits))
             reviews.extend(call_examples.series_reviews(facts, dirty & graph.files, navigation.current_manual, limits))
         replacements = document_edits.Replacements()

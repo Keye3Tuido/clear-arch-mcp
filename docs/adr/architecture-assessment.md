@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 4 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 1 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 按手册复核需求提供表头、参照行和差异列 Reason: 调用方接收可直接定位的行列与复核信号，不接触 Python 解析树、Git 实现或表格正文。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 通过现有 evidence 通道增加表格复核 Reason: 独立匹配器复用已验证手册和分页，调整领域排序以免明确表键被弱引用挤出首页。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 条件变体定位由单独模块负责 Reason: 表格语义只服务维护复核，读取仍由原有路径控制，排序和呈现各在原层。
-- **DEP-07** [evidence matches] (2027-01-01, agent): 边界只传递候选位置和列号 Reason: Python AST 留在表格匹配模块，领域排序和输出仅接收基本类型，不传递节点、单元格正文或框架对象。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 分开提供同名声明复核和图标来源查证 Reason: 调用方只需要定位已有声明、图标组及可选候选，不能将文件名巧合解释为许可判断。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 沿用现有复核清单扩展来源提示 Reason: 只在普通跨文件维护入口注册新检查，复用原有存储和 Git 接口，不改变关系或严重级别。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 把资源声明定位集中在独立模块 Reason: 声明范围、资源分组及预算都服务于第三方来源复核。领域排序与界面不解析图标。
+- **DEP-07** [evidence matches] (2027-01-01, agent): 资源复核仅输出相对路径、数量与编辑状态 Reason: Git 列表与 SVG 内容在模块内消费，输出层不接收文件句柄、文档正文或框架对象。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 仅在本轮复用已读取的签名字节，保持现有缓存失效条件 Reason: 新增读取结果按请求传递，不加入全局状态。保留现有单项缓存的根路径、对象和内容摘要校验。Typer额外读取61806字节。

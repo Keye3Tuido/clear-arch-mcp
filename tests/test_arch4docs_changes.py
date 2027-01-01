@@ -749,6 +749,50 @@ class StatementRoles(Knowledge):
 
 
 class OrdinaryMaintenance(Knowledge):
+    def test_asset_notices_respect_catalog_scope_and_keep_new_icons_separate(self):
+        self.write("ui/notices/atlas.md", "Attribution\n")
+        self.write("ui/static/atlas.min.css", "body{}")
+        self.write("ui/static/icons/old.svg", '<svg class="zz zz-old"/>')
+        self.commit()
+        self.write("ui/static/atlas.min.css", "body{width:100%}")
+        self.write("ui/static/atlas.bundle.min.js", "void 0")
+        self.write("other/atlas.min.css", "body{}")
+        self.write("ui/static/atlas-test.min.js", "void 0")
+        self.write("ui/static/icons/old.svg", '<svg class="zz zz-old" aria-hidden="true"/>')
+        self.write("ui/static/icons/one.svg", '<svg class="zz zz-one"/>')
+        self.write("ui/static/icons/two.svg", '<svg class="yy yy-two"/>')
+        self.write("ui/static/icons/map.svg", '<!-- <svg class="zz zz-map"/> -->')
+
+        def notices(*args):
+            return [r for r in self.view(*args).get("maintenance", {}).get("items", [])
+                    if r["action"].startswith("review_asset_")]
+
+        bundle, = notices()
+        self.assertEqual((bundle["file"], bundle["asset_count"], bundle["notice_edited"]),
+                         ("ui/notices/atlas.md", 2, False))
+        self.write("ui/static/icons/two.svg", '<svg width="12" class="zz zz-two"/>')
+        bundle, family = notices()
+        self.assertEqual((family["action"], family["asset_count"]), ("review_asset_origin", 2))
+        self.assertNotIn("notice_candidate", family)
+        self.assertNotIn("target", family)
+        self.write("ui/notices/atlas.md", "Updated attribution\n")
+        self.write("ui/notices/vector-icons.md", "Source pending\n")
+        bundle, family = notices()
+        self.assertTrue(bundle["notice_edited"])
+        self.assertEqual(family["notice_candidate"], "ui/notices/vector-icons.md")
+        self.assertEqual(notices("ui/notices/atlas.md"), [])
+        self.write("ui/notices/other-icons.md", "Different source\n")
+        self.assertNotIn("notice_candidate", notices()[1])
+
+    def test_asset_notices_bound_git_queries_and_skip_unrelated_assets(self):
+        self.write("README.md", "Overview\n")
+        self.commit()
+        for i in range(33):
+            self.write(f"icons/a{i}.svg", f'<svg class="xx xx-a{i}"/>')
+        self.assertNotIn("asset_notice_budget", self.view().get("discovery_limits", []))
+        self.write("licenses/atlas.md", "Source\n")
+        self.assertIn("asset_notice_budget", self.view()["discovery_limits"])
+
     def test_table_variant_uses_header_and_distinguishes_reversed_conditions(self):
         self.write("views.py", "def render(opts, compact):\n    return opts\n")
         table = "| Type | layout | Options |\n| --- | --- | --- |\n"

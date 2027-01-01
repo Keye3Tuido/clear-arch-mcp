@@ -43,7 +43,7 @@ def resource_identity(source, detail):
     literal = raw.partition("#")[0].partition("?")[0]
     if not literal:
         return None
-    path = _path(source, literal)
+    path = _path("" if detail.get("syntax") == "include" else source, literal)
     if not path:
         return None
     if not embedded and posixpath.splitext(path)[1].lower() in ("", ".md", ".markdown", ".mdown", ".mkd"):
@@ -155,7 +155,7 @@ class Index:
         before, _, fragment = raw.partition("#")
         literal = before.partition("?")[0]
         wiki = detail["syntax"] == "wiki"
-        path = _path(src, literal)
+        path = _path("" if detail["syntax"] == "include" else src, literal)
         if path is None:
             return {"status": "outside"}
         if wiki and literal:

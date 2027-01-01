@@ -189,6 +189,15 @@ class Maintenance(Documents):
             self.plan("guide.md", output_dir=str(out), apply_token=plan["apply_token"])
             self.assertEqual((out / "guide.md").read_bytes(), path.read_bytes())
 
+    def test_repair_include_keeps_project_relative_path_and_highlights(self):
+        src = self.write("docs/guide.md", b"# Guide\r\n\r\n{* demo/old.py hl[1,2:3] *}\r\n")
+        self.write("new/item.py", "a = 1\nb = 2\nc = 3\n")
+        args = {"actions": ["repair"], "moves": {"demo/old.py": "new/item.py"}}
+        plan = self.plan("docs/guide.md", **args)
+        self.assertEqual(set(plan["resources"]), {"docs/guide.md", "new/item.py"})
+        self.plan("docs/guide.md", apply_token=plan["apply_token"], **args)
+        self.assertEqual(src.read_bytes(), b"# Guide\r\n\r\n{* new/item.py hl[1,2:3] *}\r\n")
+
     def test_repair_changes_only_destinations_and_reuses_reference_definitions(self):
         original = """# Guide
 

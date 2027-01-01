@@ -997,6 +997,80 @@ class OrdinaryMaintenance(Knowledge):
         self.assertIn("behavior_budget", docs["discovery_limits"])
         self.assertNotIn("review_policy_scope", str(docs))
 
+    def test_include_uses_root_and_checks_changed_parameter_highlights(self):
+        path = "src/demo01.py"
+        page = "docs/intro.md"
+        body = "# Guide\n\n{* src/demo01.py hl[2] *}\n"
+        self.write(path, "@command()\ndef run(x: int): pass\n")
+        self.write("docs/" + path, "pass\n")
+        self.write(page, body)
+        self.commit()
+        self.write(path, "@command()\ndef run(\n    x: int,\n): pass\n")
+        data, summary = reports.context(self.root, ())
+        self.assertIn("compare parameter lines 3", summary)
+        for report in (data, self.check(scope="changed")):
+            hit = report["architecture"]["documents"]["maintenance"]["items"][0]
+            self.assertEqual((hit["target"], hit["file"], hit["line"], hit["parameter_lines"]), (path, page, 3, [3]))
+        self.assertTrue(any(d.src == page and d.dst == path and d.kind == "doc_embed" for d in self.graph()[0].deps))
+        self.write(page, body.replace("[2]", "[1]"))
+        self.assertEqual(self.view()["maintenance"]["items"][0]["parameter_lines"], [3])
+        self.write(page, body.replace("[2]", "[3]"))
+        self.assertNotIn("parameter_lines", str(self.view()))
+        for selector in ("1,3:5", "3:2"):
+            self.write(page, body.replace("[2]", "[" + selector + "]"))
+            self.assertEqual(self.view()["maintenance"]["items"][0]["example_lines"], 4)
+        self.write(page, body.replace("[2]", "[1,3:4]"))
+        self.assertNotIn("example_lines", str(self.view()))
+
+    def test_include_skips_literal_private_and_ambiguous_examples(self):
+        snippet = "{* examples/step01.py hl[1] *}\n"
+        self.write("docs/start.md", "```md\n" + snippet + "```\n\n{* ../escape.py *}\n\n"
+                   "{* config/local.py hl[2] *}\n\n{* .env *}\n\n{* examples/step01.py hl[bad] *}\n")
+        self.write("config/local.py", "x = 1\n")
+        for n in (1, 2):
+            self.write(f"examples/step0{n}.py", "pass\n")
+        self.write("guide.md", snippet + "\n" + snippet.replace("01", "02"))
+        self.commit()
+        self.write("examples/step03.py", "pass\n")
+        rows = self.view()["maintenance"]["items"]
+        hit, = [r for r in rows if r["action"] == "review_example_series"]
+        self.assertEqual((hit["file"], hit["target"]), ("guide.md", "examples/step03.py"))
+        graph = self.graph()[0]
+        self.assertFalse(any(d.src == "docs/start.md" and d.kind == "doc_embed" for d in graph.deps))
+        self.assertFalse(any(d.dst == "examples/step03.py" and d.kind == "doc_embed" for d in graph.deps))
+        self.write("other.md", snippet)
+        self.assertIn("review_example_series", str(self.view()))
+        self.write("other.md", snippet + "\n" + snippet.replace("01", "02"))
+        self.assertNotIn("review_example_series", str(self.view()))
+        self.write("guide.md", snippet + "\n" + snippet.replace("01", "03"))
+        self.assertNotIn("review_example_series", str(self.view()))
+
+    def test_include_highlight_removal_is_distinct_from_retargeting_lines(self):
+        self.write("src/job.py", "x = 0\ny = 1\n")
+        self.write("docs/guide.md", "{* src/job.py hl[1] *}\n")
+        self.commit()
+        self.write("docs/guide.md", "{* src/job.py hl[2] *}\n")
+        self.assertNotIn("review_removed_references", str(self.view()))
+        self.write("docs/guide.md", "{* src/job.py *}\n")
+        self.assertEqual(self.view()["maintenance"]["items"][0]["removed"], {"highlight": 1})
+        self.assertIn("lost its highlight selection", reports.context(self.root, ())[1])
+
+    def test_include_prioritizes_distinct_pages_and_bounds_source_reads(self):
+        for n in range(34):
+            self.write(f"samples/s{n}.py", "pass\n")
+        self.write("a.md", "\n\n".join("{* samples/s%d.py hl[1] *}" % n for n in range(33)))
+        self.write("b.md", "{* samples/s33.py hl[1] *}\n")
+        self.commit()
+        for n in range(34):
+            self.write(f"samples/s{n}.py", "print(1)\n")
+        docs = self.view()
+        self.assertIn("highlight_budget", docs["discovery_limits"])
+        rows = docs["maintenance"]["items"]
+        self.assertEqual({r["file"] for r in rows[:2]}, {"a.md", "b.md"})
+        for offset in (12, 24):
+            rows.extend(self.view(offset=offset)["maintenance"]["items"])
+        self.assertEqual(len({r["target"] for r in rows if r.get("match") == "include"}), 34)
+
     def test_mode_output_joins_a_definition_and_its_reverse_link(self):
         code = "export const drivers = {\n  fileSink: data => Archive.open(data),\n};\n"
         rule = ("## Record mode\n\nReaders may return a number or a `Buffer`. With `recordMode` set to `true`, "

@@ -167,6 +167,8 @@ python -m unittest discover -s tests -t .
 
 ### Arch4Docs 的测试语料
 
+[内嵌示例与高亮复测](docs/arch4docs.md#内嵌示例与高亮复测) 使用 Typer [897c47011](https://github.com/fastapi/typer/commit/897c470114d1e2d599994d732d66267489b3db30) 和 [9038e2637](https://github.com/fastapi/typer/commit/9038e26370daf38cb29ac4ec4ccc6acc469390af) 与各自父版本的数值、帮助教程及示例（[MIT](https://github.com/fastapi/typer/blob/9038e26370daf38cb29ac4ec4ccc6acc469390af/LICENSE)）。仅从本地 Git 读取并解析，不执行或分发上游代码及手册。将 `ARCH4DOCS_HISTORY` 指向包含 `typer` 仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_typer_include_highlights_and_numbered_siblings`。
+
 [第九批首次修订评测](docs/arch4docs.md#第九批首次修订评测) 使用 [Got 416781963](https://github.com/sindresorhus/got/tree/4167819633e1f340d1279e35a9996676dcbbc35f)（[MIT](https://github.com/sindresorhus/got/blob/4167819633e1f340d1279e35a9996676dcbbc35f/license)）和 [Typer a58230023](https://github.com/fastapi/typer/tree/a5823002313021dc32e2848a6e69e5703dbd82da)（[MIT](https://github.com/fastapi/typer/blob/a5823002313021dc32e2848a6e69e5703dbd82da/LICENSE)）各自的 Git 历史。每仓选取五次生产代码与公开文档同改的提交和一次无 Markdown 改动的对照，核对跨页说明、示例与发布记录。仅在本地临时副本解析和比较，不运行或分发上游程序及资料。
 
 [模式与输出类型复测](docs/arch4docs.md#模式与输出类型复测) 使用 Execa [5ea2900](https://github.com/sindresorhus/execa/commit/5ea2900f0dc5cf547da41c428652312632876744) 与父版本的流适配器、API、流和转换手册（[MIT](https://github.com/sindresorhus/execa/blob/5ea2900f0dc5cf547da41c428652312632876744/license)）。测试只从本地 Git 读取文件，不执行或分发上游程序及手册。将 `ARCH4DOCS_HISTORY` 指向包含 `execa` 仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_execa_mode_output_retains_string_case_until_duplex_is_covered`。

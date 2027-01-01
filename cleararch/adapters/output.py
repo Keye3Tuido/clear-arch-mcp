@@ -123,6 +123,10 @@ def _architecture(data: dict) -> list[str]:
                     lines.append("Partial constructor comparison. Check remaining signatures and examples.")
                 if "behavior_budget" in limits:
                     lines.append("Partial comparison of behavior limits, comments and manual paragraphs. Check remaining scope.")
+                if "highlight_budget" in limits or "highlight_unverified" in limits:
+                    lines.append("Some included examples could not be checked. Verify their highlighted lines.")
+                if "example_series_budget" in limits:
+                    lines.append("Too many numbered files changed to infer example series. Check their guides.")
                 if "document_edit_budget" in limits:
                     lines.append("Partial comparison of replaced lines. Check other pages for remaining copies.")
                 if "reference_unverified" in limits:
@@ -221,9 +225,21 @@ def _architecture(data: dict) -> list[str]:
                         marker += f" [local index {row['index_file']}:{row['index_start']}-{row['index_end']}]"
                     if "site_line" in row:
                         marker += f" [site entry {row['site_line']}, group {row['site_group']}]"
-                    if row["action"] == "review_removed_terms":
+                    if row["action"] == "review_example_series":
+                        marker += " [compare this numbered example with the series on this page before including it]"
+                    elif row.get("match") == "include":
+                        marker += " [included example]"
+                        if "highlight" in row:
+                            marker += f" [highlight {row['highlight']}]"
+                        if "example_lines" in row:
+                            marker += f" [invalid range in {row['example_lines']}-line example]"
+                        if "parameter_lines" in row:
+                            marker += f" [compare parameter lines {', '.join(map(str, row['parameter_lines']))}]"
+                    elif row["action"] == "review_removed_terms":
                         marker += f" [check {row['removed_count']} omitted list terms at Git base line {row['base_lines'][0]}]"
                     elif row["action"] == "review_removed_references":
+                        if row.get("removed", {}).get("highlight"):
+                            marker += " [included example lost its highlight selection]"
                         marker += f" [compare Git base lines {', '.join(map(str, row['base_lines']))}]"
                         if extra := row.get("additional_base_lines"):
                             marker += f" [{extra} more lines in diff]"

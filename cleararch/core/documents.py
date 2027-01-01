@@ -99,6 +99,9 @@ def wiki_affected(root, graph, selected, base, notes):
 def bind_link(index, fact, endpoints):
     """Use identical source ranges when checking a project and a proposed document edit."""
     data = fact["detail"]
+    if data.get("syntax") == "include" and not navigation.public_document(data["raw"]):
+        data.update(status="outside")
+        return
     data.update(index.bind(fact["file"], data))
     if (data.get("target_line") is not None and data["target"] in endpoints.files
             and data["target"] not in index.docs):
@@ -364,6 +367,7 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
         if ordinary and cross_file:
             changes.changed_sources = dirty
             reviews.extend(navigation.policy_reviews(facts, dirty & graph.files, limits))
+            reviews.extend(call_examples.series_reviews(facts, dirty & graph.files, navigation.current_manual, limits))
         replacements = document_edits.Replacements()
         edited = (_edited_units(root, graph, facts, dirty & graph.files, doc_base, hints, returns, candidates, changes,
                                 reviews, limits, replacements) if ordinary and dirty and doc_base else set())
@@ -412,7 +416,12 @@ def describe(root, graph, selected, lookup=None, doc_base=None):
                                                    lambda p: ports.storage().source(root, Path(p), 131072),
                                                    lambda p: navigation.public_manual(p) or p in published,
                                                    limits))
+        highlights = call_examples.highlight_checks(
+            facts, dirty, edited, navigation.current_manual,
+            lambda p, size: ports.storage().source(root, Path(p), size) if navigation.code_paths([p]) else b"",
+            limits) if ordinary and dirty else {}
         if work := doc_plan.maintenance(facts, scope, query, offset, cross_file=cross_file, leads=leads,
+                                        highlights=highlights, changed_targets=dirty,
                                         edited=edited, mentions=mentions, evidence=evidence, reviews=reviews,
                                         manual_edits=changes.manual_edits,
                                         base_missing_anchors=replacements.base_missing_anchors,

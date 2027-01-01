@@ -15,6 +15,10 @@ import claims
 import markup
 
 _INERT = {"metadata", "comment", "literal", "opaque"}
+_INCLUDE = re.compile(
+    r" {0,3}\{\*[ \t]+((?:[\w-][\w.-]*/)*[\w-][\w.-]*\.\w{1,12})"
+    r"(?:[ \t]+hl\[([1-9]\d{0,6}(?::[1-9]\d{0,6})?(?:,[1-9]\d{0,6}(?::[1-9]\d{0,6})?){0,31})\])?"
+    r"[ \t]+\*\}[ \t]*")
 _OPTION_SUBJECT = re.compile(
     r"(?:(?:note|warning|注意|警告)[:：]\s*)?(?:this (?:option|setting|parameter)\b|[此该本](?:选项|设置|参数))", re.I)
 _RUNTIME = re.compile(
@@ -326,6 +330,13 @@ def _facts(path, digest, content):
         if pending_limits is not None:
             claims.track_limits(pending_limits, unit.get("propositions"), body, start + 1)
         yield {"file": path, "line": start + 1, "kind": "doc.unit", "detail": unit}
+        if kind == "paragraph" and "{*" in body:
+            for n in range(start, end):
+                if len(lines[n]) <= 768 and (match := _INCLUDE.fullmatch(lines[n])):
+                    include = {"role": "embed", "syntax": "include", "raw": match[1], "column": match.start(1) + 1}
+                    if match[2]:
+                        include["highlight"] = match[2]
+                    yield {"file": path, "line": n + 1, "kind": "doc.link", "detail": include}
         if kind in _INERT:
             continue
         # A quoted heading is addressable, but must not start a new document

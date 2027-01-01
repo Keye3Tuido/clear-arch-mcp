@@ -120,17 +120,18 @@ def release_notes(facts, sources, dirty, edited, public, limits):
 def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edited=(), mentions=(),
                 evidence=(), resources=(), gaps=(), unlisted=(), options=(), reviews=(), lost_anchors=None,
                 base_missing=(), base_missing_anchors=(), incoming_anchors=(), base_unresolved=(),
-                manual_edits=(), added_names=()):
+                manual_edits=(), added_names=(), highlights=None, changed_targets=()):
     """Direct evidence for an ordinary change. Never promote spelling matches to edges."""
     terms = {word.strip("`").casefold() for word in query.split()[:8]
              if 2 <= len(word) <= 100 and word.strip("`").replace(".", "_").isidentifier()}
     if not focus and not terms:
         return None
     buckets = {k: [] for k in ("edited_risk", "remaining_copy", "review_navigation", "repair_reference", "recheck_relation",
-                               "resolve_conflict", "disambiguate", "module_format", "direct", "review_resource",
+                               "resolve_conflict", "disambiguate", "highlight", "include", "module_format", "direct", "review_resource",
                                "revised_contract", "review_addition", "related_name", "heading", "option", "behavior", "constraint",
                                "compare", "sync", "possible_use", "review_proposition", "other_mentions",
                                "edited_names", "archive", "base_missing")}
+    include_pages = set()
     priority = deferred = deferred_anchors = deferred_labels = edited_names = 0
     seen = set()
     for f in facts:
@@ -180,6 +181,9 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
         former = (lost_anchors.get((name, line, target, data.get("fragment")))
                   if status == "missing-anchor" and lost_anchors else None)
         direct = bool(former) or (name, line) in edited or (target, data.get("target_line")) in edited
+        include = action == "constraint" and data.get("syntax") == "include"
+        if include and target in changed_targets and not terms:
+            direct = True
         urgent = action in {"repair_reference", "recheck_relation", "resolve_conflict", "disambiguate"}
         archived = action == "possible_use" and not terms and name not in focus and is_archive(name)
         existing = (action == "repair_reference" and status == "missing-file" and target not in focus
@@ -199,12 +203,23 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
             bucket = buckets["base_missing"]
         elif urgent and direct:
             bucket = buckets["edited_risk"]
+        elif include and direct:
+            if highlights and (name, line) in highlights:
+                bucket = buckets["highlight"]
+            else:
+                bucket = buckets["direct" if name in include_pages else "include"]
+            include_pages.add(name)
         elif not urgent and (direct or changed_name):
             bucket = buckets["direct" if direct else "related_name"]
         if archived:
             bucket = buckets["archive"]
         if len(bucket) < offset + _PAGE:
             row = {"file": name, "line": line, "action": action}
+            if include:
+                row["match"] = "include"
+                if data.get("highlight"):
+                    row["highlight"] = data["highlight"]
+                    row.update((highlights or {}).get((name, line), {}))
             if existing:
                 row["base_missing_file"] = True
             if old_label:
@@ -232,7 +247,10 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
         addition = row["action"] in ("review_deprecation", "review_option_scope", "review_command_option",
                                      "review_function_options", "review_callback_type", "review_behavior_limit",
                                      "review_policy_scope", "review_property_state", "review_git_revision")
-        buckets["review_addition" if addition else "edited_risk"].append(row)
+        if row["action"] == "review_example_series":
+            buckets["direct"].append(row)
+        else:
+            buckets["review_addition" if addition else "edited_risk"].append(row)
     for row in options:
         seen.add((row["file"], row["line"], row["action"], row["target"], None, None))
         priority += 1
@@ -373,7 +391,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
     if seen:
         rows = [r for group in buckets.values() for r in group]
         result = {"total": len(seen), "items": rows[offset:offset + _PAGE]}
-        cues = ("edited_risk", "remaining_copy", "review_navigation", "module_format", "direct", "review_resource", "review_addition",
+        cues = ("edited_risk", "remaining_copy", "review_navigation", "highlight", "include", "module_format", "direct", "review_resource", "review_addition",
                 "related_name", "heading", "option", "behavior", "revised_contract")
         if deferred:
             result["base_missing_total"] = deferred

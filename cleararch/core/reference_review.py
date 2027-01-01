@@ -61,7 +61,7 @@ def previous(root, base, paths, *, missing=None, supplemental=()):
 def relevant(row):
     """Screen diff lines only. Interpret markup with the same parser as the current file."""
     if row.startswith("-") and any(token in row.lower() for token in (
-            "[", "]", "<", "://", "mailto:", "src", "href", "poster", "data=")):
+            "[", "]", "{*", "<", "://", "mailto:", "src", "href", "poster", "data=")):
         return True
     return any(token in row for token in ("\x60\x60\x60", "~~~", "<!--", "-->"))
 
@@ -73,6 +73,8 @@ def _references(facts):
             continue
         if key := documents.resource_identity(f["file"], f["detail"]):
             refs.setdefault(key, f["line"])
+            if f["detail"].get("syntax") == "include" and f["detail"].get("highlight"):
+                refs.setdefault(("highlight", key[1], ""), f["line"])
     return refs
 
 

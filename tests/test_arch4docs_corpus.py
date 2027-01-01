@@ -1011,6 +1011,39 @@ class HistoricalChanges(Documents):
         self.write("docs/errors.md", read(rev, "docs/errors.md"))
         self.assertFalse(hits())
 
+    def test_typer_include_highlights_and_numbered_siblings(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "typer"
+        if not repo.is_dir():
+            self.skipTest("requires typer under ARCH4DOCS_HISTORY")
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        def hits():
+            rows = service.context(self.root)["architecture"]["documents"]["maintenance"]["items"]
+            return [r for r in rows if r.get("target") == src]
+
+        for rev, topic, index in (("897c470114d1e2d599994d732d66267489b3db30", "parameter-types/number", 6),
+                                  ("9038e26370daf38cb29ac4ec4ccc6acc469390af", "arguments/help", 1)):
+            page = "docs/tutorial/" + topic + ".md"
+            folder = "docs_src/" + topic.replace("-", "_")
+            src = f"{folder}/tutorial{index:03}.py"
+            body = read(rev + "^", page)
+            self.write(page, body)
+            for path in subprocess.check_output(
+                    ["git", "-C", repo, "ls-tree", "-r", "--name-only", rev + "^", folder]).decode().splitlines():
+                if path.endswith(".py"):
+                    self.write(path, read(rev + "^", path))
+            self.commit()
+            self.write(src, read(rev, src))
+            if index == 6:
+                self.assertEqual(hits()[0]["action"], "review_example_series")
+                self.write(page, body + b"\n{* " + src.encode() + b" hl[8] *}\n")
+            self.assertEqual(hits()[0]["parameter_lines"], [9 if index == 6 else 10])
+            self.write(page, read(rev, page))
+            self.assertNotIn("parameter_lines", hits()[0])
+            self.assertEqual(hits()[0]["highlight"], "9" if index == 6 else "10")
+
     def test_poetry_git_revision_follows_both_dependency_forms(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "poetry"
         if not repo.is_dir():

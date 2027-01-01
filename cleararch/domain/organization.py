@@ -140,7 +140,7 @@ def _repair(name, lines, facts, moves):
         target = moves[old]
         relative = posixpath.relpath(target, posixpath.dirname(name) or ".")
         suffix = raw[len(re.split(r"[?#]", raw, maxsplit=1)[0]):]
-        url = quote(relative, safe="/-_.") + suffix
+        url = target if d["syntax"] == "include" else quote(relative, safe="/-_.") + suffix
         changes.append({"line": n, "column": col + 1, "before": raw, "after": url,
                         "action": "repair", "old_target": old, "target": target})
     _check_size(changes)
@@ -337,7 +337,7 @@ def _verify_repair(before, after, changes):
             if f["kind"] == "doc.link":
                 key = d.get("target"), d["raw"]
                 replace = original and d["status"] == "missing-file" and key in mapped
-                yield n, d["role"], d["syntax"], mapped[key] if replace else key, (
+                yield n, d["role"], d["syntax"], d.get("highlight"), mapped[key] if replace else key, (
                     "resolved" if replace else d["status"])
 
     if list(structure(before, True)) != list(structure(after, False)):
@@ -369,7 +369,7 @@ def verify(before, after, changes):
             if f["kind"] == "doc.unit" and d["type"] in _PRESERVE | {"heading"}:
                 protected.append((d["type"], d["content"], d["section"]))
             if f["kind"] == "doc.link":
-                dest = tuple(d.get(k) for k in ("raw", "role", "syntax", "target", "fragment", "status"))
+                dest = tuple(d.get(k) for k in ("raw", "role", "syntax", "target", "fragment", "status", "highlight"))
                 if d["role"] == "navigation" and d["status"] == "resolved":
                     navigation[dest] += 1
                 else:

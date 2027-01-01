@@ -110,6 +110,11 @@ def _member(lines, line, after, kind):
                 return
     for i in range(line, min(line + 48, len(lines) - 1)):
         if lines[i].strip() == "*/":
+            if kind == "grouped_condition":
+                declaration = re.fullmatch(r"export (?:type (\w+) =|interface (\w+))\s*\{\s*", lines[i + 1])
+                if declaration:
+                    return declaration[1] or declaration[2], i + 2
+                return
             if kind == "property_prose" and (symbol := re.match(
                     r"export const ([a-zA-Z]\w{1,63}):\s*unique symbol;", lines[i + 1][:512])):
                 return symbol[1], i + 2
@@ -126,6 +131,119 @@ def _member(lines, line, after, kind):
             return
         if any(s in lines[i] for s in ("/*", "*/", "@private", "@internal")):
             return
+
+
+def grouped_condition(rows, path, line, text, limits):
+    """Preserve A and (B or C) as a review cue, not a truth table for the program."""
+    if (not path.endswith((".ts", ".tsx")) or path.endswith((".test-d.ts", ".spec-d.ts"))
+            or len(text) > 1024 or text.count("`") < 6):
+        return
+    for sentence in re.split(r"(?<=[.!?。！？])\s*", text.strip(" *\t")):
+        keys = _CODE.findall(sentence)
+        if len(keys) != 3 or len(set(keys)) != 3 or sentence.count("`") != 6:
+            continue
+        if (_NEGATIVE.search(sentence) or re.search(
+                r"\b(?:unless|except|otherwise|neither|nor)\b|n['’]t\b|不|除非|否则|[?？]", sentence, re.I)):
+            continue
+        pieces = _CODE.split(sentence)[::2]
+        operators = [re.findall(r"\b(?:and|or|either)\b|并且|或者|且|或", part.lower()) for part in pieces]
+        english = (operators == [[], ["and", "either"], ["or"], []]
+                   and re.search(r"\bonly (?:if|when)\b", pieces[0], re.I))
+        chinese = (not operators[0] and not operators[3] and operators[1] in (["并且"], ["且"])
+                   and operators[2] in (["或者"], ["或"]) and "仅当" in pieces[0]
+                   and pieces[1].rstrip().endswith(("（", "(")) and re.search(r"[）)]", pieces[3]))
+        if not english and not chinese:
+            continue
+        if len(rows) >= 8:
+            limits.add("condition_budget")
+            return
+        rows.append((path, line, text, sentence, keys))
+
+
+def _object_fields(block):
+    if (len(block) < 7 or not re.fullmatch(r"```(?:ts|js|json|javascript|typescript)?", block[0].strip())
+            or block[1].strip() != "{" or block[-2].strip() != "}" or block[-1].strip() != "```"):
+        return {}
+    fields = {}
+    for n, row in enumerate(block[2:-2], 2):
+        if row.count("{") != row.count("}") or "/*" in row or "`" in row:
+            return {}
+        if key := re.match(r'^\s*("?)([a-zA-Z]\w{1,63})\1\s*:', row):
+            if key[2] in fields:
+                return {}
+            fields[key[2]] = n
+    return fields
+
+
+def grouped_reviews(rows, facts, read, files, public, limits):
+    if not rows:
+        return
+    pages = {}
+    for path, line, text, sentence, keys in rows:
+        if path not in files:
+            if len(files) >= 4:
+                limits.add("condition_budget")
+                continue
+            files[path] = read(path).decode("utf-8-sig", "replace").splitlines()
+        source = files[path]
+        if not source:
+            limits.add("condition_unverified")
+            continue
+        member = _member(source, line, text, "grouped_condition")
+        if not member:
+            continue
+        name, declaration = member
+        fields = set()
+        comment = False
+        for row in source[declaration:declaration + 128]:
+            if comment or row.lstrip().startswith("/*"):
+                comment = "*/" not in row
+                continue
+            if row.lstrip().startswith("}"):
+                break
+            if "{" in row and "}" not in row:
+                break
+            if key := _PROPERTY.match(row):
+                fields.add(key[1])
+        if not fields.issuperset(keys):
+            continue
+        section = name.removesuffix("Options").casefold()
+        if not section:
+            continue
+        hits = []
+        for fact in facts:
+            d, page, start = fact["detail"], fact["file"], fact["line"]
+            if (fact["kind"] != "doc.unit" or d["type"] != "literal" or d.get("section") != section
+                    or d["end"] - start > 128 or not public(page)):
+                continue
+            if page not in pages:
+                if len(pages) >= 4:
+                    limits.add("condition_budget")
+                    return
+                pages[page] = read(page).decode("utf-8-sig", "replace").splitlines()
+            lines = pages[page]
+            if not lines:
+                limits.add("condition_unverified")
+                continue
+            offsets = _object_fields(lines[start - 1:d["end"]])
+            if not offsets.keys() >= set(keys):
+                continue
+            if hits:
+                hits.clear()
+                break
+            nearby = []
+            for row in lines[d["end"]:d["end"] + 16]:
+                if row.lstrip().startswith(("#", "```", "~~~")):
+                    break
+                nearby.append(row.strip())
+            if sentence in " ".join(nearby):
+                hits.clear()
+                break
+            hits.append(dict(file=page, line=d["end"], action="review_grouped_condition",
+                             target=path, target_line=line, edited_name=name, required_key=keys[0],
+                             alternative_keys=keys[1:], field_lines=[start + offsets[k] for k in keys]))
+        if len(hits) == 1:
+            yield hits[0]
 
 
 def deprecated_member(lines, line, text):

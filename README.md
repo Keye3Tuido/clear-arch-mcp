@@ -167,6 +167,8 @@ python -m unittest discover -s tests -t .
 
 ### Arch4Docs 的测试语料
 
+[组合条件复核](docs/arch4docs.md#组合条件复核) 使用 Got [416781963](https://github.com/sindresorhus/got/commit/4167819633e1f340d1279e35a9996676dcbbc35f) 及其父版本（[MIT](https://github.com/sindresorhus/got/blob/4167819633e1f340d1279e35a9996676dcbbc35f/license)）。将 `ARCH4DOCS_HISTORY` 指向含 `got` 克隆的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges -k grouped_condition`。测试从本地 Git 读取选项声明和重试手册，不执行或分发上游文件。句式筛查还复用下列 MIT 语料的历史，包括 Ky `1feef4d`、Execa `6f856d5`、p-queue `7f272ab` 和 p-retry `ac3c4cd`。
+
 [新增教程复核](docs/arch4docs.md#新增教程复核) 使用 Typer [3b240b5ab](https://github.com/fastapi/typer/commit/3b240b5ab8e493e2b2b1af222ac37a4b09d10fb0) 及其父版本（[MIT](https://github.com/fastapi/typer/blob/3b240b5ab8e493e2b2b1af222ac37a4b09d10fb0/LICENSE)）。将 `ARCH4DOCS_HISTORY` 指向包含 `typer` 克隆的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges -k tutorial_page`。测试从本地 Git 读取导航、两篇相邻教程、新教程及对应示例，核对补页前后的提示。仓库不附带上游原件，测试不运行示例或站点插件。
 
 [调用形式与参数迁移](docs/arch4docs.md#调用形式与参数迁移) 复用 Got [d6fb3bda7](https://github.com/sindresorhus/got/commit/d6fb3bda78137b03a57d4ab85be144b9f54f9944)（[MIT](https://github.com/sindresorhus/got/blob/d6fb3bda78137b03a57d4ab85be144b9f54f9944/license)）与 Typer [9038e2637](https://github.com/fastapi/typer/commit/9038e26370daf38cb29ac4ec4ccc6acc469390af)（[MIT](https://github.com/fastapi/typer/blob/9038e26370daf38cb29ac4ec4ccc6acc469390af/LICENSE)）及其父版本。将 `ARCH4DOCS_HISTORY` 指向含 `got` 和 `typer` 克隆的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges -k call_form`。只在本地比较声明与手册，不执行或分发上游文件。

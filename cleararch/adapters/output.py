@@ -262,6 +262,10 @@ def _architecture(data: dict) -> list[str]:
                         else:
                             marker += (f" [check {row['edited_name']} type argument vs optional runtime parameter "
                                        f"{row['parameter']}. Keep both forms if supported]")
+                    elif row["action"] == "review_grouped_condition":
+                        left, right = row["alternative_keys"]
+                        marker += (f" [verify {row['required_key']} AND ({left} OR {right})"
+                                   f" against fields at {', '.join(map(str, row['field_lines']))}]")
                     elif row["action"] == "review_test_conditions":
                         marker += (f" [compare {row['edited_name']} in {row['test_file']}:"
                                    f"{row['positive_line']} and {row['negative_line']}. "

@@ -1562,6 +1562,39 @@ class OrdinaryMaintenance(Knowledge):
         self.write("guide.md", "# Option\n\n" + bad)
         self.assertIn("review_option_range", str(self.view()))
 
+    def test_grouped_condition_needs_explicit_scope_and_one_complete_object(self):
+        src = "export interface CacheOptions {\n  valid: boolean;\n  hot: boolean;\n  pinned: boolean;\n}\n"
+        block = "# Cache\n\n```js\n{\n  valid: true,\n  hot: false,\n  pinned: true\n}\n```\n"
+        page = "guide.md"
+        self.write("cache.ts", "/**\n * Eligibility.\n */\n" + src)
+        self.write(page, block)
+        self.commit()
+
+        def check(text, declaration=src):
+            self.write("cache.ts", "/**\n * " + text + "\n */\n" + declaration)
+            return [r for r in self.view().get("maintenance", {}).get("items", [])
+                    if r["action"] == "review_grouped_condition"]
+
+        sentence = "Keep an entry only if `valid` and either `hot` or `pinned`."
+        for text in (sentence, "仅当 `valid` 且（`hot` 或 `pinned`）时保留。"):
+            row, = check(text)
+            self.assertEqual((row["required_key"], row["alternative_keys"], row["field_lines"]),
+                             ("valid", ["hot", "pinned"], [5, 6, 7]))
+        for text in (sentence.replace("either ", ""), sentence.replace("hot", "valid"),
+                     sentence.replace("Keep", "Do not keep"), sentence.replace("only if", "if"),
+                     "仅当 `valid` 且 `hot` 或 `pinned` 时保留。"):
+            self.assertFalse(check(text))
+        self.assertFalse(check(sentence, src.replace("export ", "")))
+        self.assertFalse(check(sentence, src.replace("pinned:", "other:")))
+        self.write(page, block.replace("pinned:", "other:"))
+        self.assertFalse(check(sentence))
+        self.write(page, block)
+        self.write("second.md", block)
+        self.assertFalse(check(sentence))
+        self.write("second.md", block.replace("# Cache", "# Other"))
+        self.write(page, block + "\n" + sentence + "\n")
+        self.assertFalse(check(sentence))
+
     def test_condition_pair_requires_public_unambiguous_code_and_contrasting_tests(self):
         src, suite = "packages/a/src/store.ts", "packages/a/test/store.ts"
         page = "packages/a/docs/options.md"

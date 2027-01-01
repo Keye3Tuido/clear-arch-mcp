@@ -185,6 +185,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
     references, hunks = set(), {}
     notices, contracts, forwarded = [], [], {}
     property_rows = []
+    grouped = []
     forms = []
     exports = {}
     page = None
@@ -274,6 +275,7 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
                 if "deprecat" in row.lower() or single and "deprecat" in previous.lower():
                     deprecations.observe(notices, page, number, row[1:], previous[1:] if single else "", limits)
                 return_contracts.requirement(contracts, page, number, row[1:], limits)
+                return_contracts.grouped_condition(grouped, page, number, row[1:], limits)
                 return_contracts.function_options(contracts, page, number, row[1:], limits)
                 if page.endswith(".py"):
                     call_examples.observe(forwarded, page, number, row[1:], limits)
@@ -334,6 +336,8 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
         return raw
 
     reviews.extend(call_examples.form_reviews(forms, facts, navigation.current_manual, read_signature, files, limits))
+    reviews.extend(return_contracts.grouped_reviews(grouped, facts, read_contract, files,
+                                                    navigation.current_manual, limits))
     replacements.bind(facts, reviews, limits)
     reviews.extend(reference_review.review(root, base, facts, references, hunks, limits, replacements))
     if removed_read:

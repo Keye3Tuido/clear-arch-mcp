@@ -1054,6 +1054,32 @@ class HistoricalChanges(Documents):
             restore(rev, name)
         self.assertFalse(hits())
 
+    def test_got_grouped_condition_reaches_retry_default(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "got"
+        if not repo.is_dir():
+            self.skipTest("requires got under ARCH4DOCS_HISTORY")
+        rev = "4167819633e1f340d1279e35a9996676dcbbc35f"
+        src, page = "source/core/options.ts", "documentation/7-retry.md"
+
+        def restore(version, path):
+            self.write(path, subprocess.check_output(["git", "-C", repo, "show", version + ":" + path]))
+
+        def hits():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [r for r in docs.get("maintenance", {}).get("items", [])[:10]
+                    if r["action"] == "review_grouped_condition"]
+
+        for path in (src, page):
+            restore(rev + "^", path)
+        self.commit()
+        restore(rev, src)
+        row, = hits()
+        self.assertEqual((row["file"], row["line"], row["target"], row["target_line"]), (page, 59, src, 652))
+        self.assertEqual((row["required_key"], row["alternative_keys"], row["field_lines"]),
+                         ("methods", ["statusCodes", "errorCodes"], [22, 31, 43]))
+        restore(rev, page)
+        self.assertFalse(hits())
+
     def test_typer_tutorial_page_from_nav_and_changed_example(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "typer"
         if not repo.is_dir():

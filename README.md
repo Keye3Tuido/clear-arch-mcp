@@ -167,6 +167,8 @@ python -m unittest discover -s tests -t .
 
 ### Arch4Docs 的测试语料
 
+[模式与输出类型复测](docs/arch4docs.md#模式与输出类型复测) 使用 Execa [5ea2900](https://github.com/sindresorhus/execa/commit/5ea2900f0dc5cf547da41c428652312632876744) 与父版本的流适配器、API、流和转换手册（[MIT](https://github.com/sindresorhus/execa/blob/5ea2900f0dc5cf547da41c428652312632876744/license)）。测试只从本地 Git 读取文件，不执行或分发上游程序及手册。将 `ARCH4DOCS_HISTORY` 指向包含 `execa` 仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_execa_mode_output_retains_string_case_until_duplex_is_covered`。
+
 [Git 依赖示例复测](docs/arch4docs.md#git-依赖示例复测) 使用 Poetry [0b48e9b](https://github.com/python-poetry/poetry/commit/0b48e9ba0fab28ef34a91f555b81d3b7d6674de0) 与父版本的 Git 解析器和依赖手册（[MIT](https://github.com/python-poetry/poetry/blob/0b48e9ba0fab28ef34a91f555b81d3b7d6674de0/LICENSE)）。测试只从本地 Git 读取文件，逐项核对两种写法，不执行上游代码、不访问示例网址、不分发上游文件。将 `ARCH4DOCS_HISTORY` 指向包含 `poetry` 仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_poetry_git_revision_follows_both_dependency_forms`。
 
 [跨页状态条件复测](docs/arch4docs.md#跨页状态条件复测) 使用 Execa [f6de9be](https://github.com/sindresorhus/execa/commit/f6de9be4d08389c7dfef167b46c08a72f023ad5d) 和父版本的类型声明与 Markdown 手册（[MIT](https://github.com/sindresorhus/execa/blob/f6de9be4d08389c7dfef167b46c08a72f023ad5d/license)）。测试从本地 Git 读取文件，依次核对声明、部分手册和完整手册的变化。仓库只保存版本号、读取步骤和预期位置，不分发上游文件或运行上游程序。将 `ARCH4DOCS_HISTORY` 指向包含 `execa` 仓库的目录，运行 `python -m unittest tests.test_arch4docs_corpus.HistoricalChanges.test_execa_property_state_survives_partial_manual_revision`。

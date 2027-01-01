@@ -209,6 +209,95 @@ def words(text):
     return result
 
 
+_ADAPTER = re.compile(
+    r"^\s*([a-z]\w{2,63}):\s*(?:\([^;]{1,128}?\)|\w+)\s*=>\s*(?:\(\{\s*\w+:\s*)?"
+    r"([A-Z]\w{1,63})\.\w+\(\w+,\s*\{\s*([a-z]\w{2,63}):\s*true\s*\}\)")
+_OUTPUT_CASE = re.compile(
+    r"\b(?:must |can |will )?(?:return|emit|yield|produce)s?\s+(?:an? )?(string|number|boolean|bytes?)\s+or\b", re.I)
+
+
+def _section_key(label):
+    return re.sub(r"[\s_-]", "", label).casefold()
+
+
+def mode_locations(modes, facts, current, limits):
+    """Join the adapter heading, the mode definition and a section linking back to it."""
+    if len(modes) != 1:
+        return {}
+    path, line, adapter, receiver, flag = modes[0]
+    topic, mode = _section_key(adapter), _section_key(flag)
+    suffix = _CAMEL.split(adapter)[-1]
+    if suffix == adapter:
+        return {}
+    subjects, rules = [], []
+    for f in facts:
+        d = f["detail"]
+        if f["kind"] != "doc.unit" or d["type"] != "heading" or d.get("section_role"):
+            continue
+        key = f["file"], d["section"]
+        label = _section_key(d["title"])
+        if label in (topic, topic + "s") and current(f["file"]):
+            subjects.append(key)
+        if label == mode and current(f["file"]):
+            rules.append((key, f["line"]))
+        if len(subjects) > 1 or len(rules) > 1:
+            return {}
+    if not subjects or not rules or subjects[0] == rules[0][0]:
+        return {}
+    subject, (rule, at) = subjects[0], rules[0]
+    target = rule[0], at
+    mentions, links, units, sections = {}, {}, {}, {}
+    for f in facts:
+        page, at, d = f["file"], f["line"], f["detail"]
+        if page not in (subject[0], rule[0]):
+            continue
+        key = page, at
+        if f["kind"] == "doc.unit" and d["type"] == "heading" and not d.get("section_role"):
+            sections[page, d["section"]] = at, d["title"]
+        elif f["kind"] == "doc.unit" and d["type"] == "paragraph" and at == d["end"]:
+            section = page, d["section"]
+            if not d.get("section_role") and (section == subject or page == rule[0]):
+                units[key] = d
+        elif f["kind"] == "doc.mention":
+            mentions.setdefault(key, set()).add(d["name"])
+        elif f["kind"] == "doc.link" and d.get("status") == "resolved" and d.get("target_line"):
+            links.setdefault(key, set()).add((d["target"], d["target_line"]))
+        if len(units) + len(mentions) + len(links) + len(sections) > 2048:
+            limits.add("behavior_budget")
+            return {}
+    owners, definitions, peers = [], [], []
+    for key, unit in units.items():
+        section = key[0], unit["section"]
+        names = mentions.get(key, set())
+        if section == subject and receiver + suffix in names:
+            owners.append(key)
+        if section == rule and {flag, "true"} <= names:
+            definitions.append(key)
+        if section in sections and section not in (subject, rule) and flag in names and target in links.get(key, ()):
+            peers.append((key, section))
+    if not owners or len(definitions) != 1 or len(peers) != 1:
+        return {}
+    (peer, section), = peers
+    heading, title = sections[section]
+    linked = {k for k in owners if (rule[0], heading) in links.get(k, ())}
+    return dict(source=(path, line, flag), definition=definitions[0], owner=min(owners),
+                peer=(peer[1], title), linked=linked,
+                spans={k: units[k].get("prose_spans", ()) for k in linked | set(definitions)})
+
+
+def mode_evidence(locations, text):
+    definition = locations["definition"]
+    statement = text[definition]
+    case = _OUTPUT_CASE.search(statement)
+    if not case or re.search(r"\b(?:not|never|cannot|doesn't|can't)\s*$", statement[:case.start()], re.I):
+        return
+    kind = case[1].lower()
+    if any(re.search(r"\b" + kind + r"s?\b", text.get(key, ""), re.I) for key in locations["linked"]):
+        return
+    page, at = locations["owner"]
+    yield page, at, (*locations["source"], kind, *definition, *locations["peer"]), "mode_output"
+
+
 def _revision_guard(rows):
     """Bind an ambiguity diagnostic to the guard that raises it, not to a mention of Git."""
     for i, (path, n, text) in enumerate(rows):
@@ -254,6 +343,8 @@ class Changes:
         self.sources = []
         self.boundaries = []
         self.revision_guards = set()
+        self.modes = []
+        self.old_modes = set()
         self.changed_sources = set()
         self.events = {}
         self.contracts = {}
@@ -267,6 +358,17 @@ class Changes:
         self.hunk = []
         self.has_comment = False
         self.limited = False
+
+    def mode_change(self, path, number, row):
+        if len(self.modes) >= 2 or len(row) > 513 or not (adapter := _ADAPTER.match(row[1:])):
+            return
+        if row.startswith("-"):
+            if len(self.old_modes) < 64:
+                self.old_modes.add(adapter.groups())
+            else:
+                self.limited = True
+        elif len(self.old_modes) < 64 and adapter.groups() not in self.old_modes:
+            self.modes.append((path, number, *adapter.groups()))
 
     def add(self, path, number, line):
         if path.endswith(".py") and len(line) <= 512 and re.match(
@@ -284,6 +386,7 @@ class Changes:
 
     def flush(self):
         rows, self.hunk = self.hunk, []
+        self.old_modes.clear()
         if rows and len(self.revision_guards) < 2 and (guard := _revision_guard(rows)):
             self.revision_guards.add(guard)
         if len(rows) >= 2:

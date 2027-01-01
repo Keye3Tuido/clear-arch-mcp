@@ -997,6 +997,52 @@ class OrdinaryMaintenance(Knowledge):
         self.assertIn("behavior_budget", docs["discovery_limits"])
         self.assertNotIn("review_policy_scope", str(docs))
 
+    def test_mode_output_joins_a_definition_and_its_reverse_link(self):
+        code = "export const drivers = {\n  fileSink: data => Archive.open(data),\n};\n"
+        rule = ("## Record mode\n\nReaders may return a number or a `Buffer`. With `recordMode` set to `true`, "
+                "other types are accepted.\n\n## Numeric reader\n\nSee [`recordMode`](#record-mode).\n")
+        guide = "# File sinks\n\nPass `ArchiveSink` to store records.\n"
+        self.write("src/io.js", code)
+        self.write("docs/reader.md", rule)
+        self.write("docs/storage.md", guide)
+        self.write("docs/history.md", "# History\n\n" + guide.replace("# File", "## File"))
+        self.commit()
+        self.write("src/io.js", code.replace("open(data)", "open(data, {recordMode: true})"))
+        data, summary = reports.context(self.root, ())
+        self.assertIn("check whether number output", summary)
+        for report in (data, self.check(scope="changed")):
+            rows = report["architecture"]["documents"]["maintenance"]["items"]
+            hit, = [row for row in rows if row.get("match") == "mode_output"]
+            self.assertEqual((hit["file"], hit["line"], hit["definition_line"], hit["related_line"]),
+                             ("docs/storage.md", 3, 3, 7))
+        partial = guide + "\n`ArchiveSink` handles [records](reader.md#numeric-reader).\n"
+        self.write("docs/storage.md", partial)
+        self.assertIn("mode_output", str(self.view()))
+        self.write("docs/storage.md", partial.replace("handles", "handles numbers and"))
+        self.assertNotIn("mode_output", str(self.view()))
+        self.write("docs/storage.md", guide)
+        for other in (rule.replace("#record-mode", "#other"), rule.replace("may return", "cannot return"),
+                      rule.replace("return a number or", "`return a number or`"), rule.replace("`true`", "`false`")):
+            self.write("docs/reader.md", other)
+            self.assertNotIn("mode_output", str(self.view()))
+        self.write("docs/reader.md", rule)
+        self.write("docs/other.md", guide)
+        self.assertNotIn("mode_output", str(self.view()))
+
+    def test_mode_output_ignores_reformatting_an_already_enabled_mode(self):
+        code = "export const io = {\n  imageSink: x => Pixel.open(x, {rawMode: true}),\n};\n"
+        self.write("src/io.js", code)
+        self.write("docs/guide.md", "# Image sinks\n\nUse `PixelSink`.\n\n# Raw mode\n\n"
+                   "Readers return bytes or an array if `rawMode` is `true`.\n\n"
+                   "# Renderers\n\nSee [`rawMode`](#raw-mode).\n")
+        self.commit()
+        self.write("src/io.js", code.replace("rawMode: true", "rawMode:true"))
+        self.assertNotIn("mode_output", str(self.view()))
+        self.write("src/io.js", code.replace("true", "false"))
+        self.commit()
+        self.write("src/io.js", code)
+        self.assertIn("mode_output", str(self.view()))
+
     def test_git_revision_checks_only_short_pins_inside_closed_examples(self):
         old = "def resolve():\n    pass\n"
         new = 'def resolve():\n    raise ValueError("Ambiguous short commit, provide full hash")\n'

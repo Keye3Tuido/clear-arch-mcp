@@ -954,6 +954,34 @@ class HistoricalChanges(Documents):
                 self.write("readme.md", read(rev, "readme.md"))
                 self.assertFalse(hits())
 
+    def test_execa_mode_output_retains_string_case_until_duplex_is_covered(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "execa"
+        if not repo.is_dir():
+            self.skipTest("requires execa under ARCH4DOCS_HISTORY")
+        rev = "5ea2900f0dc5cf547da41c428652312632876744"
+        src, page = "lib/stdio/handle-async.js", "docs/streams.md"
+
+        def read(version, path):
+            return subprocess.check_output(["git", "-C", repo, "show", version + ":" + path])
+
+        def hits():
+            docs = service.context(self.root)["architecture"]["documents"]
+            return [r for r in docs.get("maintenance", {}).get("items", []) if r.get("match") == "mode_output"]
+
+        for path in (src, page, "docs/transform.md", "docs/api.md"):
+            self.write(path, read(rev + "^", path))
+        self.commit()
+        self.write(src, read(rev, src))
+        initial, = hits()
+        self.assertEqual((initial["file"], initial["line"], initial["target_line"]), (page, 50, 82))
+        self.assertEqual((initial["output_type"], initial["definition_file"], initial["definition_line"],
+                          initial["related_line"]), ("string", "docs/transform.md", 49, 112))
+        full = read(rev, page).splitlines(True)
+        self.write(page, b"".join(full[:56] + [b"A `WritableStream` accepts bytes and objects.\n"] + full[57:]))
+        self.assertEqual(hits(), [initial])
+        self.write(page, b"".join(full))
+        self.assertFalse(hits())
+
     def test_execa_property_state_survives_partial_manual_revision(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "execa"
         if not repo.is_dir():

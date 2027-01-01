@@ -217,6 +217,8 @@ def _edited_units(root, graph, facts, scope, base, hints, returns, candidates, c
             if row.startswith("+") and previous.startswith("-") and single:
                 replacements.add(page, first, previous[1:], row[1:], limits, hunks[page][-1][0])
         elif in_hunk and page in code and row.startswith(("+", "-")):
+            if "true" in row and "=>" in row and page.endswith((".js", ".ts", ".mjs", ".cjs")):
+                changes.mode_change(page, number, row)
             if row[1:8] == "export " and page.endswith(".d.ts"):
                 return_contracts.observe_export(exports, page, number, row, limits)
             if row.startswith("-") and removed_one and 1 < size <= 128 and len(row) <= 1025 and "@return" in row:

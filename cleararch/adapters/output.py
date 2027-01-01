@@ -312,6 +312,10 @@ def _architecture(data: dict) -> list[str]:
                     elif row.get("match") == "constructor_arity":
                         marker += (f" [verify {row['edited_name']}: {row['positional_count']} positional arguments, "
                                    f"limit {row['positional_limit']} at line {row['signature_line']}]")
+                    elif row.get("match") == "mode_output":
+                        marker += (f" [check whether {row['output_type']} output also reaches this adapter with "
+                                   f"{row['edited_name']}. Compare {row['definition_file']}:{row['definition_line']}"
+                                   f" and {row['related_section']} at line {row['related_line']}]")
                     elif row.get("match") == "count_scope":
                         marker += (f" [check whether skipped items count toward {row['edited_name']} "
                                    f"at manual line {row['limit_line']}. Target is the declaration]")

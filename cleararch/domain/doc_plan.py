@@ -293,7 +293,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                 buckets["direct"].append({"file": name, "line": line, "action": "possible_use",
                                           "target": target, "match": origin, "example_context": context})
             continue
-        if origin in ("export_contract", "property_prose", "count_scope", "behavior", "return_contract", "property_note",
+        if origin in ("mode_output", "export_contract", "property_prose", "count_scope", "behavior", "return_contract", "property_note",
                       "previous_text", "previous_link",
                       "source_address", "public_option", "constructor_arity", "build_command",
                       "package_version", "package_context", "package_api"):
@@ -304,7 +304,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                 # A likely external move should not hide broken internal links or conflicts.
                 group = {"count_scope": "direct", "public_option": "direct", "constructor_arity": "direct", "behavior": "behavior",
                          "source_address": "direct", "package_api": "behavior", "package_context": "option",
-                         "return_contract": "direct", "property_note": "direct",
+                         "return_contract": "direct", "property_note": "direct", "mode_output": "direct",
                          "property_prose": "direct", "export_contract": "direct"}.get(origin, "remaining_copy")
                 if origin == "property_prose" and option[3]:
                     group = "revised_contract"
@@ -321,6 +321,10 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
                             row["manual_revision_line"] = option[3]
                         if option[4]:
                             row["compare_lines"] = list(option[4])
+                    elif origin == "mode_output":
+                        row.update(edited_name=option[2], output_type=option[3], definition_file=option[4],
+                                   definition_line=option[5], related_line=option[6], related_section=option[7],
+                                   status="candidate")
                     elif origin == "count_scope":
                         row.update(edited_name=option[2], limit_line=option[3], status="candidate")
                     elif origin == "public_option":

@@ -1087,6 +1087,31 @@ class HistoricalChanges(Documents):
         self._source_copy("execa", "e8bab97df3e054eff65ecf28d161d3952c6b25e3", "types/ipc.d.ts",
                           "docs/api.md", [(145, 57, "paragraph"), (314, 91, "paragraph")])
 
+    def test_framework_runtime_lists_precede_incidental_symbol_matches(self):
+        repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "django-rest-framework"
+        if not repo.is_dir():
+            self.skipTest("requires django-rest-framework under ARCH4DOCS_HISTORY")
+        rev = "b9687ce8f09b4ff599d49480d6ad5c120a6ffd50"
+        pages = ["README.md", "docs/index.md"]
+        code = ["pyproject.toml", "rest_framework/fields.py", "rest_framework/renderers.py"]
+
+        def restore(version, paths):
+            for path in paths:
+                self.write(path, subprocess.check_output(["git", "-C", repo, "show", version + ":" + path]))
+
+        restore(rev + "^", pages + code + ["docs/api-guide/fields.md"])
+        self.commit()
+        restore(rev, code)
+        docs = service.context(self.root)["architecture"]["documents"]
+        rows = docs["maintenance"]["items"][:2]
+        self.assertCountEqual([(r["file"], r["line"], r.get("edited_name")) for r in rows],
+                              [(pages[0], 33, "Python 3.10+"), (pages[1], 69, "Python 3.10")])
+        restore(rev, pages)
+        self.assertCountEqual([f["detail"]["runtime"][0] for f in self.graph()[0].facts
+                               if f["file"] in pages and "runtime" in f["detail"]], ["3.11", "3.11"])
+        docs = service.context(self.root)["architecture"]["documents"]
+        self.assertFalse(any(r.get("match") == "runtime" for r in docs.get("maintenance", {}).get("items", [])))
+
     def test_pdm_input_condition_tracks_usage_and_override(self):
         repo = Path(os.environ["ARCH4DOCS_HISTORY"]) / "pdm"
         if not repo.is_dir():

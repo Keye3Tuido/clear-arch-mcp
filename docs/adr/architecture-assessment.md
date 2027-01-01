@@ -34,7 +34,7 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 | MET-05 | auto | pass | no changing component in the zone of pain |
 | MET-06 | auto | pass | no component in the zone of uselessness |
 | MET-07 | measure | warn | compared with v1.0.0: 1 components rose by more than 0.1 |
-| CLS-01 | semantic | review | 4 existing inner-layer files were modified |
+| CLS-01 | semantic | review | 2 existing inner-layer files were modified |
 | CLS-02 | auto | pass | no type switches in inner layers |
 | CLS-03 | semantic | review | no inner interface is named after a technology. Ambiguous terms: 5 for review |
 | CLS-04 | measure | warn | 1 module-level or static mutable variables in inner layers |
@@ -93,8 +93,8 @@ Full project. 52 rules assessed: info 18, n/a 3, pass 18, review 7, warn 6.
 
 Latest entry per rule among the last 100 decisions, up to 12 rules. Full history starts in `.cleararch/decisions.jsonl`.
 
-- **CLS-03** [evidence matches] (2027-01-01, agent): 保留共享读取限制并单独约束补充检查 Reason: 额外读取不超过8页256 KiB；文件过多时只在余量足够时补查声明组，公开未检查范围。Got三次回放仅一次增加58549字节。
-- **CLS-01** [evidence matches] (2027-01-01, agent): 区分旧段落、连续示例和普通文件引用 Reason: 重复归属与同批重新加入的摘要不确定，跳过匹配。显式路径、搜索与分页仍能看到完整引用。
-- **CMP-01** [evidence matches] (2027-01-01, agent): 旧内容识别使用核心层独立模块和现有文档图 Reason: 变更入口只提供差异，定位层共用手册读取额度，输出层归并缺少直接命中的文件引用。
+- **CLS-03** [evidence matches] (2027-01-01, agent): 版本清单不增加手册读取 Reason: 从已有块提取不超过十六个版本，复用声明差异，DRF 两页在整仓清单前两位。
+- **CLS-01** [evidence matches] (2027-01-01, agent): 区分列举版本与最低版本要求 Reason: 只接受严格递增版本序列或明确下限，保留两种不同显示形式。
+- **CMP-01** [evidence matches] (2027-01-01, agent): 入口版本条目由文档插件提取，核心层对照清单 Reason: 解析阶段只记录版本和列表形式，跨文件比较复用已有项目归属判断。
 - **DEP-07** [evidence matches] (2027-01-01, agent): 手册保留的旧源码只产生复核位置 Reason: 相同段落或连续两行示例无法证明权威，不建立依赖，明确区分当前手册与基准源码行。
 - **CLS-04** [evidence matches] (2027-01-01, agent): 仅在本轮复用已读取的签名字节，保持现有缓存失效条件 Reason: 新增读取结果按请求传递，不加入全局状态。保留现有单项缓存的根路径、对象和内容摘要校验。Typer额外读取61806字节。

@@ -3629,6 +3629,26 @@ class OrdinaryMaintenance(Knowledge):
         self.assertNotIn("maintenance", self.view("tools/README.md"))
         self.assertFalse(self.graph()[0].deps)
 
+    def test_runtime_entry_lists_keep_version_scope_and_skip_unrelated_lists(self):
+        base = '[project]\nname="demo"\nrequires-python=">=3.9"\n'
+        self.write("pyproject.toml", base)
+        self.write("demo.py", "pass\n")
+        top = "# Requirements\n\n* Python 3.9+\n"
+        index = "## 环境要求\n\n- Python (3.9, 3.10, 3.11)\n"
+        self.write("README.md", top + "\n## Examples\n\n* Python 3.9+\n")
+        self.write("docs/index.md", index + "- Python (3.9, 3.8)\n- Python 3.9+ for tools\n")
+        self.write("docs/plugins.md", top)
+        self.write("tools/README.md", top)
+        self.commit()
+        self.write("pyproject.toml", base.replace("3.9", "3.10"))
+        for docs in (self.view(), self.check(scope="changed")["architecture"]["documents"]):
+            hits = [(r["file"], r["line"], r["edited_name"]) for r in docs["maintenance"]["items"]
+                    if r.get("match") == "runtime"]
+            self.assertCountEqual(hits, [("README.md", 3, "Python 3.9+"), ("docs/index.md", 3, "Python 3.9")])
+        self.write("README.md", top.replace("3.9", "3.10"))
+        self.write("docs/index.md", index.replace("3.9, ", ""))
+        self.assertFalse(any(r.get("match") == "runtime" for r in self.view().get("maintenance", {}).get("items", [])))
+
     def test_runtime_change_only_reviews_current_project_requirements(self):
         manifest = '[project]\nname = "demo"\nrequires-python = ">=3.9"\n'
         self.write("pyproject.toml", manifest)

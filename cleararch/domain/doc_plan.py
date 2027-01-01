@@ -214,7 +214,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
     if not focus and not terms:
         return None
     buckets = {k: [] for k in ("edited_risk", "remaining_copy", "review_navigation", "repair_reference", "recheck_relation",
-                               "resolve_conflict", "disambiguate", "highlight", "include", "module_format", "call_form", "direct", "review_resource",
+                               "resolve_conflict", "disambiguate", "highlight", "include", "module_format", "call_form", "runtime", "direct", "review_resource",
                                "revised_contract", "review_addition", "related_name", "specific", "heading", "option", "behavior", "constraint",
                                "compare", "sync", "possible_use", "review_proposition", "other_mentions",
                                "edited_names", "archive", "base_missing")}
@@ -478,7 +478,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
             if (name, option) in inline_seen:
                 group = "other_mentions"
             inline_seen.add((name, option))
-        if origin == "module_format":
+        if origin in ("module_format", "runtime"):
             group = origin
         if not addition and name not in focus and is_archive(name):
             group = "archive"
@@ -501,7 +501,7 @@ def maintenance(facts, focus, query, offset, *, cross_file=False, leads=(), edit
         pages.order(buckets)
         rows = [r for group in buckets.values() for r in group]
         result = {"total": len(seen), "items": rows[offset:offset + _PAGE]}
-        cues = ("edited_risk", "remaining_copy", "review_navigation", "highlight", "include", "module_format", "direct", "review_resource", "review_addition",
+        cues = ("edited_risk", "remaining_copy", "review_navigation", "highlight", "include", "module_format", "runtime", "direct", "review_resource", "review_addition",
                 "related_name", "specific", "heading", "option", "behavior", "revised_contract", "call_form")
         if deferred:
             result["base_missing_total"] = deferred

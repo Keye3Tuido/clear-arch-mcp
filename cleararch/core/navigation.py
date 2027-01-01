@@ -526,9 +526,13 @@ def option_evidence(root, facts, hints, returns, limits, paths, metadata, growth
             floor, project = d["runtime"]
             engine = d.get("runtime_name", "Python")
             owner = runtime.get((engine, floor))
+            if d["type"] == "item" and name.lower() not in {
+                    "readme.md", "docs/index.md", "doc/index.md", "docs/readme.md", "doc/readme.md"}:
+                continue
             if owner and not doc_plan.is_archive(name) and (project == owner or not project and (
                     "/" not in name or name.startswith(("docs/", "doc/")))):
-                yield name, line, f"{engine} {floor}+", "runtime"
+                suffix = "" if d.get("runtime_list") else "+"
+                yield name, line, f"{engine} {floor}{suffix}", "runtime"
         if f["kind"] == "doc.unit" and (subject := d.get("option_subject")):
             if (subject in hints or subject in predicates) and not _private(Path(name)):
                 yield name, line, subject if subject in hints else "is_" + subject, "option_behavior"

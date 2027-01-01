@@ -126,6 +126,19 @@ _NODE_REQUIREMENTS = (
 )
 
 
+def _python_requirement_item(body):
+    match = re.fullmatch(r" {0,3}[-*+][ \t]+Python[ \t]+(?:(\d{1,2}\.\d{1,3})\+|"
+                         r"\((\d{1,2}\.\d{1,3}(?:, *\d{1,2}\.\d{1,3}){1,15})\))[ \t]*", body)
+    if not match:
+        return
+    if match[1]:
+        return match[1], False
+    values = match[2].split(",")
+    versions = [tuple(map(int, v.split("."))) for v in values]
+    if versions == sorted(set(versions)):
+        return values[0], True
+
+
 def _node_requirement(body):
     if len(body) > 512 or "node" not in body.lower():
         return None
@@ -212,6 +225,7 @@ def _facts(path, digest, content):
     option = None
     history_level = None
     dependency_list = False
+    requirements = False
     scopes = []
     lead = None
     pending_limits = {} if claims.EXEMPT_CUE.search(content) else None
@@ -260,6 +274,8 @@ def _facts(path, digest, content):
             if history_level is None or level <= history_level:
                 history_level = level if re.match(
                     r"(?:history|changelog|release notes|previous versions)\b|历史|发布记录|更新日志", title, re.I) else None
+            requirements = not example and history_level is None and title.casefold() in {
+                "requirements", "system requirements", "python requirements", "环境要求", "运行要求", "系统要求"}
             dependency_list = not example and history_level is None and title.casefold() in {
                 "dependencies", "required dependencies", "direct dependencies", "依赖", "依赖项", "直接依赖"}
             label = title.strip("\x60")
@@ -278,6 +294,10 @@ def _facts(path, digest, content):
         if dependency_list and kind == "item" and (package := re.match(
                 r" {0,3}[-*+]\s+\x60([a-zA-Z0-9][a-zA-Z0-9._-]{0,63})\x60(?=\s|$|[:：])", body)):
             unit["package"] = re.sub(r"[-_.]+", "-", package[1].lower())
+        if requirements and kind == "item" and (entry := _python_requirement_item(body)):
+            unit["runtime"] = [entry[0], ""]
+            if entry[1]:
+                unit["runtime_list"] = True
         if kind == "paragraph" and history_level is None and (not scopes or not scopes[-1][0]):
             if fields := _parameter_fields(body):
                 if fields["type"][0] == 0:
